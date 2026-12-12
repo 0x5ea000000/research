@@ -28,7 +28,7 @@
 //! - `stir_tuned_rows_reach_128`, `stir_tuner_takes_the_smallest_s`
 //!   (release): the parameter search on the main matrix.
 //! - `stir_size_model_within_1_5_percent` (release): the size model against
-//!   real PoL proofs, 12 configurations, 8 proofs each.
+//!   real PoL proofs, 12 configurations, 16 proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
@@ -1328,7 +1328,7 @@ where
         .expect("size")
         .total();
     let (_, public, witness) = mutations::pol::instance::<S>(1);
-    let lens: Vec<usize> = (0..8)
+    let lens: Vec<usize> = (0..16)
         .map(|_| pol.prove(&public, &witness).expect("proof").0.len())
         .collect();
     let mean = lens.iter().sum::<usize>() as f64 / lens.len() as f64;
@@ -1341,7 +1341,7 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 96 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 192 times")]
 fn stir_size_model_within_1_5_percent() {
     println!(
         "{:<8} {:>3} {:>4} {:>3} {:>16} {:>10} {:>10} {:>8} {:>8} {:>7}",
