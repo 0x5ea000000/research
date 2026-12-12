@@ -8,7 +8,8 @@
 //!   their composition;
 //! - in the bit-reversed output, every run of `a` consecutive rows is a FRI
 //!   fold coset and holds the coset leaf of spec §12.3 in its position order;
-//! - one thread and sixteen give bit-identical outputs.
+//! - one thread and sixteen give bit-identical outputs (with the `parallel`
+//!   feature; without it both are serial).
 
 use p3_field::{Field, TwoAdicField};
 use p3_goldilocks::Goldilocks;
@@ -214,6 +215,9 @@ where
     assert!(one == sixteen, "1 and 16 threads differ");
 }
 
+/// One thread against sixteen. Without the `parallel` feature (`cargo test
+/// --no-default-features`) both runs take the serial path, so the test then
+/// compares serial against serial and checks nothing about threads.
 #[test]
 fn parallel_equals_serial() {
     parallel_serial::<Goldilocks>(5);

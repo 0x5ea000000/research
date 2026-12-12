@@ -11,7 +11,9 @@
 //!   (the FFT wrapper). From `p3_symmetric` only `Permutation` and
 //!   `CryptographicPermutation`. From `p3_lookup` only the builder traits and
 //!   the symbolic interaction types ([`LOOKUP_ITEMS`]), never `logup`,
-//!   `LogUpGadget` or the lookup protocol.
+//!   `LogUpGadget` or the lookup protocol. From `p3_matrix` and `p3_air`
+//!   only the items `src/` uses ([`MATRIX_ITEMS`], [`AIR_ITEMS`]: the matrix
+//!   trait, the row-major matrix, bit reversal, the AIR builder traits).
 //! - **Back doors through prover A's crates** (B depends on `pq-circuit` and
 //!   `pq-prover`, which expose Plonky3's protocol). From `pq_prover` only
 //!   [`PQ_PROVER_ITEMS`] (randomness, statement IDs, the circuit digest), so
@@ -23,25 +25,35 @@
 //!   renamed through `package = …`) is a permitted crate, and no `p3-*` or
 //!   `pq-*` crate is renamed (`pqc = { package = "pq-circuit" }` would hide
 //!   `pqc::Prepared`), neither in this manifest nor in the root
-//!   `[workspace.dependencies]` that `name.workspace = true` inherits.
+//!   `[workspace.dependencies]` that `name.workspace = true` inherits. Keys,
+//!   table headers and `package` values are read in both of TOML's string
+//!   forms (`"…"` and the literal `'…'`).
 //!
 //! The scanner tokenizes the source (comments, strings and character
 //! literals are skipped), expands `use` trees (groups `a::{b, c::{d}}`,
 //! `self`, globs, renames with `as`) and checks every path, fully qualified
-//! (`::pq_circuit::Prepared`, `crate::x::pq_circuit::Prepared`) or not. Every
+//! (`::pq_circuit::Prepared`, `crate::x::pq_circuit::Prepared`) or not,
+//! through generic arguments (a turbofish `pq_circuit::Circuit::<S>::prove`,
+//! a qualified path `<pq_circuit::Circuit<S>>::prove` or `<X as
+//! p3_commit::Pcs<…>>::open`: the segments after the arguments belong to
+//! the path). Every
 //! name a `use` or a `type` alias brings from a guarded path (`use
 //! pq_circuit::statements as st;`, `use pq_circuit::statements;`, `type D =
 //! p3_dft::…;`) is expanded crate-wide and at any position of a path, so a
 //! re-export through modules (`crate::a::st::…`, `a::inner::statements::…`)
-//! is checked as `pq_circuit::statements::…`; the names are collected until
-//! nothing changes, so an alias chain resolves whatever the file order.
+//! is checked as `pq_circuit::statements::…`; a name imported under several
+//! targets (in several files) keeps them all and is checked against each;
+//! the names are collected until nothing changes, so an alias chain
+//! resolves whatever the file order.
 //! `p3_dft` never leaves `ntt.rs`: a `pub` re-export of it (`pub use`,
 //! `pub(crate) use`, `pub type`) is refused, in `ntt.rs` too, and a use of
 //! such a re-export elsewhere is caught as well.
 //! Renaming a guarded crate itself (`use pq_circuit as c;`, `extern crate
 //! p3_lookup as l;`) and glob imports from a guarded crate (`use
 //! pq_circuit::*;`) are refused, since they would hide the names checked.
-//! [`scanner_catches_back_doors`] pins each of these forms.
+//! [`scanner_catches_back_doors`] and the tests after it pin each of these
+//! forms. [`bext_sealed_to_the_four_extensions`] checks that `BExt` is
+//! sealed and implemented for GL³, GL⁵, KB⁵ and KB⁸ only.
 //!
 //! Limits (what the scan cannot see):
 //!
@@ -62,7 +74,7 @@
 //!   `pq_circuit::statements`) is read as the guarded one. A false positive,
 //!   never a miss; import the guarded module under another name.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -113,6 +125,18 @@ const LOOKUP_ITEMS: &[&str] = &[
     "LocalTuple",
     "Count",
 ];
+
+/// What B takes from `p3_matrix`: the matrix trait, the dense row-major
+/// matrix and bit reversal (paths below the crate; a module on the way to
+/// one of them, `p3_matrix::dense`, is allowed too).
+const MATRIX_ITEMS: &[&[&str]] = &[
+    &["Matrix"],
+    &["dense", "RowMajorMatrix"],
+    &["bitrev", "BitReversibleMatrix"],
+];
+
+/// What B takes from `p3_air`: the AIR builder traits.
+const AIR_ITEMS: &[&[&str]] = &[&["Air"], &["AirBuilder"], &["BaseAir"], &["WindowAccess"]];
 
 /// `p3_lookup` items named explicitly: Plonky3's LogUp and lookup protocol.
 const LOOKUP_PROTOCOL: &[&str] = &["logup", "LogUpGadget", "protocol", "LookupProtocol"];
@@ -498,6 +522,15 @@ fn parse(name: &str, src: &str) -> Parsed {
                     None => break,
                 }
             }
+            // The segments after generic arguments belong to the path too
+            // (the tokens of the arguments are still scanned for paths of
+            // their own).
+            let rest = continuation(&toks, i);
+            if !rest.is_empty() {
+                let mut whole = path.clone();
+                whole.extend(rest);
+                parsed.paths.push(whole);
+            }
             parsed.paths.push(path);
             continue;
         }
@@ -505,6 +538,72 @@ fn parse(name: &str, src: &str) -> Parsed {
     }
     parsed
 }
+
+/// The index after the balanced generic arguments `<…>` starting at
+/// `toks[i]`, if they close before the end of the statement or block (a
+/// `<` that is a comparison does not).
+fn skip_generics(toks: &[Tok], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (j, t) in toks.iter().enumerate().skip(i) {
+        match t {
+            Tok::Punct(p) if p == "<" => depth += 1,
+            // `->` and `=>` are not closing brackets.
+            Tok::Punct(p)
+                if p == ">"
+                    && !(is_punct(toks.get(j - 1), "-") || is_punct(toks.get(j - 1), "=")) =>
+            {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            Tok::Punct(p) if p == ";" || p == "{" || p == "}" => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The segments that continue a path ending before `toks[i]` past generic
+/// arguments: after a turbofish (`a::T::<X>::f`), after a type's arguments
+/// (`<a::T<X>>::f`) and at the end of a qualified path (`<a::T>::f`, `<X as
+/// a::Tr<Y>>::f`), repeatedly.
+fn continuation(toks: &[Tok], mut i: usize) -> Vec<String> {
+    let mut segs = Vec::new();
+    loop {
+        if is_punct(toks.get(i), "::") && is_punct(toks.get(i + 1), "<") {
+            match skip_generics(toks, i + 1) {
+                Some(j) => i = j,
+                None => break,
+            }
+        } else if is_punct(toks.get(i), "<") {
+            match skip_generics(toks, i) {
+                Some(j) => i = j,
+                None => break,
+            }
+        }
+        let mut j = i;
+        while is_punct(toks.get(j), ">") && !is_punct(toks.get(j - 1), "-") {
+            j += 1;
+        }
+        let Some(seg) = ident(toks.get(j + 1)).filter(|_| is_punct(toks.get(j), "::")) else {
+            break;
+        };
+        segs.push(seg.to_owned());
+        i = j + 2;
+        while is_punct(toks.get(i), "::")
+            && let Some(seg) = ident(toks.get(i + 1))
+        {
+            segs.push(seg.to_owned());
+            i += 2;
+        }
+    }
+    segs
+}
+
+/// Crate-wide names of guarded paths: every target a name is imported as,
+/// in any file.
+type Aliases = BTreeMap<String, BTreeSet<Vec<String>>>;
 
 /// Drops the leading `crate`, `self` and `super` segments.
 fn strip_relative(path: &[String]) -> &[String] {
@@ -515,27 +614,36 @@ fn strip_relative(path: &[String]) -> &[String] {
     &path[skip..]
 }
 
-/// Replaces an alias by its target (repeatedly: an alias of an alias).
+/// Replaces an alias by its targets (repeatedly: an alias of an alias), one
+/// expansion per target: a name imported under two targets (in two files)
+/// is read both ways.
 ///
 /// The alias may sit at any position before the first guarded crate, so a
 /// re-export through modules is followed: with `mod a { pub use
 /// pq_circuit::statements; }`, `crate::a::statements::x` becomes
 /// `pq_circuit::statements::x` (the segments before the alias are module
 /// names, dropped). After a guarded crate, segments are that crate's own.
-fn expand(path: &[String], aliases: &BTreeMap<String, Vec<String>>) -> Vec<String> {
-    let mut path = strip_relative(path).to_vec();
-    for _ in 0..16 {
+fn expand(path: &[String], aliases: &Aliases) -> Vec<Vec<String>> {
+    let mut done = Vec::new();
+    let mut work = vec![(strip_relative(path).to_vec(), 0)];
+    while let Some((path, depth)) = work.pop() {
         let hit = path
             .iter()
             .position(|s| is_guarded_root(s) || aliases.contains_key(s));
-        let Some(k) = hit.filter(|&k| !is_guarded_root(&path[k])) else {
-            break;
-        };
-        let mut expanded = aliases[&path[k]].clone();
-        expanded.extend_from_slice(&path[k + 1..]);
-        path = expanded;
+        match hit.filter(|&k| !is_guarded_root(&path[k])) {
+            Some(k) if depth < 16 => {
+                for target in &aliases[&path[k]] {
+                    let mut expanded = target.clone();
+                    expanded.extend_from_slice(&path[k + 1..]);
+                    work.push((expanded, depth + 1));
+                }
+            }
+            _ => done.push(path),
+        }
     }
-    path
+    done.sort();
+    done.dedup();
+    done
 }
 
 /// The violations of one path rooted at a guarded crate `root`.
@@ -584,6 +692,32 @@ fn check_rooted(file: &str, root: &str, rest: &[String], glob: bool, out: &mut V
                 }
             }
         }
+        for (krate, items, why) in [
+            (
+                "p3_matrix",
+                MATRIX_ITEMS,
+                "p3_matrix: only Matrix, dense::RowMajorMatrix and bitrev::BitReversibleMatrix",
+            ),
+            (
+                "p3_air",
+                AIR_ITEMS,
+                "p3_air: only Air, AirBuilder, BaseAir and WindowAccess",
+            ),
+        ] {
+            if root != krate {
+                continue;
+            }
+            // `rest` reaches an allowed item, or is a module on the way to one.
+            let allowed = items.iter().any(|item| {
+                let n = item.len().min(rest.len());
+                rest[..n].iter().zip(&item[..n]).all(|(a, b)| a == b)
+            });
+            if glob {
+                fail(&format!("glob import from {krate}"));
+            } else if !rest.is_empty() && !allowed {
+                fail(why);
+            }
+        }
         return;
     }
     match root {
@@ -627,17 +761,12 @@ fn check_rooted(file: &str, root: &str, rest: &[String], glob: bool, out: &mut V
 
 /// The violations of a path: each guarded crate it passes through is
 /// checked on the rest of the path.
-fn check_path(
-    file: &str,
-    path: &[String],
-    glob: bool,
-    aliases: &BTreeMap<String, Vec<String>>,
-    out: &mut Vec<String>,
-) {
-    let path = expand(path, aliases);
-    for (k, seg) in path.iter().enumerate() {
-        if is_guarded_root(seg) {
-            check_rooted(file, seg, &path[k + 1..], glob, out);
+fn check_path(file: &str, path: &[String], glob: bool, aliases: &Aliases, out: &mut Vec<String>) {
+    for path in expand(path, aliases) {
+        for (k, seg) in path.iter().enumerate() {
+            if is_guarded_root(seg) {
+                check_rooted(file, seg, &path[k + 1..], glob, out);
+            }
         }
     }
 }
@@ -651,22 +780,24 @@ fn check_sources(files: &[(String, String)]) -> Vec<String> {
     // Crate-wide names of guarded paths: every `use` (or `type` alias) of a
     // guarded path brings a name (its alias, or its last segment) whose
     // paths are checked as the full path (`use pq_circuit::statements;`
-    // then `statements::…`). Collected until nothing changes, so a chain of
-    // aliases across files resolves whatever the file order.
-    let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // then `statements::…`). A name keeps every target it is imported as.
+    // Collected until nothing changes, so a chain of aliases across files
+    // resolves whatever the file order.
+    let mut aliases = Aliases::new();
     for _ in 0..32 {
         let before = aliases.clone();
         for p in &parsed {
             for u in p.uses.iter().filter(|u| !u.glob) {
-                let target = expand(&u.path, &aliases);
-                if !target.iter().any(|s| is_guarded_root(s)) {
-                    continue;
-                }
-                let Some(name) = u.alias.as_ref().or(target.last()) else {
-                    continue;
-                };
-                if name != "_" && !(target.len() == 1 && name == &target[0]) {
-                    aliases.insert(name.clone(), target);
+                for target in expand(&u.path, &aliases) {
+                    if !target.iter().any(|s| is_guarded_root(s)) {
+                        continue;
+                    }
+                    let Some(name) = u.alias.as_ref().or(target.last()) else {
+                        continue;
+                    };
+                    if name != "_" && !(target.len() == 1 && name == &target[0]) {
+                        aliases.entry(name.clone()).or_default().insert(target);
+                    }
                 }
             }
         }
@@ -684,21 +815,25 @@ fn check_sources(files: &[(String, String)]) -> Vec<String> {
             }
         }
         for u in p.uses.iter().filter(|u| !u.glob) {
-            let target = expand(&u.path, &aliases);
-            if let (Some(alias), [root]) = (&u.alias, target.as_slice())
-                && is_guarded_root(root)
-                && alias != root
-            {
-                out.push(format!(
-                    "{}: `use {root} as {alias}`: renaming a guarded crate",
-                    p.name
-                ));
+            for target in expand(&u.path, &aliases) {
+                if let (Some(alias), [root]) = (&u.alias, target.as_slice())
+                    && is_guarded_root(root)
+                    && alias != root
+                {
+                    out.push(format!(
+                        "{}: `use {root} as {alias}`: renaming a guarded crate",
+                        p.name
+                    ));
+                }
             }
         }
         // `p3_dft` stays inside ntt.rs: no file re-exports it (`pub use`,
         // `pub type`, any visibility), ntt.rs included.
         for u in p.uses.iter().filter(|u| u.public) {
-            if expand(&u.path, &aliases).iter().any(|s| s == "p3_dft") {
+            if expand(&u.path, &aliases)
+                .iter()
+                .any(|t| t.iter().any(|s| s == "p3_dft"))
+            {
                 out.push(format!(
                     "{}: `pub` re-export of `{}`: p3_dft must not leave ntt.rs",
                     p.name,
@@ -745,7 +880,7 @@ fn check_manifest(manifest: &str) -> Vec<String> {
             in_deps = header.ends_with("dependencies") || header.contains("dependencies.");
             // `[dependencies.p3-foo]`
             if let Some(name) = header.split("dependencies.").nth(1) {
-                check(name.trim_matches('"'), &mut out);
+                check(name.trim_matches(['"', '\'']), &mut out);
             }
             continue;
         }
@@ -757,7 +892,7 @@ fn check_manifest(manifest: &str) -> Vec<String> {
             .next()
             .unwrap_or_default()
             .trim()
-            .trim_matches('"');
+            .trim_matches(['"', '\'']);
         check(key, &mut out);
         if let Some(name) = renamed_package(line) {
             check(name, &mut out);
@@ -767,11 +902,13 @@ fn check_manifest(manifest: &str) -> Vec<String> {
     out
 }
 
-/// The crate named by a `package = "…"` key on `line`, if any.
+/// The crate named by a `package = "…"` (or `'…'`, TOML's literal string)
+/// key on `line`, if any.
 fn renamed_package(line: &str) -> Option<&str> {
     let rest = line.split("package").nth(1)?;
-    let rest = rest.trim_start().strip_prefix('=')?;
-    rest.split('"').nth(1)
+    let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+    let quote = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
+    rest[1..].split(quote).next()
 }
 
 /// The violations in a manifest's dependency tables (`[dependencies]`,
@@ -958,14 +1095,6 @@ fn scanner_catches_back_doors() {
         ),
     ]);
     assert!(!two.is_empty(), "alias across files not expanded");
-    let two = check_sources(&[
-        (
-            "a.rs".to_owned(),
-            "pub(crate) use p3_lookup::symbolic as sy;".to_owned(),
-        ),
-        ("b.rs".to_owned(), "use crate::sy::LogUpGadget;".to_owned()),
-    ]);
-    assert!(!two.is_empty(), "alias to p3_lookup not expanded");
     // Re-exports through submodules, with realistic `crate::a::…` paths.
     caught(
         "mod a { pub use pq_circuit::statements; }\n\
@@ -1125,4 +1254,274 @@ fn scanner_catches_back_doors() {
         )
         .is_empty()
     );
+}
+
+/// The violations reported against the file `name`.
+fn in_file(v: Vec<String>, name: &str) -> Vec<String> {
+    let prefix = format!("{name}: ");
+    v.into_iter().filter(|m| m.starts_with(&prefix)).collect()
+}
+
+fn sources(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(n, s)| ((*n).to_owned(), (*s).to_owned()))
+        .collect()
+}
+
+/// Paths written with a turbofish or as a qualified path (`<T>::f`,
+/// `<T as Trait>::f`) are checked whole: the segments after the generic
+/// arguments are part of the path.
+#[test]
+fn turbofish_and_qualified_paths_checked() {
+    let caught = |src: &str| {
+        let v = check_sources(&sources(&[("x.rs", src)]));
+        assert!(!v.is_empty(), "not caught: {src}");
+    };
+    caught("fn f() { p3_fri::prove::<T>(); }");
+    caught("fn f() { <X as p3_commit::Pcs<A, B>>::open(); }");
+    // An associated function of an allowed type, reached through generic
+    // arguments.
+    caught("fn f() { pq_circuit::Circuit::<S>::prove(&c, &cfg); }");
+    caught("fn f() { <pq_circuit::Circuit<S>>::prove(&c, &cfg); }");
+    caught("fn f() { <C as pq_circuit::Circuit<S>>::verify(&c); }");
+    caught("fn f() { pq_circuit::Circuit::<Vec<u8>>::prove_with(&c); }");
+    caught("fn f() { p3_lookup::Count::<F>::logup(); }");
+    // Legitimate uses stay clean.
+    for src in [
+        "fn f() { let c = pq_circuit::Circuit::<S>::new(); }",
+        "fn f() { let v = Vec::<p3_field::extension::Complex<F>>::new(); }",
+        "fn f() -> Option<p3_lookup::Count<F>> { None }",
+        "fn f<T: Fn() -> u8>(t: T) { if a::b < c && d > e { pq_air::AirSuite::x(); } }",
+    ] {
+        let v = check_sources(&sources(&[("x.rs", src)]));
+        assert!(v.is_empty(), "false positive in {src}: {v:?}");
+    }
+}
+
+/// Renaming a guarded crate is refused, and the paths through the new name
+/// are still expanded and checked: `l::logup::…` is Plonky3's LogUp.
+#[test]
+fn alias_to_a_forbidden_module_flagged() {
+    let v = check_sources(&sources(&[
+        ("a.rs", "use p3_lookup as l;"),
+        ("b.rs", "fn f() { l::logup::LogUpGadget::<F>::new(); }"),
+    ]));
+    assert!(!in_file(v.clone(), "a.rs").is_empty(), "the rename: {v:?}");
+    let b = in_file(v, "b.rs");
+    assert!(
+        b.iter().any(|m| m.contains("p3_lookup::logup")),
+        "the path through the alias: {b:?}"
+    );
+    // A module alias of an allowed module, then a forbidden item through it.
+    let v = check_sources(&sources(&[
+        ("a.rs", "pub(crate) use p3_lookup::symbolic as sy;"),
+        ("b.rs", "use crate::sy::LogUpGadget;"),
+    ]));
+    assert!(
+        in_file(v, "b.rs")
+            .iter()
+            .any(|m| m.contains("p3_lookup::symbolic::LogUpGadget")),
+        "alias to p3_lookup::symbolic not expanded"
+    );
+}
+
+/// Two imports under one name, of different targets, in two files: the
+/// paths through the name are checked against both.
+#[test]
+fn same_name_aliases_all_checked() {
+    for order in [["a.rs", "b.rs"], ["b.rs", "a.rs"]] {
+        let v = check_sources(&sources(&[
+            (order[0], "pub use pq_circuit::statements as m;"),
+            (order[1], "pub use pq_air::AirSuite as m;"),
+            ("c.rs", "fn f() { m::transfer::prove_transfer(); }"),
+        ]));
+        assert!(
+            !in_file(v, "c.rs").is_empty(),
+            "a same-named import hides another ({order:?})"
+        );
+    }
+}
+
+/// TOML's single-quoted (literal) strings are read like double-quoted ones,
+/// in keys, table headers and `package = …`.
+#[test]
+fn single_quoted_toml_strings_parsed() {
+    for manifest in [
+        "[dependencies]\n'p3-fri' = { git = 'x' }\n",
+        "[dependencies]\np3-fri = { git = 'x', rev = 'y' }\n",
+        "[dependencies]\nfri = { git = 'x', package = 'p3-fri' }\n",
+        "[dependencies.'p3-commit']\ngit = 'x'\n",
+        "[dependencies]\npqc = { path = '../circuit', package = 'pq-circuit' }\n",
+    ] {
+        assert!(
+            !check_manifest(manifest).is_empty(),
+            "not caught: {manifest}"
+        );
+    }
+    assert!(
+        !check_renames(
+            "root",
+            "[workspace.dependencies]\nfield = { git = 'x', package = 'p3-field' }\n"
+        )
+        .is_empty()
+    );
+    assert!(check_manifest("[dependencies]\n'p3-field' = { git = 'x' }\n").is_empty());
+}
+
+/// From `p3_matrix` and `p3_air` only the items `src/` uses: the matrix
+/// trait, the dense row-major matrix and bit reversal; the AIR builder
+/// traits.
+#[test]
+fn p3_matrix_and_p3_air_items_allowlisted() {
+    let one = |src: &str| check_sources(&sources(&[("x.rs", src)]));
+    for src in [
+        "use p3_matrix::interpolation::Interpolate;",
+        "fn f() { p3_matrix::interpolation::interpolate_coset(m, s, p); }",
+        "use p3_matrix::dense::DenseMatrix;",
+        "use p3_matrix::extension::FlatMatrixView;",
+        "use p3_matrix::*;",
+        "use p3_air::utils::pack_bits_le;",
+        "use p3_air::{AirBuilder, ExtensionBuilder};",
+        "use p3_air::*;",
+    ] {
+        assert!(!one(src).is_empty(), "not caught: {src}");
+    }
+    for src in [
+        "use p3_matrix::Matrix;",
+        "use p3_matrix::bitrev::BitReversibleMatrix;",
+        "pub type Mat<T> = p3_matrix::dense::RowMajorMatrix<T>;",
+        "fn f() { p3_matrix::dense::RowMajorMatrix::new(v, w); }",
+        "use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};",
+    ] {
+        let v = one(src);
+        assert!(v.is_empty(), "false positive in {src}: {v:?}");
+    }
+}
+
+/// `BExt` is sealed: its private supertrait `sealed::Sealed` and `BExt`
+/// itself are implemented exactly for GL³, GL⁵, KB⁵ and KB⁸, in
+/// `field.rs`, and nowhere else in `src/` (outside this crate the sealed
+/// supertrait cannot be named, so no other crate can implement `BExt`).
+#[test]
+fn bext_sealed_to_the_four_extensions() {
+    let src = crate_dir().join("src");
+    let mut paths = Vec::new();
+    rust_files(&src, &mut paths);
+    let mut bext = Vec::new();
+    let mut sealed = Vec::new();
+    for path in &paths {
+        let name = path
+            .strip_prefix(&src)
+            .expect("under src/")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let toks = tokenize(&fs::read_to_string(path).expect("read source"));
+        for (trait_name, target) in impls(&toks) {
+            match trait_name.as_str() {
+                "BExt" => bext.push((name.clone(), target)),
+                "Sealed" => sealed.push((name.clone(), target)),
+                _ => {}
+            }
+        }
+    }
+    let four: Vec<(String, String)> = ["Gl3", "Gl5", "Kb5", "Kb8"]
+        .iter()
+        .map(|t| ("field.rs".to_owned(), (*t).to_owned()))
+        .collect();
+    bext.sort();
+    sealed.sort();
+    assert_eq!(bext, four, "impls of BExt");
+    assert_eq!(sealed, four, "impls of the sealed supertrait");
+    // The supertrait is private and bounds BExt.
+    let field = tokenize(&fs::read_to_string(src.join("field.rs")).expect("field.rs"));
+    let sealed_mod = field
+        .windows(2)
+        .position(|w| is_keyword(w.first(), "mod") && ident(w.get(1)) == Some("sealed"))
+        .expect("mod sealed");
+    assert!(!is_public(&field, sealed_mod), "mod sealed must be private");
+    let decl = field
+        .windows(3)
+        .position(|w| {
+            is_keyword(w.first(), "trait")
+                && ident(w.get(1)) == Some("BExt")
+                && is_punct(w.get(2), "<")
+        })
+        .expect("trait BExt");
+    let body = field[decl..]
+        .iter()
+        .position(|t| *t == Tok::Punct("{".into()))
+        .expect("BExt's body");
+    let bounds = &field[decl..decl + body];
+    assert!(
+        bounds.windows(3).any(|w| ident(w.first()) == Some("sealed")
+            && is_punct(w.get(1), "::")
+            && ident(w.get(2)) == Some("Sealed")),
+        "BExt is not bounded by sealed::Sealed"
+    );
+}
+
+/// The `impl` blocks of a token stream that implement a trait, as `(the
+/// trait's last segment, the type's last segment)`: `impl<…> a::T<…> for
+/// b::X<…>`.
+fn impls(toks: &[Tok]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for i in 0..toks.len() {
+        if !is_keyword(toks.get(i), "impl") {
+            continue;
+        }
+        let mut j = skip_angle(toks, i + 1);
+        let mut trait_name = None;
+        while let Some(seg) = ident(toks.get(j)) {
+            if seg == "for" {
+                break;
+            }
+            trait_name = Some(seg.to_owned());
+            j = skip_angle(toks, j + 1);
+            if is_punct(toks.get(j), "::") {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if !is_keyword(toks.get(j), "for") {
+            continue;
+        }
+        let mut target = None;
+        j += 1;
+        while let Some(seg) = ident(toks.get(j)) {
+            target = Some(seg.to_owned());
+            if is_punct(toks.get(j + 1), "::") {
+                j += 2;
+            } else {
+                break;
+            }
+        }
+        if let (Some(t), Some(x)) = (trait_name, target) {
+            out.push((t, x));
+        }
+    }
+    out
+}
+
+/// The index after the balanced `<…>` starting at `toks[i]`, or `i` if none
+/// starts there.
+fn skip_angle(toks: &[Tok], i: usize) -> usize {
+    if !is_punct(toks.get(i), "<") {
+        return i;
+    }
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < toks.len() {
+        if is_punct(toks.get(j), "<") {
+            depth += 1;
+        } else if is_punct(toks.get(j), ">") && !(j > 0 && is_punct(toks.get(j - 1), "-")) {
+            depth -= 1;
+            if depth == 0 {
+                return j + 1;
+            }
+        }
+        j += 1;
+    }
+    j
 }
