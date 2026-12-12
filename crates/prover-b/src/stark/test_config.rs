@@ -1,19 +1,33 @@
 //! Test entry points (feature `test-config`): fixed entropy, forced
-//! restarts, proving a given trace, the verifier's transcript and the
-//! decoded proof's parts.
+//! restarts, proving a given trace, the verifier's transcript, the decoded
+//! proof's parts and the IOPP's inputs.
 
 use p3_field::TwoAdicField;
 use p3_matrix::Matrix;
 use pq_air::AirSuite;
 use pq_circuit::{Circuit, Trace};
+use pq_primitives::Suite;
 use pq_prover::StatementId;
 
 use super::{BParams, Held, Hooks, Parts, Prepared, ProveError, Proved, VerifyError};
 use crate::ConfigError;
+use crate::Transcript;
 use crate::encode::DecodeError;
 use crate::field::BExt;
 use crate::iopp::Iopp;
 use crate::transcript::Op;
+
+/// The IOPP's inputs in the released attempt (spec §12.6, step 13): the
+/// DEEP codeword `f` on `K` (stored order), the transcript as the IOPP
+/// receives it, and the seed of the IOPP's generator (fork 5, which nothing
+/// before the IOPP draws from).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct IoppInputs<S: Suite, EF> {
+    pub codeword: Vec<EF>,
+    pub transcript: Transcript<S>,
+    pub salt_seed: [u8; 32],
+}
 
 impl<S, EF, I> Prepared<S, EF, I>
 where
@@ -61,7 +75,7 @@ where
         byte_inputs: &[&[u8]],
         entropy: [u8; 32],
         hooks: &Hooks,
-    ) -> Result<Proved<S::F, EF>, ProveError> {
+    ) -> Result<Proved<S, EF>, ProveError> {
         self.prove_witness(publics, witness, byte_inputs, &mut |_| Ok(entropy), hooks)
     }
 

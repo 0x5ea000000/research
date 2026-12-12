@@ -5,6 +5,7 @@ use std::sync::Arc;
 use p3_field::{Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::Trace;
+use pq_primitives::Suite;
 use pq_prover::{ProofRng, os_entropy};
 
 use super::deep::{combine_ext, divide_by_vanishing, eval_columns};
@@ -46,28 +47,52 @@ pub struct Hooks {
 /// equal (`ŵ`'s coefficients from `X^{|H|}` on; `q̂_0`'s from `X^{k̂}` on),
 /// of the randomizer, the opened positions (sorted), (feature `test-config`)
 /// the masked main trace's values at `x·g` for the first opened input point
-/// `x` (the first point of the first opened leaf) and (feature `log`) its
-/// transcript operations.
+/// `x` (the first point of the first opened leaf), (feature `test-config`)
+/// the IOPP's inputs and (feature `log`) its transcript operations.
 #[doc(hidden)]
-#[derive(Clone, Debug, Default)]
-pub struct Record<F, EF> {
+#[derive(Clone, Debug)]
+pub struct Record<S: Suite, EF> {
     pub attempts: usize,
     pub restarts: Vec<Restart>,
     pub rejected_zetas: Vec<EF>,
     pub zeta: EF,
-    pub trace_mask: Vec<F>,
-    pub trace_mask_applied: Vec<F>,
-    pub quotient_mask: Vec<F>,
-    pub quotient_mask_applied: Vec<F>,
+    pub trace_mask: Vec<S::F>,
+    pub trace_mask_applied: Vec<S::F>,
+    pub quotient_mask: Vec<S::F>,
+    pub quotient_mask_applied: Vec<S::F>,
     pub randomizer: Vec<EF>,
     pub positions: Vec<usize>,
-    pub next_of_first: Vec<F>,
+    pub next_of_first: Vec<S::F>,
+    #[cfg(feature = "test-config")]
+    pub iopp: Option<super::IoppInputs<S, EF>>,
     pub log: Vec<Op>,
+}
+
+// Without `S: Default`, which `derive` would ask for.
+impl<S: Suite, EF: Default> Default for Record<S, EF> {
+    fn default() -> Self {
+        Self {
+            attempts: 0,
+            restarts: Vec::new(),
+            rejected_zetas: Vec::new(),
+            zeta: EF::default(),
+            trace_mask: Vec::new(),
+            trace_mask_applied: Vec::new(),
+            quotient_mask: Vec::new(),
+            quotient_mask_applied: Vec::new(),
+            randomizer: Vec::new(),
+            positions: Vec::new(),
+            next_of_first: Vec::new(),
+            #[cfg(feature = "test-config")]
+            iopp: None,
+            log: Vec::new(),
+        }
+    }
 }
 
 /// A proof's bytes and what the prover did.
 #[doc(hidden)]
-pub type Proved<F, EF> = (Vec<u8>, Record<F, EF>);
+pub type Proved<S, EF> = (Vec<u8>, Record<S, EF>);
 
 /// Why an attempt stops.
 enum Stop {
@@ -146,7 +171,7 @@ where
         byte_inputs: &[&[u8]],
         entropy: &mut dyn FnMut(usize) -> Result<[u8; 32], ProveError>,
         hooks: &Hooks,
-    ) -> Result<Proved<S::F, EF>, ProveError> {
+    ) -> Result<Proved<S, EF>, ProveError> {
         phase!(Witness);
         let trace = self.trace(publics, witness)?;
         self.prove_inner(publics, witness, &trace, byte_inputs, entropy, hooks, true)
@@ -181,7 +206,7 @@ where
         entropy: &mut dyn FnMut(usize) -> Result<[u8; 32], ProveError>,
         hooks: &Hooks,
         check: bool,
-    ) -> Result<Proved<S::F, EF>, ProveError> {
+    ) -> Result<Proved<S, EF>, ProveError> {
         phase!(Other);
         let binding = self.binding(byte_inputs).map_err(ProveError::ByteInputs)?;
         let main = &trace.main;
@@ -217,7 +242,7 @@ where
         attempt: usize,
         entropy: &[u8; 32],
         hooks: &Hooks,
-        record: &mut Record<S::F, EF>,
+        record: &mut Record<S, EF>,
     ) -> Result<Vec<u8>, Stop> {
         let d = &self.dims;
         let p = &self.params;
@@ -492,6 +517,8 @@ where
 
         // Step 13.
         phase!(Fri);
+        #[cfg(feature = "test-config")]
+        let iopp_start = transcript.clone();
         let (iopp_proof, positions) = I::prove(
             p,
             &self.iopp,
@@ -500,6 +527,14 @@ where
             &mut transcript,
             &mut forks.iopp_salts,
         );
+        #[cfg(feature = "test-config")]
+        {
+            record.iopp = Some(super::IoppInputs {
+                codeword: f,
+                transcript: iopp_start,
+                salt_seed: forks.iopp_seed,
+            });
+        }
 
         // Step 14.
         phase!(Openings);

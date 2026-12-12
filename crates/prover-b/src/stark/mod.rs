@@ -53,6 +53,8 @@ pub use crate::zk::retry::Restart;
 pub use config::{Dims, configure};
 pub use proof::Parts;
 pub use prove::{Hooks, Proved, Record};
+#[cfg(feature = "test-config")]
+pub use test_config::IoppInputs;
 
 use proof::PrepKey;
 

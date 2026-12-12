@@ -32,6 +32,9 @@ pq-statements.workspace = true
 pq-prover.workspace = true
 # Multi-threaded FFTs (feature `parallel`).
 rayon = { workspace = true, optional = true }
+# The seed of the IOPP's generator, kept by the test entry points (feature
+# `test-config`).
+rand = { workspace = true, optional = true }
 
 [features]
 default = ["parallel"]
@@ -45,8 +48,9 @@ log = []
 # the proof bytes do not depend on it.
 profile = []
 # Test-only entry points (fixed entropy, restart injection, proving a given
-# trace, the decoded proof's parts), hidden from the documentation.
-test-config = []
+# trace, the decoded proof's parts, the IOPP's inputs), hidden from the
+# documentation.
+test-config = ["dep:rand"]
 
 [dev-dependencies]
 # The crate's own tests build it with its test entry points and the

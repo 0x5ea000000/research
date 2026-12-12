@@ -20,6 +20,10 @@ pub struct Forks<S: Suite> {
     pub input_salts: ProofRng<S>,
     /// 5. The salts of the IOPP's trees.
     pub iopp_salts: ProofRng<S>,
+    /// Fork 5's seed (feature `test-config`): the IOPP's generator is
+    /// `ProofRng::bulk_from_seed(iopp_seed, bulk)`.
+    #[cfg(feature = "test-config")]
+    pub iopp_seed: [u8; 32],
 }
 
 impl<S: Suite> Forks<S> {
@@ -28,12 +32,24 @@ impl<S: Suite> Forks<S> {
     pub fn new(root: &mut ProofRng<S>, bulk: BulkRng) -> Self {
         nested_phase!(Randomness);
         let mut fork = || ProofRng::bulk_from_rng(root, bulk);
+        let (trace, quotient, randomizer, input_salts) = (fork(), fork(), fork(), fork());
+        #[cfg(not(feature = "test-config"))]
+        let iopp_salts = fork();
+        // `bulk_from_rng`'s two steps, the seed kept.
+        #[cfg(feature = "test-config")]
+        let (iopp_salts, iopp_seed) = {
+            let mut seed = [0u8; 32];
+            rand::Rng::fill_bytes(root, &mut seed);
+            (ProofRng::bulk_from_seed(seed, bulk), seed)
+        };
         Self {
-            trace: fork(),
-            quotient: fork(),
-            randomizer: fork(),
-            input_salts: fork(),
-            iopp_salts: fork(),
+            trace,
+            quotient,
+            randomizer,
+            input_salts,
+            iopp_salts,
+            #[cfg(feature = "test-config")]
+            iopp_seed,
         }
     }
 }

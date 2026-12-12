@@ -25,19 +25,32 @@
 //!   for the pair of each main column's values at an opened input point `x`
 //!   and at `x·g` (the quotient at `x` reads the trace at `x·g`, so the
 //!   trace mask must make the pair uniform, not only each value).
+//! - `stir_transcript_is_a_function_of_the_codeword`: with STIR as the
+//!   IOPP, the STIR proof inside each of two STARK proofs of different
+//!   witnesses is the one STIR's prover gives, run alone, on the attempt's
+//!   DEEP codeword, its transcript at the IOPP's start and the IOPP
+//!   generator rebuilt from its seed: nothing else of the attempt (trace,
+//!   masks, the other generators) enters it; replacing any one of the three
+//!   inputs by the other attempt's changes the proof.
+//! - `stir_revealed_values_are_uniform` (release, ignored by default): over
+//!   4 000 STIR proofs each of two witnesses of the gate circuit, the
+//!   openings at `ζ`, the input openings (STIR's round-1 shift leaves),
+//!   round 1's out-of-domain replies and its opened `g_1` values are uniform
+//!   and indistinguishable (χ²).
 
 mod common;
 
-use common::{Direct, entropy, gate, gate_circuit, hash, params};
+use common::{Direct, entropy, gate, gate_circuit, hash, log_degree_of, params, stir_fit_first};
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_prover::{BulkRng, ProofRng};
 use pq_prover_b::arith::{LogUpLayout, Program};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
-use pq_prover_b::stark::{Hooks, Prepared, ProveError, Restart, configure};
+use pq_prover_b::stark::{BParams, Hooks, Prepared, ProveError, Restart, configure};
 use pq_prover_b::zk::retry::MAX_ATTEMPTS;
 use pq_prover_b::zk::salt_rule;
-use pq_prover_b::{Batching, ConfigError, ntt};
+use pq_prover_b::{Batching, ConfigError, Iopp, Stir, StirParams, Transcript, ntt};
 
 fn prepare<S: AirSuite, EF: BExt<S::F>>(
     inst: &common::Instance<S>,
@@ -481,6 +494,176 @@ where
     }
 }
 
+/// The gate circuit with STIR: a first fold of 2, later folds of 4 to 8
+/// coefficients, one out-of-domain sample, 8 queries per round
+/// (`t_0·k_0 = 16` input points, within the masks' budget), the bulk
+/// generator `bulk`.
+fn prepare_stir<S: AirSuite, EF: BExt<S::F>>(
+    bulk: BulkRng,
+) -> (Prepared<S, EF, Stir>, BParams, StirParams)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let mut b = params::<S>(Batching::Powers, 8);
+    b.pow.commit = 1;
+    let log_degree = log_degree_of(&gate_circuit::<S>());
+    let p = stir_fit_first(&mut b, log_degree, 1, 2, 3, 1, 8);
+    assert_eq!(p.ood_samples, 1);
+    let prepared = Prepared::new(common::GATE, gate_circuit::<S>(), b.clone(), p.clone())
+        .expect("configuration")
+        .with_bulk_rng(bulk);
+    (prepared, b, p)
+}
+
+/// The STIR proof in a STARK proof equals STIR's prover run alone on the
+/// attempt's captured inputs, for two witnesses of the gate circuit with
+/// different traces, on both bulk generators; each input matters.
+fn stir_replay<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let (a, b) = (gate::<S>(3), gate::<S>(5));
+    let trace = |inst: &common::Instance<S>| {
+        (inst.circuit)()
+            .trace(&inst.publics, &inst.witness)
+            .expect("trace")
+            .main
+            .values
+    };
+    assert_ne!(trace(&a), trace(&b), "the witnesses' traces differ");
+    for bulk in [BulkRng::CounterPoseidon2, BulkRng::ChaCha12] {
+        let (prepared, bp, sp) = prepare_stir::<S, EF>(bulk);
+        let log_degree = prepared.dims().log_t;
+        let run = |inst: &common::Instance<S>, seed: u64| {
+            let (proof, record) = prepared
+                .prove_with_hooks(
+                    &inst.publics,
+                    &inst.witness,
+                    &[],
+                    entropy(seed),
+                    &Hooks::default(),
+                )
+                .expect("prove");
+            prepared.verify(&inst.publics, &[], &proof).expect("verify");
+            let parts = prepared.parts(&proof).expect("parts");
+            let inputs = record.iopp.expect("the IOPP's inputs are captured");
+            (parts.iopp, record.positions, inputs)
+        };
+        // STIR's prover alone: a codeword, a transcript, a fresh generator.
+        let replay = |codeword: &[EF], transcript: &Transcript<S>, seed: [u8; 32]| {
+            let mut transcript = transcript.clone();
+            let mut salts = ProofRng::<S>::bulk_from_seed(seed, bulk);
+            <Stir as Iopp<S, EF>>::prove(
+                &bp,
+                &sp,
+                codeword,
+                log_degree,
+                &mut transcript,
+                &mut salts,
+            )
+        };
+        let (pa, pos_a, ia) = run(&a, 11);
+        let (pb, pos_b, ib) = run(&b, 12);
+        assert!(pa != pb, "{}: the two STIR proofs differ", S::NAME);
+        assert_ne!(ia.codeword, ib.codeword);
+        assert_ne!(ia.salt_seed, ib.salt_seed);
+        for (proof, positions, inputs) in [(&pa, &pos_a, &ia), (&pb, &pos_b, &ib)] {
+            let (again, idx) = replay(&inputs.codeword, &inputs.transcript, inputs.salt_seed);
+            assert!(
+                again == *proof,
+                "{} {bulk:?}: the STIR proof is not a function of the captured inputs",
+                S::NAME
+            );
+            assert_eq!(common::sorted(idx), *positions, "{}: positions", S::NAME);
+        }
+        // Each input enters: replacing one by the other attempt's changes
+        // the proof.
+        let (ca, ta, sa) = (&ia.codeword, &ia.transcript, ia.salt_seed);
+        let (cb, tb, sb) = (&ib.codeword, &ib.transcript, ib.salt_seed);
+        assert!(replay(cb, ta, sa).0 != pa, "{}: the codeword", S::NAME);
+        assert!(replay(ca, tb, sa).0 != pa, "{}: the transcript", S::NAME);
+        assert!(replay(ca, ta, sb).0 != pa, "{}: the salts", S::NAME);
+    }
+}
+
+/// Over 4 000 STIR proofs each of two witnesses of the gate circuit: the
+/// low 4 bits of (coordinate 0 of) each main column's value at `ζ` and at
+/// the first point of the first opened input leaf, the first quotient
+/// chunk's at both, round 1's out-of-domain reply `β_{1,1}`, and each value
+/// of the first opened leaf of `g_1`'s tree; uniform and the same for both
+/// witnesses (χ²).
+fn stir_uniform<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    const PROOFS: u64 = 4000;
+    const BUCKETS: usize = 16;
+    // χ² with 15 degrees of freedom: P[χ² > 37.70] = 0.001.
+    const CRITICAL: f64 = 37.70;
+    let (a, b) = (gate::<S>(3), gate::<S>(5));
+    let (prepared, _, sp) = prepare_stir::<S, EF>(BulkRng::default_for::<S>());
+    let w = prepared.program().main_width();
+    let k = EF::DIMENSION;
+    let k1 = 1usize << sp.log_folding;
+    let chunks_at = prepared.program().prep().width + w + prepared.layout().num_columns();
+    let bucket = |x: S::F| (x.as_canonical_u64() % BUCKETS as u64) as usize;
+    let coord0 = |x: EF| x.as_basis_coefficients_slice()[0];
+    // Kinds: per main column at ζ and at the input point (2·w), the chunk
+    // at ζ and at the input point, β_{1,1}, the k_1 values of g_1's leaf.
+    let names: Vec<String> = (0..w)
+        .map(|c| format!("column {c} at ζ"))
+        .chain((0..w).map(|c| format!("column {c} at the input point")))
+        .chain([
+            "quotient chunk 0 at ζ".into(),
+            "quotient chunk 0 at the input point".into(),
+        ])
+        .chain(["β_{1,1}".into()])
+        .chain((0..k1).map(|u| format!("g_1 leaf value {u}")))
+        .collect();
+    let histograms = |inst: &common::Instance<S>, seed: u64| {
+        let mut h = vec![vec![0u64; BUCKETS]; names.len()];
+        for i in 0..PROOFS {
+            let proof = prepared
+                .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(seed + i))
+                .expect("prove");
+            let parts = prepared.parts(&proof).expect("parts");
+            let input = &parts.round1.rows[0];
+            let g1 = &parts.iopp.openings[0].rows[0];
+            assert_eq!(g1.len(), k1 * k, "g_1's leaf: k_1 values");
+            let mut values: Vec<S::F> = Vec::with_capacity(names.len());
+            values.extend(parts.main_at_zeta.iter().map(|&v| coord0(v)));
+            values.extend(&input[..w]);
+            values.push(coord0(parts.zeta_values[chunks_at]));
+            values.push(parts.quotient.rows[0][0]);
+            values.push(coord0(parts.iopp.rounds[0].ood_answers[0]));
+            values.extend(g1.iter().step_by(k));
+            for (hist, &v) in h.iter_mut().zip(&values) {
+                hist[bucket(v)] += 1;
+            }
+        }
+        h
+    };
+    let ha = histograms(&a, 5 << 32);
+    let hb = histograms(&b, 6 << 32);
+    for (name, (x, y)) in names.iter().zip(ha.iter().zip(&hb)) {
+        let (ua, ub, two) = (chi2_uniform(x), chi2_uniform(y), chi2_two(x, y));
+        println!(
+            "{} STIR {name}: χ² {ua:.1} / {ub:.1} uniform, {two:.1} between",
+            S::NAME
+        );
+        assert!(
+            ua < CRITICAL && ub < CRITICAL,
+            "{} STIR {name}: not uniform",
+            S::NAME
+        );
+        assert!(
+            two < CRITICAL,
+            "{} STIR {name}: the witnesses differ",
+            S::NAME
+        );
+    }
+}
+
 macro_rules! suite {
     ($m:ident, $s:ty, $ef:ty) => {
         mod $m {
@@ -510,6 +693,11 @@ macro_rules! suite {
             fn budget_refused_when_queries_exceed_mask() {
                 budget::<$s, $ef>();
             }
+
+            #[test]
+            fn stir_transcript_is_a_function_of_the_codeword() {
+                stir_replay::<$s, $ef>();
+            }
         }
     };
 }
@@ -531,4 +719,11 @@ fn revealed_values_are_uniform() {
 fn revealed_pairs_are_uniform() {
     uniform_pairs::<GlP2, Gl3>();
     uniform_pairs::<KbP2, Kb5>();
+}
+
+#[test]
+#[ignore = "release: 16 000 STIR proofs; run once per change of the ZK layer or of STIR"]
+fn stir_revealed_values_are_uniform() {
+    stir_uniform::<GlP2, Gl3>();
+    stir_uniform::<KbP2, Kb5>();
 }
