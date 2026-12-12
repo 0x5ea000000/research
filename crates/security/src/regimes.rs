@@ -114,6 +114,10 @@ pub struct Term {
     pub bits: f64,
     /// The grinding bits credited in `bits`.
     pub grinding: usize,
+    /// The IOPP round the term belongs to (STIR's per-round terms,
+    /// [`crate::prover_b_stir`]); `None` for the STARK-level terms and for
+    /// prover A's and FRI's.
+    pub round: Option<usize>,
 }
 
 /// The assessment of one configuration in one regime.
@@ -146,6 +150,9 @@ pub struct Report {
     /// best `m`, next to a [`JbBound::Dkt26CurveExtension`] figure
     /// (proven-JB on KoalaBear only).
     pub bciks20_bits: Option<f64>,
+    /// STIR's multiplicities `m_1, …, m_M` of rounds `1, …, M` in proven-JB
+    /// ([`crate::prover_b_stir`]); empty otherwise (prover A, FRI).
+    pub round_m: Vec<usize>,
     /// The grinding bits per site of the configuration.
     pub per_site: Grinding,
     /// The quantum estimate ([`quantum::QUANTUM_LABEL`]); reported, not
@@ -158,15 +165,17 @@ pub struct Report {
 }
 
 /// What a report is evaluated at, beyond its terms.
-struct Evaluation {
-    regime: Regime,
-    field: BaseField,
-    m: Option<usize>,
-    bciks20_bits: Option<f64>,
+pub(crate) struct Evaluation {
+    pub(crate) regime: Regime,
+    pub(crate) field: BaseField,
+    pub(crate) m: Option<usize>,
+    pub(crate) bciks20_bits: Option<f64>,
+    /// STIR's round multiplicities (proven-JB); empty for A and FRI.
+    pub(crate) round_m: Vec<usize>,
 }
 
 impl Report {
-    fn new(
+    pub(crate) fn new(
         at: Evaluation,
         terms: Vec<Term>,
         per_site: Grinding,
@@ -186,6 +195,7 @@ impl Report {
             label: COLLISION_LABEL,
             bits: hash.bits,
             grinding: 0,
+            round: None,
         });
         Self {
             regime: at.regime,
@@ -201,6 +211,7 @@ impl Report {
             m: at.m,
             jb_bound: (at.regime == Regime::ProvenJb).then(|| JbBound::for_field(at.field)),
             bciks20_bits: at.bciks20_bits,
+            round_m: at.round_m,
             per_site,
             quantum_bits,
             zk: zk.clone(),
@@ -318,7 +329,7 @@ impl Ctx {
     }
 
     /// The exact credit of `g` grinding bits.
-    fn credit(&self, g: usize) -> f64 {
+    pub(crate) fn credit(&self, g: usize) -> f64 {
         credit_bits(self.field, g)
     }
 
@@ -343,18 +354,34 @@ impl Ctx {
         }
     }
 
-    /// The round terms of `regime` (at multiplicity `m` and on `bound` for
-    /// proven-JB).
-    pub(crate) fn terms(&self, regime: Regime, m: Option<usize>, bound: JbBound) -> Vec<Term> {
+    /// The multiplicity `m` of `regime`'s terms: `Some` in proven-JB only.
+    ///
+    /// # Panics
+    ///
+    /// In proven-JB without a multiplicity.
+    fn jb(regime: Regime, m: Option<usize>) -> Option<usize> {
+        match (regime, m) {
+            (Regime::ProvenJb, Some(m)) => Some(m),
+            (Regime::ProvenJb, None) => panic!("proven-JB terms at a multiplicity"),
+            _ => None,
+        }
+    }
+
+    /// The STARK-level terms of `regime` (at multiplicity `m` and on `bound`
+    /// for proven-JB), whatever the IOPP: the constraint combination (ALI),
+    /// DEEP, the opening batch (when it has two words or more) and LogUp (when
+    /// the instance has a bus), in this order.
+    pub(crate) fn stark_terms(
+        &self,
+        regime: Regime,
+        m: Option<usize>,
+        bound: JbBound,
+    ) -> Vec<Term> {
         let g = self.grinding;
         let lt = self.shape.log_trace_length;
         let lb = self.fri.log_blowup;
         let bits = self.shape.modulus_bits;
-        let jb = match (regime, m) {
-            (Regime::ProvenJb, Some(m)) => Some(m),
-            (Regime::ProvenJb, None) => panic!("proven-JB terms at a multiplicity"),
-            _ => None,
-        };
+        let jb = Self::jb(regime, m);
         let list = jb.map_or(1.0, |m| list_size_ldr_m(lb, m));
         let (combined, n) = self.charged(jb, bound);
         let mut terms = vec![
@@ -362,12 +389,14 @@ impl Ctx {
                 label: ALI_LABEL,
                 bits: composition_error(combined, list, bits).bits(),
                 grinding: 0,
+                round: None,
             },
             Term {
                 label: DEEP_LABEL,
                 bits: deep_ali_error(&self.air, &self.shape, list * list).bits()
                     + self.credit(g.ood),
                 grinding: g.ood,
+                round: None,
             },
         ];
         if n >= 2 {
@@ -384,8 +413,31 @@ impl Ctx {
                 label: BATCH_LABEL,
                 bits: batch.max(0.0) + self.credit(g.batch),
                 grinding: g.batch,
+                round: None,
             });
         }
+        if let Some(logup) = &self.logup {
+            let fingerprint = fingerprint_error(logup, &self.logup_shape).bits() - list.log2();
+            terms.push(Term {
+                label: LOGUP_LABEL,
+                bits: fingerprint.max(0.0) + self.credit(g.lookup),
+                grinding: g.lookup,
+                round: None,
+            });
+        }
+        terms
+    }
+
+    /// The round terms of `regime` with FRI (at multiplicity `m` and on
+    /// `bound` for proven-JB): [`Self::stark_terms`] with FRI's fold and
+    /// query terms before LogUp's.
+    pub(crate) fn terms(&self, regime: Regime, m: Option<usize>, bound: JbBound) -> Vec<Term> {
+        let g = self.grinding;
+        let lt = self.shape.log_trace_length;
+        let lb = self.fri.log_blowup;
+        let jb = Self::jb(regime, m);
+        let mut terms = self.stark_terms(regime, m, bound);
+        let logup = self.logup.as_ref().and_then(|_| terms.pop());
         let (commit, query) = match (regime, jb) {
             (Regime::Conjectured, _) => (
                 conjectured_commit_phase_error(&self.fri, &self.shape)
@@ -426,21 +478,16 @@ impl Ctx {
                 label: LDT_COMMIT_LABEL,
                 bits: (commit - self.height_penalty).max(0.0),
                 grinding: g.commit_per_round,
+                round: None,
             });
         }
         terms.push(Term {
             label: LDT_QUERY_LABEL,
             bits: query,
             grinding: g.query,
+            round: None,
         });
-        if let Some(logup) = &self.logup {
-            let fingerprint = fingerprint_error(logup, &self.logup_shape).bits() - list.log2();
-            terms.push(Term {
-                label: LOGUP_LABEL,
-                bits: fingerprint.max(0.0) + self.credit(g.lookup),
-                grinding: g.lookup,
-            });
-        }
+        terms.extend(logup);
         terms
     }
 
@@ -491,6 +538,161 @@ impl Ctx {
     }
 }
 
+impl Ctx {
+    /// The grinding per site the terms credit.
+    pub(crate) fn grinding(&self) -> Grinding {
+        self.grinding
+    }
+
+    /// The agreement `1 − δ_0` of one query to the IOPP's input codeword in
+    /// `regime` (at multiplicity `m` in proven-JB), FRI's: `(1 + ρ⁺)/2`
+    /// (UDR), `(1 + 1/2m)·√ρ` (proven-JB), the random-words `ρ + η`
+    /// (conjectured, `η = ρ·log2(e/ρ)/log2|F|`, DG25 §1.5); `None` where
+    /// FRI's terms are 0 (the low-degree test's precondition fails).
+    pub(crate) fn input_alpha(&self, regime: Regime, m: Option<usize>) -> Option<f64> {
+        let lt = self.shape.log_trace_length;
+        let lb = self.fri.log_blowup;
+        let alpha = match (regime, Self::jb(regime, m)) {
+            (Regime::Conjectured, _) => {
+                if lb == 0 || self.shape.modulus_bits == 0 {
+                    return None;
+                }
+                random_words_alpha(lb, self.shape.modulus_bits)
+            }
+            (_, None) => {
+                let alpha = alpha_udr(lt, lb, self.air.max_combo);
+                if self.ldt_degenerate(alpha) {
+                    return None;
+                }
+                alpha
+            }
+            (_, Some(m)) => {
+                let alpha = alpha_ldr_m(lb, m);
+                let gamma = gamma_ldr_m(lb, m);
+                if alpha >= 1.0 || gamma <= 0.0 || self.ldt_degenerate(1.0 - gamma) {
+                    return None;
+                }
+                alpha
+            }
+        };
+        (alpha < 1.0).then_some(alpha)
+    }
+
+    /// The least grinding of the STARK-level sites (`ood`, `batch`,
+    /// `lookup`) reaching `required` algebraic bits in `regime`, read from
+    /// this context's terms without grinding, each at most `cap`; the
+    /// constraint combination, which has no site, must reach it alone.
+    ///
+    /// # Errors
+    ///
+    /// Why no grinding within `cap` reaches `required`.
+    pub(crate) fn stark_grinding(
+        &self,
+        regime: Regime,
+        m: Option<usize>,
+        bound: JbBound,
+        cap: usize,
+        required: f64,
+    ) -> Result<Grinding, String> {
+        let mut grinding = Grinding::NONE;
+        for t in self.stark_terms(regime, m, bound) {
+            match t.label {
+                ALI_LABEL if t.bits < required => {
+                    return Err(format!(
+                        "the constraint combination has {:.2} bits and no grinding site, below the \
+                         composed target ({required:.2} algebraic bits)",
+                        t.bits
+                    ));
+                }
+                DEEP_LABEL => {
+                    grinding.ood = grinding_need(self.field, t.bits, required, cap, t.label)?
+                }
+                BATCH_LABEL => {
+                    grinding.batch = grinding_need(self.field, t.bits, required, cap, t.label)?;
+                }
+                LOGUP_LABEL => {
+                    grinding.lookup = grinding_need(self.field, t.bits, required, cap, t.label)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(grinding)
+    }
+}
+
+/// The random-words agreement of one query to a code of rate
+/// `2^{−log_inv_rate}` over a field of `modulus_bits` bits, `ρ + η` with
+/// `η = ρ·log2(e/ρ)/log2|F|` (DG25 §1.5), as `p3-security`'s
+/// `conjectured_error` charges each query.
+pub(crate) fn random_words_alpha(log_inv_rate: usize, modulus_bits: usize) -> f64 {
+    let rho = (-(log_inv_rate as f64)).exp2();
+    let eta = (core::f64::consts::LOG2_E + log_inv_rate as f64) * rho / modulus_bits as f64;
+    rho + eta
+}
+
+/// `log2` of one degree of a curve's exceptional count in `regime` for the
+/// Reed–Solomon code of degree `2^log_degree` on `n = 2^{log_degree +
+/// log_blowup}` points (rate `ρ = 2^{−log_blowup}`): an `ℓ`-term
+/// combination of such words costs `(ℓ − 1)` counts over `|F|`.
+///
+/// - Proven-UDR and conjectured: `n` (BCIKS20, ePrint 2020/654, unique
+///   decoding; the conjectured regime keeps the unique-decoding counts).
+/// - Proven-JB at multiplicity `m`, on [`JbBound::Bciks20Curves`]:
+///   `(m + ½)^7·n²/(3ρ^{3/2})` (2020/654 Thm 5.1); on
+///   [`JbBound::Dkt26CurveExtension`]: DKT26's `8n(m + ½)³/(3ρ⁻)`, as
+///   `p3-security`'s `prox_gaps_error_jb_at_m` charges it (`+∞` where it
+///   admits no `m`, so the term fails closed).
+///
+/// # Panics
+///
+/// In proven-JB without a multiplicity.
+pub fn proximity_count_log2(
+    regime: Regime,
+    bound: JbBound,
+    log_degree: usize,
+    log_blowup: usize,
+    m: Option<usize>,
+) -> f64 {
+    match (Ctx::jb(regime, m), bound) {
+        (None, _) => (log_degree + log_blowup) as f64,
+        (Some(m), JbBound::Bciks20Curves) => bciks20::count_log2(log_degree, log_blowup, m),
+        (Some(m), JbBound::Dkt26CurveExtension) => {
+            -SecurityAssumption::prox_gaps_error_jb_at_m(log_degree, log_blowup, 0, 2, m)
+        }
+    }
+}
+
+/// The least grinding `g ≤ cap` whose exact credit lifts a term of `bits`
+/// to `required`.
+///
+/// # Errors
+///
+/// When it needs more than `cap` bits.
+pub(crate) fn grinding_need(
+    field: BaseField,
+    bits: f64,
+    required: f64,
+    cap: usize,
+    label: &str,
+) -> Result<usize, String> {
+    let short = required - bits;
+    if short <= 0.0 {
+        return Ok(0);
+    }
+    let mut g = short.ceil() as usize;
+    while g <= cap && credit_bits(field, g) < short {
+        g += 1;
+    }
+    if g > cap {
+        Err(format!(
+            "{label} needs {g} bits of grinding, above {cap}, for the composed target \
+             ({required:.2} algebraic bits)"
+        ))
+    } else {
+        Ok(g)
+    }
+}
+
 fn min_bits(terms: &[Term]) -> f64 {
     terms.iter().map(|t| t.bits).fold(f64::INFINITY, f64::min)
 }
@@ -534,6 +736,7 @@ pub(crate) fn reports(
         field: ext.field,
         m,
         bciks20_bits,
+        round_m: Vec::new(),
     };
     let bound = JbBound::for_field(ext.field);
     Regime::ALL
@@ -555,6 +758,7 @@ pub(crate) fn reports(
                             label: NO_ADMISSIBLE_M_LABEL,
                             bits: 0.0,
                             grinding: 0,
+                            round: None,
                         }],
                         grinding,
                         hash_term,
@@ -602,6 +806,7 @@ pub fn assess_jb_at_m(
             field: ext.field,
             m: Some(m),
             bciks20_bits: ctx.bciks20_bits(&hash_term),
+            round_m: Vec::new(),
         },
         ctx.terms(Regime::ProvenJb, Some(m), JbBound::for_field(ext.field)),
         fri.grinding,
@@ -805,24 +1010,7 @@ pub(crate) fn tune_at(
     required: f64,
 ) -> Result<(usize, Grinding), String> {
     let field = raw.field;
-    let need = |bits: f64, label: &str| -> Result<usize, String> {
-        let short = required - bits;
-        if short <= 0.0 {
-            return Ok(0);
-        }
-        let mut g = short.ceil() as usize;
-        while g <= cap && credit_bits(field, g) < short {
-            g += 1;
-        }
-        if g > cap {
-            Err(format!(
-                "{label} needs {g} bits of grinding, above {cap}, for the composed target \
-                 ({required:.2} algebraic bits)"
-            ))
-        } else {
-            Ok(g)
-        }
-    };
+    let need = |bits: f64, label: &str| grinding_need(field, bits, required, cap, label);
     let bound = JbBound::for_field(field);
     let mut grinding = Grinding {
         query: target.query_pow,
