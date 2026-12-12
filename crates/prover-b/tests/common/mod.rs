@@ -1,7 +1,9 @@
 //! Shared fixtures of the STARK-layer tests (`tests/stark.rs`, `tests/zk.rs`,
-//! `tests/fri.rs`, `tests/stir.rs`, `tests/statements.rs`): the circuits and
-//! their honest instances, the parameters (FRI's and STIR's), and
-//! [`Direct`], a test-only low-degree test that stands in for a real IOPP.
+//! `tests/fri.rs`, `tests/stir.rs`, `tests/stir_stark.rs`,
+//! `tests/statements.rs`, `tests/negative.rs`, `tests/fuzz.rs`): the
+//! circuits and their honest instances, the parameters (FRI's and STIR's),
+//! STIR's query draws read from a transcript log, and [`Direct`], a
+//! test-only low-degree test that stands in for a real IOPP.
 //!
 //! [`Direct`] sends the coefficients of the tested
 //! polynomial `f` as its proof, which are uniform thanks to the randomizer
@@ -30,6 +32,7 @@ use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::StirParams;
 use pq_prover_b::iopp::{Input, Iopp};
 use pq_prover_b::stark::{BParams, PowSites, VerifyError};
+use pq_prover_b::transcript::Op;
 use pq_prover_b::{Batching, Candidate, ConfigError, Mat, Transcript, ntt};
 
 /// The gate and hash smoke circuits' statements: no byte inputs.
@@ -304,6 +307,44 @@ pub fn stir_fit_first(
         log_first_folding,
         ..stir(log_folding, log_final_len, s, queries[1..].to_vec())
     }
+}
+
+/// The index draws of a transcript log: `(log_n, index)` in order.
+pub fn index_draws(log: &[Op]) -> Vec<(usize, usize)> {
+    log.iter()
+        .filter_map(|op| match op {
+            Op::SampleIndex { log_n, index } => Some((*log_n, *index)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sorted, distinct values of `v`.
+pub fn sorted(mut v: Vec<usize>) -> Vec<usize> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The query indices of a STIR transcript, split by round: round 1's shift
+/// indices (`t_0`), …, round `M`'s (`t_{M−1}`), the final ones (`t_M`).
+pub fn split_draws(
+    b: &BParams,
+    p: &StirParams,
+    draws: &[(usize, usize)],
+) -> Vec<Vec<(usize, usize)>> {
+    let counts: Vec<usize> = core::iter::once(b.num_queries)
+        .chain(p.round_queries.iter().copied())
+        .collect();
+    assert_eq!(draws.len(), counts.iter().sum::<usize>());
+    let mut out = Vec::new();
+    let mut rest = draws;
+    for c in counts {
+        let (head, tail) = rest.split_at(c);
+        out.push(head.to_vec());
+        rest = tail;
+    }
+    out
 }
 
 /// Fixed entropy number `i`.

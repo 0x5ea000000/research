@@ -1,12 +1,15 @@
-//! The A/B cross-check (design §Verification): prover A (`pq-prover`, and
-//! the circuit it proves) and prover B (`pq-prover-b`) accept the same
-//! witnesses and reject the same mutations, on the four suites.
+//! The three-prover cross-check (design §Verification): prover A
+//! (`pq-prover`, and the circuit it proves) and prover B (`pq-prover-b`)
+//! with each of its candidates, FRI and STIR, accept the same witnesses and
+//! reject the same mutations, on the four suites.
 //!
 //! - `honest_vectors_agree_and_proofs_not_interchangeable`: the committed
 //!   test vectors (`vectors/<suite>`: ZKTransfer, PoL, PoQ in its three
-//!   roles) prove and verify under A's and B's zero-knowledge provers, with
-//!   the vectors' outputs; an A proof (its `postcard` bytes) given to B's
-//!   verifier, and a B proof given to A's (decoded as A's proof), are
+//!   roles) prove and verify under A's, B-FRI's and B-STIR's
+//!   zero-knowledge provers, with the vectors' outputs; one exchange per
+//!   statement: an A proof (its `postcard` bytes) given to B-FRI's and to
+//!   B-STIR's verifier, a B-FRI and a B-STIR proof given to A's (decoded as
+//!   A's proof), and a B-FRI proof given to B-STIR's verifier and back, are
 //!   rejected, never with a panic (spec §2.6 N6).
 //! - `inventory_verdicts_agree`: the circuit's mutation inventory
 //!   (`pq_circuit::mutations::inventory`: Link, Hold, byte-range, the
@@ -16,14 +19,16 @@
 //!   A's verifier enforces), and on every case but the rejected sweep cells
 //!   A's trace path too: Plonky3's proof of the trace under the Keccak test
 //!   configuration, unchecked (`Circuit::prove_trace`), then A's verifier;
-//!   a panic of A's prover fails the test. B's verdict is its verifier on
-//!   B's proof of the same trace, unchecked (`Prepared::prove_trace`, which
-//!   must return a proof: an error is a prover fault and fails the test).
-//!   The verdicts must be equal on every case, accepted ones included (a
-//!   sweep cell off the bus may be changed honestly). In the statements'
+//!   a panic of A's prover fails the test. B-FRI's and B-STIR's verdicts
+//!   are each candidate's verifier on its proof of the same trace,
+//!   unchecked (`Prepared::prove_trace`, which must return a proof: an
+//!   error is a prover fault and fails the test). The verdicts must be
+//!   equal on every case, accepted ones included (a sweep cell off the bus
+//!   may be changed honestly). In the statements'
 //!   sweeps A's check runs on every cell and B proves every cell the check
 //!   accepts and a fixed-seed random sample of about one rejected cell in
-//!   32 (not a stride, which could alias with a gadget's wire period);
+//!   32 (not a stride, which could alias with a gadget's wire period), each
+//!   candidate the same cells;
 //!   debug builds run Link, Hold, byte-range and the path circuit's sweep
 //!   only.
 //! - `inventory_verdicts_agree_full_sweep` (ignored, release): the same
@@ -43,9 +48,11 @@ use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::statements::{ZkPol, ZkPoq, ZkTransfer};
 use pq_prover::{StatementId, ZkParams};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::FriParams;
+use pq_prover_b::iopp::stir::{self, Stir, StirParams};
 use pq_prover_b::stark::{BParams, PowSites, Prepared};
-use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri};
+use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri, ProofShape};
 use pq_statements::vectors::read_vectors;
 use rayon::prelude::*;
 
@@ -75,6 +82,42 @@ fn b_params<S: Suite>() -> (BParams, FriParams) {
     )
 }
 
+/// B-STIR's parameters of the cross-check for the tested degree
+/// `2^log_degree`, with `b`'s blowup and `t_0`: a first fold of 2, later
+/// folds of 4 to 8 coefficients, one out-of-domain sample, `t_i = min(t,
+/// d_{i+1} − 2)` (spec §12.8: `t_i + s < d_{i+1}`) and `t_M = t`, `t` =
+/// `b.num_queries`. Not a secure configuration either.
+fn stir_params(b: &BParams, log_degree: usize) -> StirParams {
+    let t = b.num_queries;
+    let mut p = StirParams {
+        log_first_folding: 1,
+        log_folding: 2,
+        log_final_len: 3,
+        ood_samples: 1,
+        round_queries: Vec::new(),
+    };
+    let rounds = stir::rounds(log_degree + b.log_blowup, log_degree, &p);
+    p.round_queries = rounds
+        .iter()
+        .skip(2)
+        .map(|r| t.min((1 << r.log_degree) - 2))
+        .chain([t])
+        .collect();
+    p
+}
+
+/// B-STIR's parameters for the circuit of B-FRI's `prepared` (its tested
+/// degree), with the same `BParams`.
+fn stir_like<S: AirSuite, EF: BExt<S::F>, I: Iopp<S, EF>>(
+    prepared: &Prepared<S, EF, I>,
+    b: &BParams,
+) -> StirParams
+where
+    S::F: TwoAdicField + Ord,
+{
+    stir_params(b, ProofShape::of(prepared).log_degree)
+}
+
 /// Fixed entropy number `i`.
 fn entropy(i: u64) -> [u8; 32] {
     let mut e = [0u8; 32];
@@ -96,15 +139,17 @@ struct Verdicts {
     check: bool,
     /// `None`: not run; `Some(Err(_))`: A's prover panicked.
     a_trace: Option<Result<bool, String>>,
-    /// `None`: a sweep cell B does not prove in a sampled run.
-    b: Option<bool>,
+    /// B-FRI's and B-STIR's; `None`: a sweep cell B does not prove in a
+    /// sampled run.
+    b: Option<[bool; 2]>,
 }
 
-/// B's verdict on `case`: its verifier on B's proof of the case's trace.
-/// `prove_trace` does not check the trace, so it proves every trace of the
-/// circuit's shape: an error is a fault of B's prover and fails the test.
-fn b_accepts<S: AirSuite, EF: BExt<S::F>>(
-    prepared: &Prepared<S, EF, Fri>,
+/// B's verdict on `case` (B-FRI or B-STIR, `I`): its verifier on B's proof
+/// of the case's trace. `prove_trace` does not check the trace, so it
+/// proves every trace of the circuit's shape: an error is a fault of B's
+/// prover and fails the test.
+fn b_accepts<S: AirSuite, EF: BExt<S::F>, I: Iopp<S, EF>>(
+    prepared: &Prepared<S, EF, I>,
     case: &Case<S>,
     what: &str,
 ) -> bool
@@ -191,13 +236,21 @@ where
         let sweep = m.name.starts_with("sweep/");
         let cases = (m.cases)();
         let every = !sweep || sweep_mode == Sweep::Full || m.name == "sweep/path";
-        // One prepared statement per distinct circuit.
-        let mut prepared: HashMap<usize, Prepared<S, EF, Fri>> = HashMap::new();
+        // One prepared statement per distinct circuit and candidate.
+        type Both<S, EF> = (Prepared<S, EF, Fri>, Prepared<S, EF, Stir>);
+        let mut prepared: HashMap<usize, Both<S, EF>> = HashMap::new();
         for case in &cases {
             let key = Arc::as_ptr(case.circuit_ref()) as *const () as usize;
             prepared.entry(key).or_insert_with(|| {
-                Prepared::new_shared(CROSS, Arc::clone(case.circuit_ref()), b.clone(), fri)
-                    .unwrap_or_else(|e| panic!("{} {}: B configuration: {e}", S::NAME, m.name))
+                let circuit = case.circuit_ref();
+                let by_fri = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), fri)
+                    .unwrap_or_else(|e| panic!("{} {}: B-FRI configuration: {e}", S::NAME, m.name));
+                let p = stir_like(&by_fri, &b);
+                let by_stir = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), p)
+                    .unwrap_or_else(|e| {
+                        panic!("{} {}: B-STIR configuration: {e}", S::NAME, m.name)
+                    });
+                (by_fri, by_stir)
             });
         }
         let verdicts: Vec<Verdicts> = cases
@@ -219,16 +272,25 @@ where
                 Verdicts {
                     check: r.is_ok(),
                     a_trace: (release && (!sweep || r.is_ok())).then(|| a_trace_accepts(case)),
-                    b: proven.then(|| b_accepts(&prepared[&key], case, &what)),
+                    b: proven.then(|| {
+                        let (by_fri, by_stir) = &prepared[&key];
+                        [
+                            b_accepts(by_fri, case, &format!("{what} (FRI)")),
+                            b_accepts(by_stir, case, &format!("{what} (STIR)")),
+                        ]
+                    }),
                 }
             })
             .collect();
         for (case, v) in cases.iter().zip(&verdicts) {
-            if let Some(b) = v.b {
+            for (candidate, b) in ["B-FRI", "B-STIR"]
+                .into_iter()
+                .zip(v.b.into_iter().flatten())
+            {
                 assert_eq!(
                     b,
                     v.check,
-                    "{} {} {}: B {} what the circuit's check {}",
+                    "{} {} {}: {candidate} {} what the circuit's check {}",
                     S::NAME,
                     m.name,
                     case.label,
@@ -271,8 +333,8 @@ where
         total += by_b;
         accepted += ok;
         println!(
-            "{} {}: {} cases, {by_b} proven by B, {by_a} by A's trace path (no panic), \
-             {ok} accepted by A and B, {:.1} s",
+            "{} {}: {} cases, {by_b} proven by B-FRI and B-STIR, {by_a} by A's trace path \
+             (no panic), {ok} accepted by A, B-FRI and B-STIR, {:.1} s",
             S::NAME,
             m.name,
             cases.len(),
@@ -280,7 +342,7 @@ where
         );
     }
     println!(
-        "{}: {total} cases proven by B, {accepted} accepted by both",
+        "{}: {total} cases proven by B-FRI and B-STIR, {accepted} accepted by all three",
         S::NAME
     );
     // Rejections, and in release builds honest controls accepted (debug
@@ -332,24 +394,39 @@ fn a_rejects_bytes<P: serde::de::DeserializeOwned, E>(
     });
 }
 
-/// One statement case `c`: A (`a`) and B (`b`) each prove and verify it,
-/// agree on its outputs, and each rejects the other's proof (`label` names
-/// the case).
+/// One statement case `c`: A (`a`), B-FRI (`bf`) and B-STIR (`bs`) each
+/// prove and verify it, agree on its outputs, and each rejects the others'
+/// proofs (`label` names the case).
 macro_rules! exchange {
-    ($a:expr, $b:expr, $c:expr, $label:expr) => {{
-        let (a, b, c, label) = (&$a, &$b, $c, $label);
+    ($a:expr, $bf:expr, $bs:expr, $c:expr, $label:expr) => {{
+        let (a, bf, bs, c, label) = (&$a, &$bf, &$bs, $c, $label);
         let (pa, out_a) = a.prove(&c.public, &c.witness).expect("A proves");
         a.verify(&c.public, &out_a, &pa).expect("A verifies");
-        let (pb, out_b) = b.prove(&c.public, &c.witness).expect("B proves");
-        b.verify(&c.public, &out_b, &pb).expect("B verifies");
+        let (pf, out_f) = bf.prove(&c.public, &c.witness).expect("B-FRI proves");
+        bf.verify(&c.public, &out_f, &pf).expect("B-FRI verifies");
+        let (ps, out_s) = bs.prove(&c.public, &c.witness).expect("B-STIR proves");
+        bs.verify(&c.public, &out_s, &ps).expect("B-STIR verifies");
         assert_eq!(out_a, c.outputs);
-        assert_eq!(out_b, c.outputs);
+        assert_eq!(out_f, c.outputs);
+        assert_eq!(out_s, c.outputs);
         let a_bytes = postcard::to_allocvec(&pa).expect("serialize");
-        rejected(&format!("{label}: A's proof to B"), || {
-            b.verify(&c.public, &c.outputs, &a_bytes)
+        rejected(&format!("{label}: A's proof to B-FRI"), || {
+            bf.verify(&c.public, &c.outputs, &a_bytes)
         });
-        a_rejects_bytes(&format!("{label}: B's proof to A"), &pb, |proof| {
+        rejected(&format!("{label}: A's proof to B-STIR"), || {
+            bs.verify(&c.public, &c.outputs, &a_bytes)
+        });
+        a_rejects_bytes(&format!("{label}: B-FRI's proof to A"), &pf, |proof| {
             a.verify(&c.public, &c.outputs, proof)
+        });
+        a_rejects_bytes(&format!("{label}: B-STIR's proof to A"), &ps, |proof| {
+            a.verify(&c.public, &c.outputs, proof)
+        });
+        rejected(&format!("{label}: B-FRI's proof to B-STIR"), || {
+            bs.verify(&c.public, &c.outputs, &pf)
+        });
+        rejected(&format!("{label}: B-STIR's proof to B-FRI"), || {
+            bf.verify(&c.public, &c.outputs, &ps)
         });
     }};
 }
@@ -365,23 +442,32 @@ macro_rules! vectors_tests {
             let (b, p) = b_zk_params::<S>();
             let name = S::NAME;
 
+            // B-STIR's parameters follow each statement's tested degree.
+            let bf = BTransfer::<S, EF>::new(b.clone(), p).expect("B-FRI");
+            let sp = stir_like(bf.prepared(), &b);
             exchange!(
                 ZkTransfer::<S, EF, $w, $d, $salt>::new(a_params(k)).expect("A"),
-                BTransfer::<S, EF>::new(b.clone(), p).expect("B"),
+                bf,
+                BTransfer::<S, EF, Stir>::new(b.clone(), sp).expect("B-STIR"),
                 &v.transfer,
                 format!("{name} transfer")
             );
+            let bf = BPol::<S, EF>::new(b.clone(), p).expect("B-FRI");
+            let sp = stir_like(bf.prepared(), &b);
             exchange!(
                 ZkPol::<S, EF, $w, $d, $salt>::new(a_params(k)).expect("A"),
-                BPol::<S, EF>::new(b.clone(), p).expect("B"),
+                bf,
+                BPol::<S, EF, Stir>::new(b.clone(), sp).expect("B-STIR"),
                 &v.pol,
                 format!("{name} pol")
             );
             // PoQ, every role.
             let a = ZkPoq::<S, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
-            let bq = BPoq::<S, EF>::new(b, p).expect("B");
+            let bf = BPoq::<S, EF>::new(b.clone(), p).expect("B-FRI");
+            let sp = stir_like(bf.prepared(), &b);
+            let bs = BPoq::<S, EF, Stir>::new(b, sp).expect("B-STIR");
             for (role, c) in v.poq.iter().enumerate() {
-                exchange!(a, bq, c, format!("{name} poq {role}"));
+                exchange!(a, bf, bs, c, format!("{name} poq {role}"));
             }
         }
     };

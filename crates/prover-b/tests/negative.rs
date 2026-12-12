@@ -1,20 +1,30 @@
-//! Spec §2.6 N6 for prover B (FRI, spec §12.7) on the four suites: an
-//! honest proof verifies with its honest inputs, and is rejected (an `Err`,
-//! never a panic) when verified with
+//! Spec §2.6 N6 for prover B, FRI (spec §12.7) and STIR (spec §12.8), on
+//! the four suites: an honest proof verifies with its honest inputs, and
+//! is rejected (an `Err`, never a panic) when verified with
 //!
 //! - any one public input or output element changed, each in turn;
 //! - another statement ID (the same circuit and byte lengths), another
 //!   suite of the field (the same statement), or another protocol string
-//!   (the same FRI proof under the STIR and WHIR strings);
+//!   (the same proof under the other candidates' strings);
 //! - any one field of the configuration changed (`BConfig`: the extension
 //!   degree, the blowup, the queries, each proof-of-work site, the
 //!   batching, the salt and the cap height; `FriParams`: the arity, the
-//!   final length and the input coset leaves);
+//!   final length and the input coset leaves; `StirParams`: the first and
+//!   the later folds' arity, the final length, the out-of-domain samples
+//!   and each `t_i`, a change of the round count `M` made together with
+//!   `round_queries` of the new `M`, so that a verifier exists);
 //! - another byte input (`msg`, `k_part_one`, `k_part_two`), or one a byte
 //!   shorter (its last byte dropped) or longer (a zero byte appended): 31
 //!   or 33 bytes, 15 or 17 bytes;
 //! - a preprocessed commitment supplied with the proof (B's proof never
 //!   carries one: the verifier's own key is the only one it reads).
+//!
+//! STIR's `round_queries` of another length than `M` is a configuration
+//! refusal: `Prepared::new` returns an `Err`, without a panic.
+//!
+//! `fri_and_stir_proofs_do_not_cross`: a FRI proof given to STIR's verifier
+//! and a STIR proof given to FRI's, the same statement and `BParams`, are
+//! both rejected.
 //!
 //! Release builds run every statement (ZKTransfer, PoL, PoQ in its three
 //! roles); debug builds the gate circuit under a `msg`-like and the hash
@@ -24,16 +34,18 @@
 
 mod common;
 
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use common::{Instance, fri, gate, hash, params, statements};
+use common::{Instance, fri, gate, hash, log_degree_of, params, statements, stir_fit_first};
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::{ProofRng, StatementId};
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
-use pq_prover_b::iopp::fri::{FriParams, FriProof};
+use pq_prover_b::iopp::fri::FriParams;
+use pq_prover_b::iopp::stir::{Stir, StirParams};
 use pq_prover_b::iopp::{Input, Iopp};
 use pq_prover_b::stark::{BParams, Prepared, VerifyError};
 use pq_prover_b::{Batching, Candidate, ConfigError, Fri, Transcript};
@@ -59,13 +71,161 @@ fn instances<S: AirSuite>() -> Vec<Instance<S>> {
     }
 }
 
-/// The configuration of the honest proofs: blowup 2, 16 queries, a few
-/// proof-of-work bits at every site, independent batching, cap height 2;
-/// binary folds to 8 coefficients, input coset leaves off.
-fn config<S: Suite>() -> (BParams, FriParams) {
-    let mut b = params::<S>(Batching::Independent, 16);
-    b.pow.commit = 1;
-    (b, fri(1, 3, false))
+/// A candidate under test: its honest configuration and its own
+/// parameters changed.
+trait Tested<S: AirSuite, EF: BExt<S::F>>: Iopp<S, EF>
+where
+    S::F: TwoAdicField + Ord,
+{
+    /// The candidate's name in the messages.
+    const NAME: &'static str;
+
+    /// The configuration of the honest proofs for the tested degree
+    /// `2^log_degree`.
+    fn config(log_degree: usize) -> (BParams, Self::Params);
+
+    /// Every configuration of the candidate's own parameters one field away
+    /// from `p`, each one the candidate accepts, named.
+    fn changed(b: &BParams, p: &Self::Params, log_degree: usize) -> Vec<(String, Self::Params)>;
+
+    /// Parameters the candidate refuses at configuration time, named.
+    fn refused(p: &Self::Params) -> Vec<(String, Self::Params)>;
+}
+
+/// FRI: blowup 2, 16 queries, a few proof-of-work bits at every site,
+/// independent batching, cap height 2; binary folds to 8 coefficients,
+/// input coset leaves off.
+impl<S: AirSuite, EF: BExt<S::F>> Tested<S, EF> for Fri
+where
+    S::F: TwoAdicField + Ord,
+{
+    const NAME: &'static str = "FRI";
+
+    fn config(_: usize) -> (BParams, FriParams) {
+        let mut b = params::<S>(Batching::Independent, 16);
+        b.pow.commit = 1;
+        (b, fri(1, 3, false))
+    }
+
+    fn changed(_: &BParams, p: &FriParams, _: usize) -> Vec<(String, FriParams)> {
+        let mut out = Vec::new();
+        let mut with = |name: &str, f: &dyn Fn(&mut FriParams)| {
+            let mut p = *p;
+            f(&mut p);
+            out.push((name.to_owned(), p));
+        };
+        with("log_arity + 1", &|p| p.log_arity += 1);
+        with("log_final_len + 1", &|p| p.log_final_len += 1);
+        with("log_final_len - 1", &|p| p.log_final_len -= 1);
+        with("input_coset_leaves", &|p| {
+            p.input_coset_leaves = !p.input_coset_leaves
+        });
+        out
+    }
+
+    fn refused(_: &FriParams) -> Vec<(String, FriParams)> {
+        Vec::new()
+    }
+}
+
+/// STIR's honest schedule shape: `(log_first_folding, log_folding,
+/// log_final_len, ood_samples, t)`: a first fold of 4, later folds of 8 to
+/// 8 coefficients, one out-of-domain sample, 8 queries per round (`t_0·k_0
+/// = 32`, within the hash smoke circuit's masks with a first fold of 8).
+/// Every `d_i` is at least 16 on the tested circuits, so that `s + 1` is
+/// accepted with the same `t_i`.
+const STIR_SHAPE: (usize, usize, usize, usize, usize) = (2, 3, 3, 1, 8);
+
+/// STIR's parameters `(log_first_folding, log_folding, log_final_len)` with
+/// `round_queries` fitted to their round count (`stir_fit_first`), `t_0`
+/// and `s` those of `b` and `p`.
+fn stir_refit(
+    b: &BParams,
+    p: &StirParams,
+    log_degree: usize,
+    folds: (usize, usize, usize),
+) -> StirParams {
+    let mut b2 = b.clone();
+    let (first, folding, final_len) = folds;
+    let p2 = stir_fit_first(
+        &mut b2,
+        log_degree,
+        first,
+        folding,
+        final_len,
+        p.ood_samples,
+        STIR_SHAPE.4,
+    );
+    assert_eq!(b2.num_queries, b.num_queries, "{p2:?}: t_0 kept");
+    assert_eq!(p2.ood_samples, p.ood_samples, "{p2:?}: s kept");
+    p2
+}
+
+impl<S: AirSuite, EF: BExt<S::F>> Tested<S, EF> for Stir
+where
+    S::F: TwoAdicField + Ord,
+{
+    const NAME: &'static str = "STIR";
+
+    fn config(log_degree: usize) -> (BParams, StirParams) {
+        let (first, folding, final_len, s, t) = STIR_SHAPE;
+        let mut b = params::<S>(Batching::Independent, t);
+        b.pow.commit = 1;
+        let p = stir_fit_first(&mut b, log_degree, first, folding, final_len, s, t);
+        assert!(p.round_queries.len() >= 2, "{p:?}: at least two rounds");
+        (b, p)
+    }
+
+    fn changed(b: &BParams, p: &StirParams, log_degree: usize) -> Vec<(String, StirParams)> {
+        let (first, folding, final_len) = (p.log_first_folding, p.log_folding, p.log_final_len);
+        let mut out = Vec::new();
+        // The fold arities and the final length: M may change, so
+        // round_queries is refitted with them.
+        for (name, folds) in [
+            ("log_first_folding + 1", (first + 1, folding, final_len)),
+            ("log_first_folding - 1", (first - 1, folding, final_len)),
+            ("log_folding + 1", (first, folding + 1, final_len)),
+            ("log_folding - 1", (first, folding - 1, final_len)),
+            ("log_final_len + 1", (first, folding, final_len + 1)),
+            ("log_final_len - 1", (first, folding, final_len - 1)),
+        ] {
+            let p2 = stir_refit(b, p, log_degree, folds);
+            let m = p2.round_queries.len();
+            out.push((format!("{name} (M = {m})"), p2));
+        }
+        for (name, s) in [
+            ("ood_samples + 1", p.ood_samples + 1),
+            ("ood_samples - 1", p.ood_samples - 1),
+        ] {
+            out.push((
+                name.to_owned(),
+                StirParams {
+                    ood_samples: s,
+                    ..p.clone()
+                },
+            ));
+        }
+        // Each t_i, i = 1, …, M (t_0 is BParams' num_queries).
+        for i in 0..p.round_queries.len() {
+            for (sign, delta) in [("+", 1isize), ("-", -1)] {
+                let mut p2 = p.clone();
+                p2.round_queries[i] = p2.round_queries[i].wrapping_add_signed(delta);
+                out.push((format!("t_{} {sign} 1", i + 1), p2));
+            }
+        }
+        out
+    }
+
+    fn refused(p: &StirParams) -> Vec<(String, StirParams)> {
+        let mut longer = p.clone();
+        longer.round_queries.push(STIR_SHAPE.4);
+        let mut shorter = p.clone();
+        shorter.round_queries.pop();
+        vec![
+            ("round_queries of M + 1 counts".to_owned(), longer),
+            ("round_queries of M - 1 counts".to_owned(), shorter),
+        ]
+    }
 }
 
 /// Asserts that `verify` returns an `Err` and does not panic.
@@ -77,115 +237,110 @@ fn rejected(what: &str, verify: impl FnOnce() -> Result<(), VerifyError>) {
     }
 }
 
-/// FRI under another candidate's protocol string: the same proofs, the
-/// binding's protocol string and element those of `C`.
+/// The candidate `I` under another candidate's protocol string: the same
+/// proofs, the binding's protocol string and element those of
+/// `Candidate::ALL[C]`.
 #[derive(Clone, Copy, Debug)]
-struct Relabelled<const C: usize>;
+struct Relabelled<I, const C: usize>(PhantomData<I>);
 
-impl<S: Suite, EF: BExt<S::F>, const C: usize> Iopp<S, EF> for Relabelled<C>
+impl<S: Suite, EF: BExt<S::F>, I: Iopp<S, EF>, const C: usize> Iopp<S, EF> for Relabelled<I, C>
 where
     S::F: TwoAdicField + Ord,
 {
-    type Params = FriParams;
-    type Proof = FriProof<S, EF>;
+    type Params = I::Params;
+    type Proof = I::Proof;
 
     fn candidate() -> Candidate {
         Candidate::ALL[C]
     }
 
-    fn config_elems(p: &FriParams) -> Vec<S::F> {
-        <Fri as Iopp<S, EF>>::config_elems(p)
+    fn config_elems(p: &I::Params) -> Vec<S::F> {
+        I::config_elems(p)
     }
 
-    fn input_leaf_arity(p: &FriParams) -> usize {
-        <Fri as Iopp<S, EF>>::input_leaf_arity(p)
+    fn input_leaf_arity(p: &I::Params) -> usize {
+        I::input_leaf_arity(p)
     }
 
     fn check(
         b: &BParams,
-        p: &FriParams,
+        p: &I::Params,
         log_degree: usize,
         log_lde: usize,
     ) -> Result<(), ConfigError> {
-        <Fri as Iopp<S, EF>>::check(b, p, log_degree, log_lde)
+        I::check(b, p, log_degree, log_lde)
     }
 
-    fn revealed_functionals(b: &BParams, p: &FriParams, log_degree: usize) -> usize {
-        <Fri as Iopp<S, EF>>::revealed_functionals(b, p, log_degree)
+    fn revealed_functionals(b: &BParams, p: &I::Params, log_degree: usize) -> usize {
+        I::revealed_functionals(b, p, log_degree)
     }
 
-    fn tree_leaves(b: &BParams, p: &FriParams, log_degree: usize) -> Vec<usize> {
-        <Fri as Iopp<S, EF>>::tree_leaves(b, p, log_degree)
+    fn tree_leaves(b: &BParams, p: &I::Params, log_degree: usize) -> Vec<usize> {
+        I::tree_leaves(b, p, log_degree)
     }
 
     fn prove(
         b: &BParams,
-        p: &FriParams,
+        p: &I::Params,
         codeword: &[EF],
         log_degree: usize,
         transcript: &mut Transcript<S>,
         salts: &mut ProofRng<S>,
     ) -> (Self::Proof, Vec<usize>) {
-        <Fri as Iopp<S, EF>>::prove(b, p, codeword, log_degree, transcript, salts)
+        I::prove(b, p, codeword, log_degree, transcript, salts)
     }
 
     fn verify(
         b: &BParams,
-        p: &FriParams,
+        p: &I::Params,
         proof: &Self::Proof,
         log_degree: usize,
         transcript: &mut Transcript<S>,
         input: &mut Input<'_, EF>,
     ) -> Result<(), VerifyError> {
-        <Fri as Iopp<S, EF>>::verify(b, p, proof, log_degree, transcript, input)
+        I::verify(b, p, proof, log_degree, transcript, input)
     }
 
     fn encode(proof: &Self::Proof, w: &mut Writer<S>) {
-        <Fri as Iopp<S, EF>>::encode(proof, w);
+        I::encode(proof, w);
     }
 
     fn decode(
         b: &BParams,
-        p: &FriParams,
+        p: &I::Params,
         log_degree: usize,
         r: &mut Reader<'_, S>,
     ) -> Result<Self::Proof, DecodeError> {
-        <Fri as Iopp<S, EF>>::decode(b, p, log_degree, r)
+        I::decode(b, p, log_degree, r)
     }
 }
 
-/// Every configuration one field away from `(b, p)`, named.
-fn changed_configs(b: &BParams, p: &FriParams) -> Vec<(&'static str, BParams, FriParams)> {
+/// Every `BParams` one field away from `b`, named.
+fn changed_bparams(b: &BParams) -> Vec<(&'static str, BParams)> {
     let mut out = Vec::new();
-    let mut with = |name, f: &dyn Fn(&mut BParams, &mut FriParams)| {
-        let (mut b, mut p) = (b.clone(), *p);
-        f(&mut b, &mut p);
-        out.push((name, b, p));
+    let mut with = |name, f: &dyn Fn(&mut BParams)| {
+        let mut b = b.clone();
+        f(&mut b);
+        out.push((name, b));
     };
-    with("log_blowup + 1", &|b, _| b.log_blowup += 1);
-    with("num_queries + 1", &|b, _| b.num_queries += 1);
-    with("num_queries - 1", &|b, _| b.num_queries -= 1);
-    with("pow_lookup + 1", &|b, _| b.pow.lookup += 1);
-    with("pow_ood + 1", &|b, _| b.pow.ood += 1);
-    with("pow_batch + 1", &|b, _| b.pow.batch += 1);
-    with("pow_commit + 1", &|b, _| b.pow.commit += 1);
-    with("pow_query + 1", &|b, _| b.pow.query += 1);
-    with("pow_query - 1", &|b, _| b.pow.query -= 1);
-    with("batching", &|b, _| {
+    with("log_blowup + 1", &|b| b.log_blowup += 1);
+    with("num_queries + 1", &|b| b.num_queries += 1);
+    with("num_queries - 1", &|b| b.num_queries -= 1);
+    with("pow_lookup + 1", &|b| b.pow.lookup += 1);
+    with("pow_ood + 1", &|b| b.pow.ood += 1);
+    with("pow_batch + 1", &|b| b.pow.batch += 1);
+    with("pow_commit + 1", &|b| b.pow.commit += 1);
+    with("pow_query + 1", &|b| b.pow.query += 1);
+    with("pow_query - 1", &|b| b.pow.query -= 1);
+    with("batching", &|b| {
         b.batching = match b.batching {
             Batching::Powers => Batching::Independent,
             Batching::Independent => Batching::Powers,
         }
     });
-    with("salt_elems + 1", &|b, _| b.salt_elems += 1);
-    with("cap_height + 1", &|b, _| b.cap_height += 1);
-    with("cap_height - 1", &|b, _| b.cap_height -= 1);
-    with("log_arity + 1", &|_, p| p.log_arity += 1);
-    with("log_final_len + 1", &|_, p| p.log_final_len += 1);
-    with("log_final_len - 1", &|_, p| p.log_final_len -= 1);
-    with("input_coset_leaves", &|_, p| {
-        p.input_coset_leaves = !p.input_coset_leaves
-    });
+    with("salt_elems + 1", &|b| b.salt_elems += 1);
+    with("cap_height + 1", &|b| b.cap_height += 1);
+    with("cap_height - 1", &|b| b.cap_height -= 1);
     out
 }
 
@@ -200,9 +355,36 @@ fn slices(inputs: &[Vec<u8>]) -> Vec<&[u8]> {
     inputs.iter().map(Vec::as_slice).collect()
 }
 
-/// N6 on `S` with the extension `EF` (and `EF2`, the field's other one),
-/// `S2` the other suite of the field.
-fn n6<S, EF, EF2, S2>()
+/// `inst`'s proof under the protocol string of `Candidate::ALL[C]` (unless
+/// it is `I`'s own) is rejected.
+fn relabelled_rejects<S, EF, I, const C: usize>(
+    name: &str,
+    inst: &Instance<S>,
+    b: &BParams,
+    p: &I::Params,
+    proof: &[u8],
+) where
+    S: AirSuite,
+    S::F: TwoAdicField + Ord,
+    EF: BExt<S::F>,
+    I: Iopp<S, EF>,
+{
+    if Candidate::ALL[C] == I::candidate() {
+        return;
+    }
+    let other =
+        Prepared::<S, EF, Relabelled<I, C>>::new(inst.id, (inst.circuit)(), b.clone(), p.clone())
+            .expect("configuration");
+    assert_eq!(other.config().candidate, Candidate::ALL[C]);
+    rejected(
+        &format!("{name}: {:?}'s protocol string", Candidate::ALL[C]),
+        || other.verify(&inst.publics, &slices(&inst.bytes), proof),
+    );
+}
+
+/// N6 for the candidate `I` on `S` with the extension `EF` (and `EF2`, the
+/// field's other one), `S2` the other suite of the field.
+fn n6<S, EF, EF2, S2, I>()
 where
     S: AirSuite,
     S::F: TwoAdicField + Ord,
@@ -211,13 +393,15 @@ where
     S2: AirSuite,
     S2::F: TwoAdicField + Ord,
     EF: BExt<S2::F>,
+    I: Tested<S, EF> + Tested<S, EF2, Params = <I as Iopp<S, EF>>::Params> + Tested<S2, EF>,
 {
-    let (b, p) = config::<S>();
     let mut with_prep = 0;
     for (index, inst) in instances::<S>().into_iter().enumerate() {
-        let name = format!("{} {}", S::NAME, inst.name);
-        let prepared = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b.clone(), p)
-            .expect("configuration");
+        let name = format!("{} {} {}", <I as Tested<S, EF>>::NAME, S::NAME, inst.name);
+        let log_degree = log_degree_of(&(inst.circuit)());
+        let (b, p) = <I as Tested<S, EF>>::config(log_degree);
+        let prepared = Prepared::<S, EF, I>::new(inst.id, (inst.circuit)(), b.clone(), p.clone())
+            .unwrap_or_else(|e| panic!("{name}: configuration: {e}"));
         let bytes = inst.byte_inputs();
         let proof = prepared
             .prove(&inst.publics, &inst.witness, &bytes)
@@ -245,7 +429,7 @@ where
             }
         }
         for id in others {
-            let other = Prepared::<S, EF, Fri>::new(id, (inst.circuit)(), b.clone(), p)
+            let other = Prepared::<S, EF, I>::new(id, (inst.circuit)(), b.clone(), p.clone())
                 .expect("configuration");
             rejected(&format!("{name}: statement {}", id.name()), || {
                 other.verify(&inst.publics, &bytes, &proof)
@@ -253,44 +437,57 @@ where
         }
 
         // Another suite of the field: the same statement, its own honest
-        // instance. The proof hash differs too, so this rejection does not
-        // isolate the suite name; `suite_name_binds` (`tests/transcript.rs`)
-        // does, on the binding alone.
+        // instance and configuration (STIR's round queries follow the
+        // circuit's degree). The proof hash differs too, so this rejection
+        // does not isolate the suite name; `suite_name_binds`
+        // (`tests/transcript.rs`) does, on the binding alone.
         let inst2 = instances::<S2>().swap_remove(index);
         assert_eq!(inst2.id, inst.id);
-        let other = Prepared::<S2, EF, Fri>::new(inst2.id, (inst2.circuit)(), b.clone(), p)
-            .expect("configuration");
+        let (b2, p2) = <I as Tested<S2, EF>>::config(log_degree_of(&(inst2.circuit)()));
+        let other =
+            Prepared::<S2, EF, I>::new(inst2.id, (inst2.circuit)(), b2, p2).expect("configuration");
         rejected(&format!("{name}: suite {}", S2::NAME), || {
             other.verify(&inst2.publics, &slices(&inst2.bytes), &proof)
         });
 
         // Another protocol string.
-        let stir = Prepared::<S, EF, Relabelled<1>>::new(inst.id, (inst.circuit)(), b.clone(), p)
-            .expect("configuration");
-        let whir = Prepared::<S, EF, Relabelled<2>>::new(inst.id, (inst.circuit)(), b.clone(), p)
-            .expect("configuration");
-        assert_eq!(stir.config().candidate, Candidate::Stir);
-        rejected(&format!("{name}: STIR's protocol string"), || {
-            stir.verify(&inst.publics, &bytes, &proof)
-        });
-        rejected(&format!("{name}: WHIR's protocol string"), || {
-            whir.verify(&inst.publics, &bytes, &proof)
-        });
+        relabelled_rejects::<S, EF, I, 0>(&name, &inst, &b, &p, &proof);
+        relabelled_rejects::<S, EF, I, 1>(&name, &inst, &b, &p, &proof);
+        relabelled_rejects::<S, EF, I, 2>(&name, &inst, &b, &p, &proof);
 
         // Each configuration field changed: the extension degree, then
-        // every `BParams` and `FriParams` field.
-        let other = Prepared::<S, EF2, Fri>::new(inst.id, (inst.circuit)(), b.clone(), p)
+        // every `BParams` field and every field of the candidate's own.
+        let other = Prepared::<S, EF2, I>::new(inst.id, (inst.circuit)(), b.clone(), p.clone())
             .expect("configuration");
         rejected(&format!("{name}: k = {}", EF2::DIMENSION), || {
             other.verify(&inst.publics, &bytes, &proof)
         });
-        for (field, b2, p2) in changed_configs(&b, &p) {
-            let other = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b2, p2)
+        let changed = changed_bparams(&b)
+            .into_iter()
+            .map(|(field, b2)| (field.to_owned(), b2, p.clone()))
+            .chain(
+                <I as Tested<S, EF>>::changed(&b, &p, log_degree)
+                    .into_iter()
+                    .map(|(field, p2)| (field, b.clone(), p2)),
+            );
+        for (field, b2, p2) in changed {
+            let other = Prepared::<S, EF, I>::new(inst.id, (inst.circuit)(), b2, p2)
                 .unwrap_or_else(|e| panic!("{name}: {field}: {e}"));
             assert_ne!(other.config(), prepared.config(), "{name}: {field}");
             rejected(&format!("{name}: {field}"), || {
                 other.verify(&inst.publics, &bytes, &proof)
             });
+        }
+        // The candidate's configuration refusals: an `Err`, no panic.
+        for (field, p2) in <I as Tested<S, EF>>::refused(&p) {
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                Prepared::<S, EF, I>::new(inst.id, (inst.circuit)(), b.clone(), p2).map(|_| ())
+            }));
+            assert!(
+                matches!(r, Ok(Err(ConfigError::Iopp(_)))),
+                "{name}: {field}: {:?}",
+                r.map_err(|_| "a panic")
+            );
         }
 
         // Another byte input; one a trailing zero byte shorter or longer.
@@ -357,6 +554,42 @@ where
     assert!(with_prep > 0, "an instance with preprocessed columns");
 }
 
+/// A FRI proof given to STIR's verifier and a STIR proof given to FRI's,
+/// the same statement and `BParams` (STIR's), are rejected; each verifies
+/// under its own candidate.
+fn proofs_do_not_cross<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    for inst in instances::<S>() {
+        let name = format!("{} {}", S::NAME, inst.name);
+        let log_degree = log_degree_of(&(inst.circuit)());
+        let (b, sp) = <Stir as Tested<S, EF>>::config(log_degree);
+        let (_, fp) = <Fri as Tested<S, EF>>::config(log_degree);
+        let fri = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b.clone(), fp)
+            .unwrap_or_else(|e| panic!("{name}: FRI configuration: {e}"));
+        let stir = Prepared::<S, EF, Stir>::new(inst.id, (inst.circuit)(), b, sp)
+            .unwrap_or_else(|e| panic!("{name}: STIR configuration: {e}"));
+        let bytes = inst.byte_inputs();
+        let by_fri = fri
+            .prove(&inst.publics, &inst.witness, &bytes)
+            .expect("FRI proves");
+        let by_stir = stir
+            .prove(&inst.publics, &inst.witness, &bytes)
+            .expect("STIR proves");
+        fri.verify(&inst.publics, &bytes, &by_fri)
+            .expect("FRI verifies");
+        stir.verify(&inst.publics, &bytes, &by_stir)
+            .expect("STIR verifies");
+        rejected(&format!("{name}: a FRI proof to STIR"), || {
+            stir.verify(&inst.publics, &bytes, &by_fri)
+        });
+        rejected(&format!("{name}: a STIR proof to FRI"), || {
+            fri.verify(&inst.publics, &bytes, &by_stir)
+        });
+    }
+}
+
 macro_rules! suite {
     ($module:ident, $s:ty, $ef:ty, $ef2:ty, $s2:ty) => {
         mod $module {
@@ -364,7 +597,17 @@ macro_rules! suite {
 
             #[test]
             fn honest_proof_rejected_with_other_inputs() {
-                n6::<$s, $ef, $ef2, $s2>();
+                n6::<$s, $ef, $ef2, $s2, Fri>();
+            }
+
+            #[test]
+            fn stir_honest_proof_rejected_with_other_inputs() {
+                n6::<$s, $ef, $ef2, $s2, Stir>();
+            }
+
+            #[test]
+            fn fri_and_stir_proofs_do_not_cross() {
+                proofs_do_not_cross::<$s, $ef>();
             }
         }
     };

@@ -160,10 +160,10 @@ fn stir_rounds_match_spec_table() {
     // log_first_folding + log_final_len = log_degree, no later fold.
     let p = first_fold(4, 4, 6, 0, vec![]);
     assert_eq!(stir::rounds(13, 10, &p).len(), 1);
-    assert!(matches!(
+    assert_eq!(
         stir::check(&bparams(3, 1), &p, 10, 13),
-        Err(ConfigError::Iopp(_))
-    ));
+        Err(ConfigError::Iopp(NO_ROUND))
+    );
 }
 
 /// With `log_first_folding = log_folding`, `rounds` is the schedule STIR
@@ -217,6 +217,22 @@ fn refused(t0: usize, p: &StirParams, log_degree: usize, log_lde: usize) {
     );
 }
 
+/// Asserts that `p` (with `t_0 = t0`) is refused with the message `why`.
+fn refused_with(t0: usize, p: &StirParams, log_degree: usize, log_lde: usize, why: &'static str) {
+    let b = bparams(log_lde - log_degree, t0);
+    assert_eq!(
+        stir::check(&b, p, log_degree, log_lde),
+        Err(ConfigError::Iopp(why)),
+        "{p:?} (t_0 = {t0}, log_degree {log_degree}, log_lde {log_lde})"
+    );
+}
+
+/// `check`'s refusal of `log_first_folding = 0`.
+const FIRST_FOLD_ZERO: &str = "STIR's log_first_folding must be at least 1";
+/// `check`'s refusal of `log_first_folding + log_final_len ≥ log_degree`.
+const NO_ROUND: &str =
+    "STIR needs at least one round: log_first_folding + log_final_len below log_degree";
+
 /// Asserts that `p` (with `t_0 = t0`) is accepted.
 fn accepted(t0: usize, p: &StirParams, log_degree: usize, log_lde: usize) {
     let b = bparams(log_lde - log_degree, t0);
@@ -237,15 +253,35 @@ fn stir_configuration_refused() {
 
     // log_first_folding = 0 refused, 1 accepted (r = 1, 2, 1: d_1 = 2^5,
     // d_2 = 2^3).
-    refused(4, &first_fold(0, 2, 2, 1, vec![3]), ld, lde);
-    refused(4, &first_fold(0, 2, 2, 1, vec![3, 3]), ld, lde);
+    // Each by its own check, not by the `M = 0` or round-count checks
+    // that follow.
+    refused_with(
+        4,
+        &first_fold(0, 2, 2, 1, vec![3]),
+        ld,
+        lde,
+        FIRST_FOLD_ZERO,
+    );
+    refused_with(
+        4,
+        &first_fold(0, 2, 2, 1, vec![3, 3]),
+        ld,
+        lde,
+        FIRST_FOLD_ZERO,
+    );
     accepted(4, &first_fold(1, 2, 2, 1, vec![3, 3]), ld, lde);
     // log_first_folding + log_final_len ≥ log_degree refused, one below
     // accepted (r = 3, 1: a binary last fold).
-    refused(4, &first_fold(4, 2, 2, 1, vec![]), ld, lde);
-    refused(4, &first_fold(4, 2, 2, 1, vec![3]), ld, lde);
-    refused(4, &first_fold(5, 2, 2, 1, vec![]), ld, lde);
-    refused(4, &first_fold(usize::MAX, 2, 2, 1, vec![3]), ld, lde);
+    refused_with(4, &first_fold(4, 2, 2, 1, vec![]), ld, lde, NO_ROUND);
+    refused_with(4, &first_fold(4, 2, 2, 1, vec![3]), ld, lde, NO_ROUND);
+    refused_with(4, &first_fold(5, 2, 2, 1, vec![]), ld, lde, NO_ROUND);
+    refused_with(
+        4,
+        &first_fold(usize::MAX, 2, 2, 1, vec![3]),
+        ld,
+        lde,
+        NO_ROUND,
+    );
     accepted(4, &first_fold(3, 2, 2, 1, vec![3]), ld, lde);
     // t_0 + s < d_1 with d_1 = d_0/k_0: k_0 = 2 gives d_1 = 2^5, so
     // t_0 + s = 32 refused, 31 accepted.
