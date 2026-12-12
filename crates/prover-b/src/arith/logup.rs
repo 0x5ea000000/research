@@ -264,13 +264,13 @@ pub fn aux_trace<F: TwoAdicField, EF: ExtensionField<F>>(
     if width == 0 {
         return Ok(Mat::new(Vec::new(), 0));
     }
-    let prep = LogUpPrep::new(program, layout, publics, challenges);
+    let prep = Split::new(program, layout, publics, challenges);
     // The constant fingerprints, inverted once (a zero one is zero on every
     // row).
     let constant: Vec<EF> = prep
         .columns
         .iter()
-        .flat_map(|c| c.constant.iter().map(|&(_, d, _)| d))
+        .flat_map(|c| c.constant.iter().map(|&(_, d)| d))
         .collect();
     if constant.iter().any(|d| d.is_zero()) {
         return Err(LogUpError::ZeroDenominator);
@@ -310,7 +310,7 @@ pub fn aux_trace<F: TwoAdicField, EF: ExtensionField<F>>(
             let mut c = 0;
             for (j, column) in prep.columns.iter().enumerate() {
                 let mut sum = EF::ZERO;
-                for &(i, _, _) in &column.constant {
+                for &(i, _) in &column.constant {
                     sum += constant_inv[c] * counts[i];
                     c += 1;
                 }
@@ -404,10 +404,28 @@ fn others_products<E: PrimeCharacteristicRing + Copy>(values: &[E]) -> Vec<E> {
         .collect()
 }
 
-impl<EF: Field> LogUpPrep<EF> {
-    /// The preparation for the challenges `(α, β)`, with the constant
-    /// fingerprints of the public values `publics`.
-    pub fn new<F>(
+/// The split of each fraction column's interactions into constant ones,
+/// with their fingerprints, and varying ones, for the challenges: all that
+/// [`aux_trace`] reads, and what [`LogUpPrep`] completes with the products
+/// of the constant fingerprints.
+struct Split<EF> {
+    alpha: EF,
+    powers: Vec<EF>,
+    columns: Vec<SplitColumn<EF>>,
+}
+
+/// One fraction column of a [`Split`].
+struct SplitColumn<EF> {
+    /// Each constant interaction with its fingerprint.
+    constant: Vec<(usize, EF)>,
+    /// The other interactions, in AIR order.
+    varying: Vec<usize>,
+}
+
+impl<EF: Field> Split<EF> {
+    /// The split for the challenges `(α, β)`, with the constant fingerprints
+    /// of the public values `publics`.
+    fn new<F>(
         program: &Program<F>,
         layout: &LogUpLayout,
         publics: &[F],
@@ -454,18 +472,14 @@ impl<EF: Field> LogUpPrep<EF> {
             .map(|group| {
                 let (constant, varying): (Vec<usize>, Vec<usize>) =
                     group.iter().partition(|&&i| is_constant(i));
-                let d: Vec<EF> = constant
-                    .iter()
-                    .map(|&i| fingerprint::<F, F, EF, EF>(program, i, &values, alpha, &powers))
-                    .collect();
-                let others = others_products(&d);
-                ColumnPrep {
-                    constant_product: d.iter().copied().product(),
+                SplitColumn {
                     constant: constant
                         .into_iter()
-                        .zip(d)
-                        .zip(others)
-                        .map(|((i, d), o)| (i, d, o))
+                        .map(|i| {
+                            let d =
+                                fingerprint::<F, F, EF, EF>(program, i, &values, alpha, &powers);
+                            (i, d)
+                        })
                         .collect(),
                     varying,
                 }
@@ -474,6 +488,46 @@ impl<EF: Field> LogUpPrep<EF> {
         Self {
             alpha,
             powers,
+            columns,
+        }
+    }
+}
+
+impl<EF: Field> LogUpPrep<EF> {
+    /// The preparation for the challenges `(α, β)`, with the constant
+    /// fingerprints of the public values `publics`.
+    pub fn new<F>(
+        program: &Program<F>,
+        layout: &LogUpLayout,
+        publics: &[F],
+        challenges: (EF, EF),
+    ) -> Self
+    where
+        F: Field,
+        EF: ExtensionField<F>,
+    {
+        let split = Split::new(program, layout, publics, challenges);
+        let columns = split
+            .columns
+            .into_iter()
+            .map(|column| {
+                let d: Vec<EF> = column.constant.iter().map(|&(_, d)| d).collect();
+                let others = others_products(&d);
+                ColumnPrep {
+                    constant_product: d.iter().copied().product(),
+                    constant: column
+                        .constant
+                        .into_iter()
+                        .zip(others)
+                        .map(|((i, d), o)| (i, d, o))
+                        .collect(),
+                    varying: column.varying,
+                }
+            })
+            .collect();
+        Self {
+            alpha: split.alpha,
+            powers: split.powers,
             columns,
         }
     }

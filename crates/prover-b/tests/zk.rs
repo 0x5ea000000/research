@@ -21,6 +21,10 @@
 //! - `revealed_values_are_uniform` (release, ignored by default): over 4 000
 //!   proofs each of two witnesses of the gate circuit, the opened values at
 //!   `ζ` and at the queries are uniform and indistinguishable (χ²).
+//! - `revealed_pairs_are_uniform` (release, ignored by default): the same
+//!   for the pair of each main column's values at an opened input point `x`
+//!   and at `x·g` (the quotient at `x` reads the trace at `x·g`, so the
+//!   trace mask must make the pair uniform, not only each value).
 
 mod common;
 
@@ -416,6 +420,67 @@ where
     check("quotient chunk 0 at query".into(), &ca[1], &cb[1]);
 }
 
+/// The pair `(ŵ(x), ŵ(x·g))` of every main column, `x` the first opened
+/// input point: the low two bits of each, one of 16 joint cells, over 4 000
+/// proofs of each of two witnesses; uniform and the same for both (χ²).
+fn uniform_pairs<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    const PROOFS: u64 = 4000;
+    const CELLS: usize = 16;
+    // χ² with 15 degrees of freedom: P[χ² > 37.70] = 0.001.
+    const CRITICAL: f64 = 37.70;
+    let (a, b) = (gate::<S>(3), gate::<S>(5));
+    let prepared = prepare::<S, EF>(&a, Batching::Powers);
+    let w = prepared.program().main_width();
+    let cell =
+        |x: S::F, y: S::F| ((x.as_canonical_u64() % 4) * 4 + y.as_canonical_u64() % 4) as usize;
+    let histograms = |inst: &common::Instance<S>, seed: u64| {
+        let mut h = vec![vec![0u64; CELLS]; w];
+        for i in 0..PROOFS {
+            let (proof, record) = prepared
+                .prove_with_hooks(
+                    &inst.publics,
+                    &inst.witness,
+                    &[],
+                    entropy(seed + i),
+                    &Hooks::default(),
+                )
+                .expect("prove");
+            let parts = prepared.parts(&proof).expect("parts");
+            assert_eq!(record.next_of_first.len(), w, "ŵ at x·g, every main column");
+            for c in 0..w {
+                h[c][cell(parts.round1.rows[0][c], record.next_of_first[c])] += 1;
+            }
+        }
+        h
+    };
+    let ha = histograms(&a, 3 << 32);
+    let hb = histograms(&b, 4 << 32);
+    for c in 0..w {
+        let (ua, ub, two) = (
+            chi2_uniform(&ha[c]),
+            chi2_uniform(&hb[c]),
+            chi2_two(&ha[c], &hb[c]),
+        );
+        println!(
+            "{} column {c} at (x, x·g): χ² {ua:.1} / {ub:.1} uniform, {two:.1} between",
+            S::NAME
+        );
+        assert!(
+            ua < CRITICAL && ub < CRITICAL,
+            "{} column {c}: the pair is not uniform",
+            S::NAME
+        );
+        assert!(
+            two < CRITICAL,
+            "{} column {c}: the witnesses differ",
+            S::NAME
+        );
+    }
+}
+
 macro_rules! suite {
     ($m:ident, $s:ty, $ef:ty) => {
         mod $m {
@@ -459,4 +524,11 @@ suite!(kb_rpo, KbRpo, Kb5);
 fn revealed_values_are_uniform() {
     uniform::<GlP2, Gl3>();
     uniform::<KbP2, Kb5>();
+}
+
+#[test]
+#[ignore = "release: 16 000 proofs; run once per change of the ZK layer"]
+fn revealed_pairs_are_uniform() {
+    uniform_pairs::<GlP2, Gl3>();
+    uniform_pairs::<KbP2, Kb5>();
 }

@@ -4,6 +4,7 @@
 //! query-dependent counts bounded at decode, and no trailing bytes.
 
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
+use p3_goldilocks::Goldilocks;
 use pq_primitives::{Digest, GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
@@ -291,6 +292,29 @@ fn rejects_counts_above_the_configuration() {
     );
     assert_eq!(
         Reader::<GlP2>::new(&bytes).elems(usize::MAX),
+        Err(DecodeError::Eof)
+    );
+}
+
+/// A leaf whose byte size overflows (`leaf_len` and `salt_elems` from the
+/// configuration) is refused as too long, not reported as the end of the
+/// proof.
+#[test]
+fn per_leaf_overflow_is_not_eof() {
+    let mut w = Writer::<GlP2>::new();
+    w.len(1);
+    w.elem(Goldilocks::ONE);
+    let bytes = w.finish();
+    for (leaf_len, salt_elems) in [(usize::MAX, 1), (usize::MAX / 8 + 1, 0), (1, usize::MAX)] {
+        assert_eq!(
+            Reader::<GlP2>::new(&bytes).opening(leaf_len, salt_elems, 4, 4),
+            Err(DecodeError::TooLong),
+            "leaf of {leaf_len} elements and {salt_elems} salt elements"
+        );
+    }
+    // A leaf that fits but is not in the bytes is still the end of the proof.
+    assert_eq!(
+        Reader::<GlP2>::new(&bytes).opening(2, 0, 4, 4),
         Err(DecodeError::Eof)
     );
 }

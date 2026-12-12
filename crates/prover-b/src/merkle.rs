@@ -29,7 +29,7 @@
 use core::borrow::Borrow;
 use core::fmt;
 
-use p3_field::{Field, PackedValue, PrimeCharacteristicRing};
+use p3_field::{Field, PackedValue, PrimeCharacteristicRing, PrimeField64};
 use p3_matrix::Matrix;
 use pq_primitives::{Digest, Dst, Suite, dst_tag, proof_compress, proof_leaf_hash, proof_rate};
 
@@ -92,6 +92,11 @@ fn for_each_chunk<T: Send>(out: &mut [T], chunk: usize, f: impl Fn(usize, &mut [
 fn leaf_hash_packed<S: Suite>(buf: &[S::F], len: usize, tag: &[S::F], out: &mut [S::F]) {
     let (w, d) = (S::WIDTH, S::DIGEST_LEN);
     let lanes = Packed::<S>::WIDTH;
+    // The length is one element, as in the reference `proof_leaf_hash`.
+    debug_assert!(
+        (len as u64) < S::F::ORDER_U64,
+        "proof-leaf sponge: input length below p"
+    );
     let mut state = vec![Packed::<S>::ZERO; w];
     state[0] = Packed::<S>::from_fn(|_| S::F::from_usize(len));
     for (s, &t) in state[1..d].iter_mut().zip(tag) {
@@ -382,7 +387,9 @@ impl<S: Suite> Tree<S> {
 
     /// The multi-opening of the leaves `indices` (natural leaf indices of
     /// §12.3, sorted and deduplicated here): their contents and salts in
-    /// index order, then the minimal siblings of §12.3.
+    /// index order, then the minimal siblings of §12.3. No index (`&[]`)
+    /// gives the empty opening (no rows, salts or siblings), which
+    /// [`verify_opening`] rejects ([`MerkleError::Indices`]).
     ///
     /// # Panics
     ///

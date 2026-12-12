@@ -772,3 +772,24 @@ fn commit_refuses_salts_of_another_height() {
     // Coset leaves of 2 rows: 4 leaves, but 8 salt rows.
     let _ = commit::<KbP2>(&[&m], Some(&salts), 0, Some(2));
 }
+
+/// Opening no leaf gives the empty opening (no rows, salts or siblings),
+/// which the verifier rejects: an opening names at least one leaf.
+fn open_empty<S: Suite>(seed: u64) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let m = random_mat::<S::F>(&mut rng, 16, 3);
+    let salts = random_mat::<S::F>(&mut rng, 16, salt_elems::<S>());
+    let (cap, tree) = commit::<S>(&[&m], Some(&salts), 1, None);
+    let opening = tree.open(&[]);
+    assert!(opening.rows.is_empty() && opening.salts.is_empty() && opening.siblings.is_empty());
+    assert_eq!(
+        verify_opening::<S>(&cap, 16, None, &[], &opening, &[3], salt_elems::<S>()),
+        Err(MerkleError::Indices)
+    );
+}
+
+#[test]
+fn open_empty_is_empty() {
+    open_empty::<GlP2>(1);
+    open_empty::<KbRpo>(2);
+}

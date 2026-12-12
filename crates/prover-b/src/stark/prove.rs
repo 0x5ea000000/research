@@ -42,8 +42,10 @@ pub struct Hooks {
 /// (`trace_mask`: `r`'s first coefficients over the main columns;
 /// `quotient_mask`: `t_0`'s) and of the committed coefficients they must
 /// equal (`ŵ`'s coefficients from `X^{|H|}` on; `q̂_0`'s from `X^{k̂}` on),
-/// of the randomizer, the opened positions (sorted) and (feature `log`)
-/// its transcript operations.
+/// of the randomizer, the opened positions (sorted), (feature `test-config`)
+/// the masked main trace's values at `x·g` for the first opened input point
+/// `x` (the first point of the first opened leaf) and (feature `log`) its
+/// transcript operations.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
 pub struct Record<F, EF> {
@@ -57,6 +59,7 @@ pub struct Record<F, EF> {
     pub quotient_mask_applied: Vec<F>,
     pub randomizer: Vec<EF>,
     pub positions: Vec<usize>,
+    pub next_of_first: Vec<F>,
     pub log: Vec<Op>,
 }
 
@@ -470,6 +473,13 @@ where
         sorted.sort_unstable();
         sorted.dedup();
         record.positions.clone_from(&sorted);
+        #[cfg(feature = "test-config")]
+        if let Some(&j) = sorted.first() {
+            // Leaf `j`'s first point is the point of natural index `j`.
+            let x = shift * S::F::two_adic_generator(d.log_lde).exp_u64(j as u64);
+            let g = S::F::two_adic_generator(d.log_n);
+            record.next_of_first = eval_columns::<S::F, S::F>(&main_coeffs, x * g);
+        }
         let proof = Proof::<S, EF, I::Proof> {
             round1_cap: cap1,
             lookup_pow,
