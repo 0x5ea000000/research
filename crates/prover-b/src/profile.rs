@@ -40,13 +40,15 @@ pub enum Phase {
     Fri,
     /// FRI's layer trees.
     FriMerkle,
-    /// STIR's folds: `f`'s fold into `ĝ_1`, each `PolyFold`.
+    /// STIR's folds: `r_0^fold` and `f`'s fold into `ĝ_1`, each `PolyFold`,
+    /// the final polynomial's absorption and the final indices.
     StirFold,
-    /// STIR's out-of-domain replies, quotients and degree corrections.
+    /// STIR's out-of-domain samples and replies, each round's message,
+    /// quotients and degree corrections.
     StirQuotient,
     /// STIR's interpolation of `ĝ_1` and each `g_i` on `L_i`.
     StirLde,
-    /// STIR's round trees.
+    /// STIR's round trees and the absorption of their caps.
     StirMerkle,
     /// Every proof-of-work search.
     Grinding,

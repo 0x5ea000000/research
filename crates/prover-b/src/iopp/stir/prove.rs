@@ -65,6 +65,7 @@ where
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
 {
+    phase!(StirFold);
     let log_lde = codeword.len().trailing_zeros() as usize;
     let geo = Geometry::<S::F>::new(log_lde, log_degree, p);
     let m = geo.m();
@@ -81,7 +82,6 @@ where
     // Transcript 1, then ĝ_1 from f's values.
     let fold0_pow = transcript.grind(b.pow.commit);
     let r_fold: EF = transcript.sample_ext();
-    phase!(StirFold);
     let folded = fold_word(
         codeword.to_vec(),
         r[0].log_n,
@@ -110,27 +110,28 @@ where
             geo.domains[i].shift(),
         );
         let s = salts(salt_rng, 1 << r[i].log_leaves(), b.salt_elems);
-        let (cap, tree) = {
+        let cap = {
             nested_phase!(StirMerkle);
-            merkle::commit::<S>(
+            let (cap, tree) = merkle::commit::<S>(
                 &[Arc::new(evals)],
                 Some(s),
                 b.cap_height,
                 Some(1 << r[i].log_fold),
-            )
+            );
+            for digest in &cap {
+                transcript.observe_digest(digest);
+            }
+            trees.push(tree);
+            cap
         };
-        for digest in &cap {
-            transcript.observe_digest(digest);
-        }
-        trees.push(tree);
 
         // The out-of-domain samples and their replies.
+        phase!(StirQuotient);
         let ood = ood::sample(
             || transcript.sample_ext::<EF>(),
             p.ood_samples,
             |x| geo.excluded(i, *x),
         );
-        phase!(StirQuotient);
         let mut ood_answers: Vec<EF> = ood.iter().map(|&x| eval_ext(&g_hat, x)).collect();
         if let Some((ci, j)) = cheat.ood_offset
             && ci == i
@@ -152,7 +153,6 @@ where
             .collect();
 
         // G_i: the out-of-domain points, then the distinct shift points.
-        phase!(StirQuotient);
         let points: Vec<EF> = ood
             .iter()
             .copied()
