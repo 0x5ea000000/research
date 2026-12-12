@@ -3033,12 +3033,12 @@ choice is restated in its paragraph below.
 - **The folds** follow §12.7's schedule: full folds of `k = 2^{log_folding}`, the last
   possibly partial. §5.3 takes one `k` and `M = ⌊log_k(d/d_stop)⌋`; Construction 5.2
   allows any powers of two.
-- **The folding factor** is at least 4, as in Theorem 5.1 and §5.3 (e); the last,
-  partial fold may be binary, which Construction 5.2 allows.
+- **The folding factor** is at least 4, as in Theorem 5.1 and §5.3, ingredient (e);
+  the last, partial fold may be binary, which Construction 5.2 allows.
 - **At least one round** (`M ≥ 1`): with `M = 0`, STIR is one FRI fold and a final
   polynomial.
-- **The domains** are cosets, since `L_0 = K` is one: §5.3 (d) takes `L_i = ω·⟨ω²⟩` for
-  subgroups, and B shifts each `L_i` alike (*Domains*), keeping Remark 5.3's
+- **The domains** are cosets, since `L_0 = K` is one: §5.3, setting (d) takes `L_i =
+  ω·⟨ω²⟩` for subgroups, and B shifts each `L_i` alike (*Domains*), keeping Remark 5.3's
   disjointness.
 - **`G_i` is a set.** Out-of-domain samples that collide with a domain point, with the
   folded previous domain or with each other are drawn again, and repeated shift indices
@@ -3062,7 +3062,7 @@ choice is restated in its paragraph below.
 
 **Rounds.** The folds `r_0, …, r_M` are §12.7's fold schedule with `log_arity =
 log_folding`: `M + 1` folds and `M` rounds, all folds full (`r_i = log_folding`) except
-possibly the last. Round `i` (`0 ≤ i ≤ M`) tests the degree `d_i = 2^{log_degree −
+possibly the last. Fold `i` (`0 ≤ i ≤ M`) tests the degree `d_i = 2^{log_degree −
 Σ_{j<i} r_j}` (`d_0 = T`) and folds by `k_i = 2^{r_i}`, so `d_{i+1} = d_i/k_i`, and the
 final polynomial has `d_M/k_M = 2^{log_final_len}` coefficients. Examples:
 
@@ -3191,8 +3191,8 @@ specification's claim: no published work proves it, and its proof is owed.
 
 **Configuration checks** (STIR's own, at configuration time):
 
-- `log_folding ≥ 2` (Theorem 5.1 and §5.3 (e) take `k ≥ 4`); the last fold may be
-  binary;
+- `log_folding ≥ 2` (Theorem 5.1 and §5.3, ingredient (e) take `k ≥ 4`); the last
+  fold may be binary;
 - `log_folding ≤ log_degree`, which keeps every parameter far below `p`, so that no two
   configurations share a binding (§12.2);
 - `log_final_len < log_degree`, and `M ≥ 1` (at least one round);
@@ -3200,7 +3200,8 @@ specification's claim: no published work proves it, and its proof is owed.
 - every `t_i` (`0 ≤ i ≤ M`) is at least 1 and at most `2^24`, far below `p` (§12.2);
 - for every round `i = 1, …, M`, `t_{i−1} + s < d_i` (computed without overflow): then
   `|G_i| < d_i`, as Lemma 4.4 needs;
-- `|K| > T` (§12.6's blowup, repeated so that the check stands alone).
+- `|K| = 2^{log_blowup}·T` and `|K| > T` (§12.6's LDE coset and blowup, repeated so
+  that the checks stand alone).
 
 The proof-of-work cap, the salt rule, the leakage budget and the domains are §12.6's.
 `pq_prover_b::iopp::stir::check` makes these checks; the calculator calls it, so it
