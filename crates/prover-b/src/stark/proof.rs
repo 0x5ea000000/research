@@ -1,5 +1,7 @@
 //! The proof (spec §12.6, the proof layout) and its encoding (§12.4).
 
+use std::sync::Arc;
+
 use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_primitives::Suite;
@@ -47,10 +49,11 @@ pub(super) struct Proof<S: Suite, EF, P> {
 }
 
 /// The preprocessed key: the columns' coefficients, their evaluations on
-/// the evaluation domain (stored order) and their unsalted tree on `K`.
+/// the evaluation domain (stored order) and their unsalted tree on `K`
+/// (which shares the evaluations on `K`).
 pub(super) struct PrepKey<S: Suite> {
     pub(super) coeffs: Mat<S::F>,
-    pub(super) evals: Mat<S::F>,
+    pub(super) evals: Arc<Mat<S::F>>,
     pub(super) tree: Tree<S>,
 }
 

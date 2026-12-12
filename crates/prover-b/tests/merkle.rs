@@ -12,6 +12,8 @@
 //!   opening is an `Err`, never a panic;
 //! - one thread and sixteen commit the same tree.
 
+use std::sync::Arc;
+
 use p3_field::{
     BasedVectorSpace, Field, PackedValue, PrimeCharacteristicRing, PrimeField64, TwoAdicField,
 };
@@ -113,8 +115,8 @@ impl<S: Suite> Fixture<S> {
         let mats: Vec<Mat<S::F>> = widths.iter().map(|&w| random_mat(rng, n, w)).collect();
         let leaves = n >> log_arity(coset);
         let salts = salted.then(|| random_mat(rng, leaves, salt_elems::<S>()));
-        let refs: Vec<&Mat<S::F>> = mats.iter().collect();
-        let (cap, tree) = commit::<S>(&refs, salts.as_ref(), cap_height, coset);
+        let shared: Vec<Arc<Mat<S::F>>> = mats.iter().cloned().map(Arc::new).collect();
+        let (cap, tree) = commit::<S>(&shared, salts.clone(), cap_height, coset);
         Self {
             mats,
             salts,
@@ -282,7 +284,7 @@ where
     for log_a in 0..=3 {
         let a = 1usize << log_a;
         let coset = (a > 1).then_some(a);
-        let (cap, tree) = commit::<S>(&[&stored], None, 1, coset);
+        let (cap, tree) = commit::<S>(&[Arc::new(stored.clone())], None, 1, coset);
         let leaves: Vec<usize> = (0..n / a).collect();
         let opening = tree.open(&leaves);
         verify_opening::<S>(&cap, n, coset, &leaves, &opening, &[width], 0).expect("valid");
@@ -702,7 +704,8 @@ fn parallel_serial<S: Suite>(seed: u64) {
         random_mat(&mut rng, n, 9),
     ];
     let salts = random_mat::<S::F>(&mut rng, n / 2, salt_elems::<S>());
-    let run = || commit::<S>(&[&mats[0], &mats[1]], Some(&salts), 3, Some(2));
+    let mats = [Arc::new(mats[0].clone()), Arc::new(mats[1].clone())];
+    let run = || commit::<S>(&mats, Some(salts.clone()), 3, Some(2));
     let (cap1, tree1) = in_pool(1, run);
     let (cap16, tree16) = in_pool(16, run);
     assert_eq!(cap1, cap16);
@@ -738,7 +741,7 @@ fn ext_coordinates<S: Suite, EF: BasedVectorSpace<S::F> + Copy + Send + Sync>(se
             );
         }
     }
-    let (cap, tree) = commit::<S>(&[&flat], None, 0, None);
+    let (cap, tree) = commit::<S>(&[Arc::new(flat.clone())], None, 0, None);
     let opening = tree.open(&[5]);
     verify_opening::<S>(&cap, n, None, &[5], &opening, &[width * k], 0).expect("valid");
     let coords: Vec<S::F> = (0..width)
@@ -761,7 +764,7 @@ fn ext_matrix_is_committed_as_coordinates() {
 #[should_panic(expected = "power of two")]
 fn commit_refuses_non_power_of_two_height() {
     let m = Mat::new(vec![Goldilocks::ZERO; 6], 2);
-    let _ = commit::<GlP2>(&[&m], None, 0, None);
+    let _ = commit::<GlP2>(&[Arc::new(m)], None, 0, None);
 }
 
 #[test]
@@ -770,7 +773,7 @@ fn commit_refuses_salts_of_another_height() {
     let m = Mat::new(vec![KoalaBear::ZERO; 16], 2);
     let salts = Mat::new(vec![KoalaBear::ZERO; 5 * 8], 5);
     // Coset leaves of 2 rows: 4 leaves, but 8 salt rows.
-    let _ = commit::<KbP2>(&[&m], Some(&salts), 0, Some(2));
+    let _ = commit::<KbP2>(&[Arc::new(m)], Some(salts), 0, Some(2));
 }
 
 /// Opening no leaf gives the empty opening (no rows, salts or siblings),
@@ -779,7 +782,7 @@ fn open_empty<S: Suite>(seed: u64) {
     let mut rng = StdRng::seed_from_u64(seed);
     let m = random_mat::<S::F>(&mut rng, 16, 3);
     let salts = random_mat::<S::F>(&mut rng, 16, salt_elems::<S>());
-    let (cap, tree) = commit::<S>(&[&m], Some(&salts), 1, None);
+    let (cap, tree) = commit::<S>(&[Arc::new(m)], Some(salts), 1, None);
     let opening = tree.open(&[]);
     assert!(opening.rows.is_empty() && opening.salts.is_empty() && opening.siblings.is_empty());
     assert_eq!(

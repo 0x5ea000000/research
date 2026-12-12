@@ -18,6 +18,7 @@
 //! A fold of arity `2^r` by `β` is `r` binary folds by `β, β², β⁴, …`.
 
 use core::fmt;
+use std::sync::Arc;
 
 use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_primitives::Suite;
@@ -410,8 +411,8 @@ where
                 let s = salts(salt_rng, leaves, b.salt_elems);
                 nested_phase!(FriMerkle);
                 let (cap, tree) = merkle::commit::<S>(
-                    &[&flatten::<S::F, EF>(&word)],
-                    Some(&s),
+                    &[Arc::new(flatten::<S::F, EF>(&word))],
+                    Some(s),
                     b.cap_height,
                     Some(1 << layer.log_arity),
                 );

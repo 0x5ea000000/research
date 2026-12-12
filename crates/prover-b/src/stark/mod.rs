@@ -23,6 +23,7 @@
 use core::fmt;
 use core::marker::PhantomData;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use p3_field::{PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
@@ -194,6 +195,15 @@ impl From<DecodeError> for VerifyError {
     }
 }
 
+/// The first `rows` rows of `m` as a shared matrix: `m` itself if it has
+/// exactly that many (no copy), else a copy of the prefix.
+fn prefix_shared<T: Clone + Send + Sync>(m: &Arc<Mat<T>>, rows: usize) -> Arc<Mat<T>> {
+    match prefix(m, rows) {
+        Cow::Borrowed(_) => Arc::clone(m),
+        Cow::Owned(p) => Arc::new(p),
+    }
+}
+
 /// The first `rows` rows of `m` (the coset of that size, stored order).
 fn prefix<T: Clone + Send + Sync>(m: &Mat<T>, rows: usize) -> Cow<'_, Mat<T>> {
     if m.width == 0 || m.values.len() == rows * m.width {
@@ -319,10 +329,13 @@ where
         let shift = ntt::default_shift::<S::F>();
         let prep = (program.prep().width > 0).then(|| {
             let coeffs = ntt::coeffs_from_evals(program.prep().clone());
-            let evals = ntt::evals_on_coset(coeffs.clone(), dims.log_eval - dims.log_n, shift);
-            let on_k = prefix(&evals, dims.lde());
-            let (_, tree) =
-                merkle::commit::<S>(&[&on_k], None, params.cap_height, Some(dims.arity));
+            let evals = Arc::new(ntt::evals_on_coset(
+                coeffs.clone(),
+                dims.log_eval - dims.log_n,
+                shift,
+            ));
+            let on_k = prefix_shared(&evals, dims.lde());
+            let (_, tree) = merkle::commit::<S>(&[on_k], None, params.cap_height, Some(dims.arity));
             PrepKey {
                 coeffs,
                 evals,

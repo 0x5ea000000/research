@@ -354,8 +354,8 @@ where
             let leaves = 1usize << (layer.log_height - layer.log_arity);
             let s = pq_prover_b::zk::rng::salts(&mut salts, leaves, b.salt_elems);
             let (cap, tree) = merkle::commit::<S>(
-                &[&flatten(&word)],
-                Some(&s),
+                &[std::sync::Arc::new(flatten(&word))],
+                Some(s),
                 b.cap_height,
                 Some(1 << layer.log_arity),
             );

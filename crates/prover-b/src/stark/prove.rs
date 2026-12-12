@@ -1,5 +1,7 @@
 //! The prover: the restart loop and one attempt (spec §12.6, steps 1–14).
 
+use std::sync::Arc;
+
 use p3_field::{Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::Trace;
@@ -7,7 +9,7 @@ use pq_prover::{ProofRng, os_entropy};
 
 use super::deep::{combine_ext, divide_by_vanishing, eval_columns};
 use super::proof::{Proof, observe_cap};
-use super::{Prepared, ProveError, Restart, prefix};
+use super::{Prepared, ProveError, Restart, prefix, prefix_shared};
 use crate::arith::logup;
 use crate::arith::quotient::{self, Alphas, Ldes};
 use crate::binding::Batching;
@@ -226,7 +228,7 @@ where
             .take(16)
             .copied()
             .collect();
-        let main_eval = ntt::evals_on_coset(main_coeffs.clone(), eval_blowup, shift);
+        let main_eval = Arc::new(ntt::evals_on_coset(main_coeffs.clone(), eval_blowup, shift));
         let rand_values = randomizer::draw(&mut forks.randomizer, t, k);
         record.randomizer = rand_values
             .values
@@ -234,12 +236,16 @@ where
             .take(4)
             .map(randomizer::value::<S::F, EF>)
             .collect();
-        let rand_lde = randomizer::lde(rand_values, p.log_blowup, shift);
-        let main_k = prefix(&main_eval, lde);
+        let rand_lde = Arc::new(randomizer::lde(rand_values, p.log_blowup, shift));
+        let main_k = prefix_shared(&main_eval, lde);
         let salts1 = salts(&mut forks.input_salts, leaves, p.salt_elems);
         phase!(Merkle);
-        let (cap1, tree1) =
-            merkle::commit::<S>(&[&main_k, &rand_lde], Some(&salts1), p.cap_height, a);
+        let (cap1, tree1) = merkle::commit::<S>(
+            &[Arc::clone(&main_k), Arc::clone(&rand_lde)],
+            Some(salts1),
+            p.cap_height,
+            a,
+        );
 
         // Step 3.
         phase!(Other);
@@ -278,11 +284,11 @@ where
             coeffs.values.resize(t * kw, S::F::ZERO);
             let r = masks::draw_trace(&mut forks.trace, d.trace_mask, kw);
             masks::mask_trace(&mut coeffs, n, &r);
-            let eval = ntt::evals_on_coset(coeffs.clone(), eval_blowup, shift);
-            let on_k = prefix(&eval, lde);
+            let eval = Arc::new(ntt::evals_on_coset(coeffs.clone(), eval_blowup, shift));
+            let on_k = prefix_shared(&eval, lde);
             let s = salts(&mut forks.input_salts, leaves, p.salt_elems);
             phase!(Merkle);
-            let (cap, tree) = merkle::commit::<S>(&[&on_k], Some(&s), p.cap_height, a);
+            let (cap, tree) = merkle::commit::<S>(&[on_k], Some(s), p.cap_height, a);
             phase!(Other);
             observe_cap(&mut transcript, &cap);
             aux_parts = Some((coeffs, eval, cap, tree));
@@ -359,10 +365,15 @@ where
             })
             .take(record.quotient_mask.len())
             .collect();
-        let chunk_lde = ntt::evals_on_coset(chunk_coeffs.clone(), p.log_blowup, shift);
+        let chunk_lde = Arc::new(ntt::evals_on_coset(
+            chunk_coeffs.clone(),
+            p.log_blowup,
+            shift,
+        ));
         let sq = salts(&mut forks.input_salts, leaves, p.salt_elems);
         phase!(Merkle);
-        let (cap_q, tree_q) = merkle::commit::<S>(&[&chunk_lde], Some(&sq), p.cap_height, a);
+        let (cap_q, tree_q) =
+            merkle::commit::<S>(&[Arc::clone(&chunk_lde)], Some(sq), p.cap_height, a);
         phase!(Other);
         observe_cap(&mut transcript, &cap_q);
 
@@ -442,17 +453,12 @@ where
         let gammas = self.gammas(&mut transcript, opened.len());
         let deep = self.deep(&gammas, &opened, zeta, zeta_next);
 
-        // Step 12: f on K, stored order.
-        let prep_k = self.prep.as_ref().map(|pk| prefix(&pk.evals, lde));
-        let aux_k = aux_parts.as_ref().map(|(_, eval, ..)| prefix(eval, lde));
+        // Step 12: f on K, stored order (the input trees' matrices).
+        let prep_k = self.prep.as_ref().map(|pk| &*pk.tree.matrices()[0]);
+        let aux_k = aux_parts.as_ref().map(|(.., tree)| &*tree.matrices()[0]);
         let f = self.deep_codeword(
             &deep,
-            [
-                prep_k.as_deref(),
-                Some(&*main_k),
-                aux_k.as_deref(),
-                Some(&chunk_lde),
-            ],
+            [prep_k, Some(&*main_k), aux_k, Some(&*chunk_lde)],
             &rand_lde,
         );
 

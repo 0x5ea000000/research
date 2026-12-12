@@ -28,6 +28,7 @@
 
 use core::borrow::Borrow;
 use core::fmt;
+use std::sync::Arc;
 
 use p3_field::{Field, PackedValue, PrimeCharacteristicRing, PrimeField64};
 use p3_matrix::Matrix;
@@ -172,11 +173,12 @@ fn compress_level<S: Suite>(prev: &[S::F]) -> Vec<S::F> {
     out
 }
 
-/// A committed round: the prover's data (the matrices in stored order, the
-/// salts, the digests of every level from the leaves up to the cap).
+/// A committed round: the prover's data (the matrices in stored order,
+/// shared with the caller, not copied; the salts; the digests of every
+/// level from the leaves up to the cap).
 #[derive(Clone)]
 pub struct Tree<S: Suite> {
-    mats: Vec<Mat<S::F>>,
+    mats: Vec<Arc<Mat<S::F>>>,
     salts: Option<Mat<S::F>>,
     log_rows: usize,
     log_arity: usize,
@@ -249,7 +251,8 @@ impl<S: Suite> fmt::Debug for Tree<S> {
 }
 
 /// Commits `mats` (all of one height `N`, a power of two, rows in the NTT's
-/// stored bit-reversed order) in one tree, salted by `salts` (one row of
+/// stored bit-reversed order; the tree keeps the shared matrices, it does
+/// not copy them) in one tree, salted by `salts` (one row of
 /// `SALT_ELEMS` per leaf, in leaf order; `None` for a public tree), with
 /// the cap of height `min(cap_height, log2 L)`. `coset_leaves`: `None` for
 /// one row per leaf, `Some(a)` for coset leaves of `a` rows (`a` a power of
@@ -262,8 +265,8 @@ impl<S: Suite> fmt::Debug for Tree<S> {
 /// arity is not a power of two at most `N`, or `salts` does not have one
 /// non-empty row per leaf.
 pub fn commit<S: Suite>(
-    mats: &[&Mat<S::F>],
-    salts: Option<&Mat<S::F>>,
+    mats: &[Arc<Mat<S::F>>],
+    salts: Option<Mat<S::F>>,
     cap_height: usize,
     coset_leaves: Option<usize>,
 ) -> (Cap<S>, Tree<S>) {
@@ -286,7 +289,7 @@ pub fn commit<S: Suite>(
     let log_arity = a.trailing_zeros() as usize;
     let log_leaves = log_rows - log_arity;
     let leaves = 1usize << log_leaves;
-    if let Some(s) = salts {
+    if let Some(s) = &salts {
         assert!(
             s.width > 0 && s.height() == leaves,
             "commit: one salt row per leaf ({leaves}), got {} rows of {}",
@@ -294,7 +297,7 @@ pub fn commit<S: Suite>(
             s.width
         );
     }
-    let salt_elems = salts.map_or(0, |s| s.width);
+    let salt_elems = salts.as_ref().map_or(0, |s| s.width);
     let len = a * mats.iter().map(|m| m.width).sum::<usize>() + salt_elems;
 
     let d = S::DIGEST_LEN;
@@ -306,7 +309,7 @@ pub fn commit<S: Suite>(
         let count = chunk.len() / d;
         let leaf = |j: usize, buf: &mut Vec<S::F>| {
             contents(mats, log_rows, log_arity, j, buf);
-            if let Some(s) = salts {
+            if let Some(s) = &salts {
                 buf.extend_from_slice(&s.values[j * s.width..(j + 1) * s.width]);
             }
         };
@@ -342,8 +345,8 @@ pub fn commit<S: Suite>(
         .map(|x| Digest(x.to_vec()))
         .collect();
     let tree = Tree {
-        mats: mats.iter().map(|&m| m.clone()).collect(),
-        salts: salts.cloned(),
+        mats: mats.to_vec(),
+        salts,
         log_rows,
         log_arity,
         cap_height: c,
@@ -370,7 +373,7 @@ impl<S: Suite> Tree<S> {
     }
 
     /// The committed matrices, in stored (bit-reversed) row order.
-    pub fn matrices(&self) -> &[Mat<S::F>] {
+    pub fn matrices(&self) -> &[Arc<Mat<S::F>>] {
         &self.mats
     }
 
@@ -558,15 +561,22 @@ pub fn verify_opening<S: Suite>(
         return Err(MerkleError::DigestLength);
     }
 
+    // A public tree's leaf is hashed in place; a salted one through one
+    // buffer, its row then its salt.
+    let mut input = Vec::new();
     let mut path: Vec<(usize, Digest<S::F>)> = indices
         .iter()
         .enumerate()
         .map(|(k, &j)| {
-            let mut input = opening.rows[k].clone();
-            if salt_elems > 0 {
+            let digest = if salt_elems == 0 {
+                proof_leaf_hash::<S>(&opening.rows[k])
+            } else {
+                input.clear();
+                input.extend_from_slice(&opening.rows[k]);
                 input.extend_from_slice(&opening.salts[k]);
-            }
-            (j, proof_leaf_hash::<S>(&input))
+                proof_leaf_hash::<S>(&input)
+            };
+            (j, digest)
         })
         .collect();
     let mut siblings = opening.siblings.iter();
