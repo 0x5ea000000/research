@@ -178,6 +178,16 @@ pub struct Dims {
     pub salts_ok: bool,
 }
 
+/// One input tree of a proof, committed on `K` with `|K|/a` leaves (spec
+/// §12.6, step 14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputTree {
+    /// Base elements per row (a leaf holds `a` rows).
+    pub width: usize,
+    /// Salt elements per leaf; 0 for the public preprocessed tree.
+    pub salt_elems: usize,
+}
+
 /// `⌈log2 x⌉`, `x ≥ 1`.
 fn ceil_log2(x: usize) -> usize {
     x.checked_next_power_of_two()
@@ -233,8 +243,43 @@ impl Instance {
         self.log_h + 1
     }
 
+    /// The input trees of a proof, in its order: the preprocessed tree
+    /// (public, if the AIR has preprocessed columns), round 1 (the main
+    /// columns and the randomizer's `k`), the LogUp trace (its `k`-wide
+    /// columns, if the AIR has a bus) and the quotient's `chunks` (`k` wide
+    /// each), the private ones salted with `salt_elems`. The salt rule's
+    /// leaf count ([`Dims::private_leaves`]) and the size model
+    /// ([`crate::prover_b_size`]) both read it.
+    pub fn input_trees(&self, k: usize, chunks: usize, salt_elems: usize) -> Vec<InputTree> {
+        let mut trees = Vec::with_capacity(4);
+        if self.prep_width > 0 {
+            trees.push(InputTree {
+                width: self.prep_width,
+                salt_elems: 0,
+            });
+        }
+        trees.push(InputTree {
+            width: self.main_width + k,
+            salt_elems,
+        });
+        if self.logup.is_some() {
+            trees.push(InputTree {
+                width: k * self.aux_ext_cols,
+                salt_elems,
+            });
+        }
+        trees.push(InputTree {
+            width: k.saturating_mul(chunks),
+            salt_elems,
+        });
+        trees
+    }
+
     /// The sizes `params` and `fri` derive, with the prover's checks
-    /// (module documentation).
+    /// (module documentation). It mirrors the prover's `configure` (the
+    /// checks, their order, the budget, `K_q`, the chunks, the salted
+    /// leaves); `b_refusals_agree_with_prover` (`tests/prover_b.rs`) keeps
+    /// the two equal.
     ///
     /// # Errors
     ///
@@ -322,7 +367,11 @@ impl Instance {
 
         // D4: every salted leaf of one proof.
         let layers = layers(log_lde, log_t, fri);
-        let input_trees = 2 + u64::from(self.logup.is_some());
+        let input_trees = self
+            .input_trees(k, chunks, params.salt_elems)
+            .iter()
+            .filter(|t| t.salt_elems > 0)
+            .count() as u64;
         let private_leaves = layers
             .iter()
             .filter(|l| l.committed)

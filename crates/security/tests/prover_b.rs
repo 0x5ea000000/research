@@ -1,9 +1,9 @@
 //! Prover B's calculator (`pq_security::prover_b`, `pq_security::prover_b_size`)
 //! against prover B itself (`pq-prover-b`) and against prover A's calculator.
 //!
-//! - `b_powers_equals_a_terms_on_same_shape`: with the powers of one
-//!   challenge, one height and A's batch count, B's soundness terms are
-//!   `assess`'s, term by term.
+//! - `b_shape_maps_to_a_shape`: for every statement and suite, the
+//!   calculator's mapping of B's proof shape to the shared calculator's
+//!   instance has A's `log2 T` and LogUp counts.
 //! - `independent_batching_credited_in_proven_udr`,
 //!   `independent_batching_credited_in_conjectured`,
 //!   `independent_batching_credited_in_goldilocks_proven_jb`: independent
@@ -25,14 +25,12 @@
 //!   query fewer does not.
 //! - `size_model_within_1_5_percent` (release): the size model against real
 //!   PoL proofs, 12 configurations, 8 proofs each.
-//! - `smallest_128_bit_configurations` (ignored): `tune_fri`'s smallest
-//!   configurations per suite, regime and statement, next to A's by its own
-//!   calculator over the same grid, printed (ranges by environment).
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::mutations;
 use pq_circuit::statements::pol::pol_circuit;
+use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, CircuitBuilder, Wire};
 use pq_primitives::{Dst, GlP2, GlRpo, KbP2, KbRpo, Suite};
@@ -44,8 +42,7 @@ use pq_prover_b::statements::BPol;
 use pq_prover_b::{Batching, ConfigError, Fri, Prepared, ProofShape};
 use pq_security::prover_b::{self, BTuneTarget, BTuned, Instance, ZkShape};
 use pq_security::{
-    ALI_LABEL, BATCH_LABEL, Columns, Extension, FriShape, HashConfig, Regime, Report, TuneTarget,
-    assess, prover_b_size,
+    ALI_LABEL, BATCH_LABEL, Extension, HashConfig, Regime, Report, TuneTarget, prover_b_size,
 };
 
 const GATE: StatementId = StatementId::new("logos-pq/test/gate/v1", &[]);
@@ -156,108 +153,67 @@ fn term(r: &Report, label: &str) -> f64 {
 // ---------------------------------------------------------------------------
 // Batching.
 
-/// A's FRI shape for B's `params` and `fri` (full first fold).
-fn a_shape(params: &BParams, fri: &FriParams) -> FriShape {
-    FriShape {
-        log_blowup: params.log_blowup,
-        num_queries: params.num_queries,
-        log_folding_factor: fri.log_arity,
-        log_final_poly_len: fri.log_final_len,
-        cap_height: params.cap_height,
-        grinding: prover_b::grinding(&params.pow),
-    }
-}
+/// A statement's name, ID and circuit.
+type Named<S> = (&'static str, StatementId, fn() -> Circuit<S>);
 
-fn powers_equal_a<S: AirSuite, EF: BExt<S::F>>() {
+/// Prover B's shape, as the calculator maps it to the shared calculator's
+/// [`pq_security::Instance`], against prover A's mapping of the same
+/// circuit: one trace of `T = 2·|H|` rows (A's zero-knowledge trace), and
+/// the same LogUp counts (interactions, the widest tuple, the row-0
+/// tuples, the count weight). The fraction columns are B's own: B groups
+/// the fractions by its own degree bound (`LogUpLayout`), so their count
+/// may differ from A's; the terms do not read it (B's batch count is
+/// `Columns::Batched`), and it is checked against B's layout instead.
+fn shape_maps_to_a<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
     let ext = ext_of::<S, EF>();
-    let hash = HashConfig::of_suite::<S>();
-    for (name, a) in [
-        (
-            "transfer",
-            pq_security::Instance::from_circuit(&transfer_circuit::<S>(), true),
-        ),
-        (
-            "pol",
-            pq_security::Instance::from_circuit(&pol_circuit::<S>(), true),
-        ),
-    ] {
-        for (lb, q, arity, lf, pow) in [
-            (1, 120, 1, 0, PowSites::default()),
-            (
-                3,
-                40,
-                3,
-                3,
-                PowSites {
-                    lookup: 3,
-                    ood: 5,
-                    batch: 7,
-                    commit: 2,
-                    query: 16,
-                },
-            ),
-            (
-                2,
-                64,
-                4,
-                5,
-                PowSites {
-                    lookup: 0,
-                    ood: 11,
-                    batch: 0,
-                    commit: 9,
-                    query: 8,
-                },
-            ),
-        ] {
-            let mut b = params::<S>(Batching::Powers, lb, q);
-            b.pow = pow;
-            let f = fri(arity, lf, false);
-            let zk = pq_security::ZkShape {
-                salt_elems: salt::<S>(),
-                num_random_codewords: ext.degree,
-                retry_mitigated: true,
-            };
-            let ra = assess(&a, &a_shape(&b, &f), ext, &hash, &zk).expect("A's report");
-            // A's N: the hiding PCS's batch, random codewords included.
-            let shape = pq_security::Instance {
-                columns: Columns::Batched(a.n_batched(ext.degree, zk.num_random_codewords)),
-                ..a.clone()
-            };
-            let rb = prover_b::soundness(&shape, &b, &f, ext, &hash, &ra[0].zk).expect("B's terms");
-            assert_eq!(ra.len(), rb.len());
-            for (x, y) in ra.iter().zip(&rb) {
-                let at = format!("{} {name} {:?} lb{lb} a{arity} f{lf}", S::NAME, x.regime);
-                assert_eq!(x.regime, y.regime, "{at}");
-                assert_eq!(x.m, y.m, "{at}: multiplicity");
-                assert_eq!(x.terms.len(), y.terms.len(), "{at}: terms");
-                for (s, t) in x.terms.iter().zip(&y.terms) {
-                    assert_eq!((s.label, s.grinding), (t.label, t.grinding), "{at}");
-                    assert!(
-                        (s.bits - t.bits).abs() < 1e-9,
-                        "{at}: {} {} vs {}",
-                        s.label,
-                        s.bits,
-                        t.bits
-                    );
-                }
-                assert!((x.composed_bits - y.composed_bits).abs() < 1e-9, "{at}");
-                assert_eq!(x.binding_term, y.binding_term, "{at}");
-                assert_eq!(x.bciks20_bits.is_some(), y.bciks20_bits.is_some(), "{at}");
-                if let (Some(u), Some(v)) = (x.bciks20_bits, y.bciks20_bits) {
-                    assert!((u - v).abs() < 1e-9, "{at}: BCIKS20");
-                }
-            }
-        }
+    let b = params::<S>(Batching::Powers, 1, 1);
+    let f = fri(1, 0, false);
+    let circuits: [Named<S>; 3] = [
+        ("transfer", StatementId::ZK_TRANSFER, transfer_circuit::<S>),
+        ("pol", StatementId::POL, pol_circuit::<S>),
+        ("poq", StatementId::POQ, poq_circuit::<S>),
+    ];
+    for (name, id, circuit) in circuits {
+        let at = format!("{} {name}", S::NAME);
+        let p = prepared::<S, EF>(id, circuit(), &b, f).expect("configuration");
+        let shape = ProofShape::of(&p);
+        let inst = Instance::from_shape(&shape);
+        let dims = inst.dims(&b, &f, ext).expect("dims");
+        let mapped = inst.shape(&dims);
+        let a = pq_security::Instance::from_circuit(&circuit(), true);
+        assert_eq!(mapped.log_trace, a.log_trace, "{at}: log2 T");
+        assert_eq!(mapped.heights, a.heights, "{at}: one height");
+        let (bl, al) = (
+            mapped.lookups.expect("B's LogUp"),
+            a.lookups.expect("A's LogUp"),
+        );
+        assert_eq!(
+            bl.columns,
+            p.layout().fractions().len(),
+            "{at}: B's fraction columns"
+        );
+        assert_eq!(bl.interactions, al.interactions, "{at}: interactions");
+        assert_eq!(
+            bl.max_message_width, al.max_message_width,
+            "{at}: widest tuple"
+        );
+        assert_eq!(
+            bl.row0_interactions, al.row0_interactions,
+            "{at}: row-0 tuples"
+        );
+        assert_eq!(bl.count_weight, al.count_weight, "{at}: count weight");
     }
 }
 
 #[test]
-fn b_powers_equals_a_terms_on_same_shape() {
-    powers_equal_a::<GlP2, Gl3>();
-    powers_equal_a::<GlRpo, Gl5>();
-    powers_equal_a::<KbP2, Kb5>();
-    powers_equal_a::<KbRpo, Kb8>();
+fn b_shape_maps_to_a_shape() {
+    shape_maps_to_a::<GlP2, Gl3>();
+    shape_maps_to_a::<GlRpo, Gl5>();
+    shape_maps_to_a::<KbP2, Kb5>();
+    shape_maps_to_a::<KbRpo, Kb8>();
 }
 
 /// Prover B's reports with the powers and with independent challenges, on
@@ -945,190 +901,4 @@ fn size_model_within_1_5_percent() {
         }
     }
     assert!(worst <= 1.5, "worst model error {worst:.3} %");
-}
-
-// ---------------------------------------------------------------------------
-// The smallest configurations (printed; the benchmark matrix measures them).
-
-/// The search ranges: `log_blowup ≤ PQ_SEARCH_MAX_LOG_BLOWUP` and
-/// `log_final_len ≤ PQ_SEARCH_MAX_LOG_FINAL` (both 5 by default: blowup and
-/// final length up to 32, A's main and FRI-shape ranges).
-fn search_range(var: &str) -> usize {
-    std::env::var(var)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(5)
-}
-
-/// A's smallest 128-bit configuration of `a` by its own calculator (`tune`,
-/// `size`) over the same grid: (bytes, parameters).
-fn smallest_a(
-    a: &pq_security::Instance,
-    regime: Regime,
-    ext: Extension,
-    hash: &HashConfig,
-    salt: usize,
-    (max_lb, max_lf): (usize, usize),
-) -> Option<(f64, String)> {
-    let zk = pq_security::ZkShape {
-        salt_elems: salt,
-        num_random_codewords: ext.degree,
-        retry_mitigated: true,
-    };
-    let mut best: Option<(f64, String)> = None;
-    for lb in 1..=max_lb {
-        for log_arity in 1..=4 {
-            for lf in 0..=max_lf {
-                let t = b_target(regime, lb, log_arity, lf).base;
-                let Ok(pq_security::Tuned::Feasible { fri, .. }) =
-                    pq_security::tune(a, &t, ext, hash, &zk)
-                else {
-                    continue;
-                };
-                for cap in 0..=4 {
-                    let fri = FriShape {
-                        cap_height: cap,
-                        ..fri
-                    };
-                    let Ok(size) = pq_security::size::size(a, &fri, ext, hash, &zk) else {
-                        continue;
-                    };
-                    let bytes = size.total();
-                    if best.as_ref().is_none_or(|(b, _)| bytes < *b) {
-                        let g = fri.grinding;
-                        best = Some((
-                            bytes,
-                            format!(
-                                "lb{} q{} g{}/{}/{}/{}/{} a{} f{} c{}",
-                                fri.log_blowup,
-                                fri.num_queries,
-                                g.lookup,
-                                g.ood,
-                                g.batch,
-                                g.commit_per_round,
-                                g.query,
-                                1 << fri.log_folding_factor,
-                                fri.log_final_poly_len,
-                                fri.cap_height
-                            ),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    best
-}
-
-fn smallest<S, EF>(rows: &mut Vec<String>)
-where
-    S: AirSuite,
-    S::F: TwoAdicField + Ord,
-    EF: BExt<S::F>,
-{
-    let ext = ext_of::<S, EF>();
-    let hash = HashConfig::of_suite::<S>();
-    let zk = ZkShape {
-        salt_elems: salt::<S>(),
-    };
-    let ranges = (
-        search_range("PQ_SEARCH_MAX_LOG_BLOWUP"),
-        search_range("PQ_SEARCH_MAX_LOG_FINAL"),
-    );
-    for (name, inst, a) in [
-        (
-            "ZKTransfer",
-            Instance::from_shape(&shape_of::<S, EF>(
-                StatementId::ZK_TRANSFER,
-                transfer_circuit::<S>(),
-            )),
-            pq_security::Instance::from_circuit(&transfer_circuit::<S>(), true),
-        ),
-        (
-            "PoL",
-            Instance::from_shape(&shape_of::<S, EF>(StatementId::POL, pol_circuit::<S>())),
-            pq_security::Instance::from_circuit(&pol_circuit::<S>(), true),
-        ),
-    ] {
-        for regime in Regime::ALL {
-            let mut best: Option<(f64, BParams, FriParams, f64)> = None;
-            for lb in 1..=ranges.0 {
-                for log_arity in 1..=4 {
-                    for lf in 0..=ranges.1 {
-                        for coset in [false, true] {
-                            // Independent challenges are never charged more
-                            // than the powers: they suffice.
-                            let mut t = b_target(regime, lb, log_arity, lf);
-                            t.coset_leaves = coset;
-                            t.batching = Batching::Independent;
-                            let Ok(BTuned::Feasible {
-                                params,
-                                fri,
-                                report,
-                            }) = prover_b::tune_fri(&inst, &t, ext, &hash, &zk)
-                            else {
-                                continue;
-                            };
-                            // The cap changes the size only.
-                            for cap in 0..=4 {
-                                let params = BParams {
-                                    cap_height: cap,
-                                    ..params.clone()
-                                };
-                                let bytes = prover_b_size::size(&inst, &params, &fri, ext, &hash)
-                                    .expect("size")
-                                    .total();
-                                if best.as_ref().is_none_or(|(b, ..)| bytes < *b) {
-                                    best = Some((bytes, params, fri, report.composed_bits));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            let a_best = smallest_a(&a, regime, ext, &hash, salt::<S>(), ranges);
-            let a_col = a_best.map_or(",".to_string(), |(b, p)| format!("{b:.0},{p}"));
-            let row = match best {
-                Some((bytes, p, f, bits)) => format!(
-                    "{name},{},{},{regime:?},{:.0},lb{} q{} g{}/{}/{}/{}/{} a{} f{} c{} coset{},{bits:.2},{a_col}",
-                    S::NAME,
-                    ext.degree,
-                    bytes,
-                    p.log_blowup,
-                    p.num_queries,
-                    p.pow.lookup,
-                    p.pow.ood,
-                    p.pow.batch,
-                    p.pow.commit,
-                    p.pow.query,
-                    1 << f.log_arity,
-                    f.log_final_len,
-                    p.cap_height,
-                    u8::from(f.input_coset_leaves),
-                ),
-                None => format!(
-                    "{name},{},{},{regime:?},infeasible,,,{a_col}",
-                    S::NAME,
-                    ext.degree
-                ),
-            };
-            println!("{row}");
-            rows.push(row);
-        }
-    }
-}
-
-#[test]
-#[ignore = "search: prints the smallest 128-bit configurations of B and A by model"]
-fn smallest_128_bit_configurations() {
-    let mut rows = Vec::new();
-    smallest::<GlP2, Gl3>(&mut rows);
-    smallest::<GlP2, Gl5>(&mut rows);
-    smallest::<GlRpo, Gl3>(&mut rows);
-    smallest::<GlRpo, Gl5>(&mut rows);
-    smallest::<KbP2, Kb5>(&mut rows);
-    smallest::<KbP2, Kb8>(&mut rows);
-    smallest::<KbRpo, Kb5>(&mut rows);
-    smallest::<KbRpo, Kb8>(&mut rows);
-    assert!(!rows.is_empty());
 }

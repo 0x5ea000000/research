@@ -142,9 +142,11 @@ pub fn size(
     let digest = hash.digest as f64 * e;
     let q = params.num_queries;
     let salt = params.salt_elems;
-    let has_bus = instance.logup.is_some();
+    let trees = instance.input_trees(k, d.chunks, salt);
+    // The private trees' caps (the preprocessed cap is the verifier's).
+    let private = trees.iter().filter(|t| t.salt_elems > 0).count();
     let mut s = ProofSize {
-        caps: (2 + usize::from(has_bus)) as f64 * (d.cap_height as f64).exp2() * digest,
+        caps: private as f64 * (d.cap_height as f64).exp2() * digest,
         // Lookup, ood, batch, one per fold, query.
         pow: (4 + d.layers.len()) as f64 * e,
         ood: d.n_batched as f64 * ee,
@@ -153,22 +155,13 @@ pub fn size(
     };
 
     // The input trees (§12.6, step 14): base elements per row, salted.
-    let mut trees = Vec::new();
-    if instance.prep_width > 0 {
-        trees.push((instance.prep_width, 0));
-    }
-    trees.push((instance.main_width + k, salt));
-    if has_bus {
-        trees.push((k * instance.aux_ext_cols, salt));
-    }
-    trees.push((k * d.chunks, salt));
-    for (width, salt) in trees {
+    for tree in trees {
         let o = opening(
             d.log_leaves,
             d.cap_height,
             q,
-            d.arity * width,
-            salt,
+            d.arity * tree.width,
+            tree.salt_elems,
             e,
             digest,
         );
