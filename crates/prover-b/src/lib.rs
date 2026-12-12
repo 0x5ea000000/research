@@ -27,7 +27,8 @@
 //!   Haböck–Al Kindi, ePrint 2024/1037): the leakage budget, the masks, the
 //!   randomizer, an attempt's generators and the restart rule.
 //! - [`iopp`]: the low-degree test of the DEEP polynomial, one [`Iopp`] per
-//!   candidate: [`Fri`] (spec §12.7).
+//!   candidate: [`Fri`] (spec §12.7); [`Stir`] (§12.8) has its parameters,
+//!   rounds and checks.
 //! - [`stark`]: the STARK layer ([`Prepared`]: configuration checks, the
 //!   prover with its restart loop, the verifier).
 //! - [`statements`]: zero-knowledge proofs of the three statements
@@ -81,6 +82,7 @@ pub use error::ConfigError;
 pub use field::BExt;
 pub use iopp::Iopp;
 pub use iopp::fri::{Fri, FriParams};
+pub use iopp::stir::{Stir, StirParams};
 pub use mat::Mat;
 pub use shape::ProofShape;
 pub use stark::{BParams, PowSites, Prepared, ProveError, VerifyError};

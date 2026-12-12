@@ -25,8 +25,8 @@ use crate::suite::{Digest, Dst, Suite};
 /// element `1`), absorbed between items 2 and 3 of the binding as
 /// `[|b|] ‖ bytes_to_elems(b)`, `|b|` its byte length.
 pub const PROVER_B_FRI: &str = "logos-pq/prover-b/fri/v1";
-/// Prover B's protocol string of the STIR candidate (spec §12.2, protocol
-/// element `2`, reserved).
+/// Prover B's protocol string of the STIR candidate (spec §12.2, §12.8,
+/// protocol element `2`).
 pub const PROVER_B_STIR: &str = "logos-pq/prover-b/stir/v1";
 /// Prover B's protocol string of the WHIR candidate (spec §12.2, protocol
 /// element `3`, reserved).
