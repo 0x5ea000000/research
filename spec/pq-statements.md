@@ -2692,10 +2692,10 @@ LogUp's, counted with a trace cell, a periodic column and the selectors `L_0`,
 | Trace mask degree `2·(k + n_D) ≤ h_w ≤ |H|` | §4.1, eq. (10), with `e = k`, `n_F = 1`; Lemma 4 | `zk/mod.rs` (`Masks`) |
 | Quotient split `q = Σ X^{i·k̂} q_i`, masked by `t_i ←$ EF[X]_{<h_q}` | §4.1, eqs. (7)–(8) (canonical decomposition); Theorem 7 | `zk/masks.rs` (`split_quotient`) |
 | Quotient mask degree `h_q ≥ 1 + n_D` | §4.1, eq. (9) | `zk/mod.rs` (`Masks`) |
-| Randomizer `R_EF ←$ EF[X]_{<T}` added to the DEEP batch | §2, Protocol 2, step 1 and eq. (2); Lemma 2, Remark 3 | `zk/randomizer.rs`, `stark.rs` (`deep`) |
+| Randomizer `R_EF ←$ EF[X]_{<T}` added to the DEEP batch | §2, Protocol 2, step 1 and eq. (2); Lemma 2, Remark 3 | `zk/randomizer.rs`, `stark/deep.rs` (`deep`) |
 | `ζ ∉ H′ ∪ K`, else a restart | Protocol 1, step 2 (`z ∉ D ∪ H`); Theorem 7's simulator | `zk/retry.rs` (`zeta_ok`) |
 | The query bound `n_D` | Lemma 1 (`Q_D`), Remark 2 (zero knowledge against query bound `n_D`) | `iopp/mod.rs` (`revealed_functionals`) |
-| LogUp's zero fingerprint: a restart, a statistical term | Appendix A (incompleteness of the permutation argument) | `stark.rs` (`attempt`), `arith/logup.rs` |
+| LogUp's zero fingerprint: a restart, a statistical term | Appendix A (incompleteness of the permutation argument) | `stark/prove.rs` (`attempt`), `arith/logup.rs` |
 | Salted trees | none: HAK is stated for oracles; salts make the compiled commitments hiding (§1.5, D4) | `merkle.rs` |
 
 HAK's §3 decomposes the quotient FFT-style (eq. (5)), which cannot be masked; B uses
