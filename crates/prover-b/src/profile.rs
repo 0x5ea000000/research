@@ -1,11 +1,13 @@
 //! Per-phase wall-clock timers of the prover (feature `profile`, for the
 //! benchmarks; without it the timers compile to nothing). The prover's
 //! orchestrating thread moves from phase to phase ([`switch`]); a few leaf
-//! routines (the salts, grinding, the Merkle openings, FRI's layer trees)
-//! open a nested phase ([`enter`]) wherever they are called. Each phase's
-//! time is exclusive: a nested phase stops the enclosing one's clock. The
-//! timers are per thread; rayon's workers record nothing, the calling
-//! thread's phase covers the parallel section's wall time.
+//! routines (the salts, grinding, the Merkle openings, FRI's layer trees,
+//! STIR's round trees) open a nested phase ([`enter`]) wherever they are
+//! called. Each phase's time is exclusive: a nested phase stops the
+//! enclosing one's clock. The timers are per thread; rayon's workers record
+//! nothing, the calling thread's phase covers the parallel section's wall
+//! time. STIR's multi-openings count in [`Phase::Openings`], as every
+//! multi-opening does.
 //!
 //! A benchmark calls [`reset`] before a proof and [`take`] after it.
 
@@ -38,6 +40,14 @@ pub enum Phase {
     Fri,
     /// FRI's layer trees.
     FriMerkle,
+    /// STIR's folds: `f`'s fold into `ĝ_1`, each `PolyFold`.
+    StirFold,
+    /// STIR's out-of-domain replies, quotients and degree corrections.
+    StirQuotient,
+    /// STIR's interpolation of `ĝ_1` and each `g_i` on `L_i`.
+    StirLde,
+    /// STIR's round trees.
+    StirMerkle,
     /// Every proof-of-work search.
     Grinding,
     /// The Merkle multi-openings and the encoding.
@@ -48,7 +58,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in [`take`]'s order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 17] = [
         Self::Witness,
         Self::Randomness,
         Self::TraceLde,
@@ -59,6 +69,10 @@ impl Phase {
         Self::Deep,
         Self::Fri,
         Self::FriMerkle,
+        Self::StirFold,
+        Self::StirQuotient,
+        Self::StirLde,
+        Self::StirMerkle,
         Self::Grinding,
         Self::Openings,
         Self::Other,
@@ -77,6 +91,10 @@ impl Phase {
             Self::Deep => "deep",
             Self::Fri => "fri",
             Self::FriMerkle => "fri_merkle",
+            Self::StirFold => "stir_fold",
+            Self::StirQuotient => "stir_quotient",
+            Self::StirLde => "stir_lde",
+            Self::StirMerkle => "stir_merkle",
             Self::Grinding => "grinding",
             Self::Openings => "openings",
             Self::Other => "other",

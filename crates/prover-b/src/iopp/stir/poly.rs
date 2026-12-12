@@ -213,8 +213,9 @@ pub fn deg_cor<EF: Field>(coeffs: &[EF], r: EF, e: usize) -> Vec<EF> {
 /// `q·(e + 1)`, `r = r_comb`, `e = |G_i|`.
 ///
 /// At `x ∈ G` (never reached: STIR's verifier evaluates at points of `L_i`,
-/// which `G_i` avoids) the quotient takes Def 4.2's `Fill` value, here `0`,
-/// and the result is `0`.
+/// which `G_i` avoids, §12.8's *Domains*; a debug assertion) the quotient
+/// takes Def 4.2's `Fill` value, here `0`, and the result is `0`. `e` is
+/// `|G_i|` (§12.8, after deduplication; a debug assertion).
 pub fn virtual_value<F: Field, EF: ExtensionField<F>>(
     g_x: EF,
     x: F,
@@ -222,8 +223,10 @@ pub fn virtual_value<F: Field, EF: ExtensionField<F>>(
     r_comb: EF,
     e: usize,
 ) -> EF {
+    debug_assert_eq!(e, ans.len(), "the degree correction's e is |G|");
     let x = EF::from(x);
     let Some(at) = ans.at(x) else {
+        debug_assert!(false, "a virtual value at a point of G");
         return EF::ZERO;
     };
     let q = g_x * at.vanishing_inv - at.sum;

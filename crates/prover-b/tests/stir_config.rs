@@ -6,8 +6,9 @@
 //!   `|K|/2^i` points;
 //! - `check` refuses `log_folding < 2`, `M = 0`, a query list of another
 //!   length than `M`, a zero or oversized `t_i`, `t_{i−1} + s ≥ d_i`, a fold
-//!   larger than the tested degree, and a blowup of 1; the configuration one
-//!   step inside each limit is accepted;
+//!   larger than the tested degree, a blowup of 1, and an LDE coset other
+//!   than the blowup's; the configuration one step inside each limit is
+//!   accepted;
 //! - every `L_i` (`i ≥ 1`) is disjoint from `L_{i−1}^{k_{i−1}}`, has
 //!   `|K|/2^i` points and avoids `0`, by enumeration on Goldilocks and
 //!   KoalaBear;
@@ -202,6 +203,20 @@ fn stir_configuration_refused() {
     // The blowup is at least 2 (§12.6): log_lde = log_degree refused.
     refused(4, &base, ld, ld);
     accepted(4, &base, ld, ld + 1);
+
+    // The LDE coset is the one the blowup gives (`tree_leaves` and the
+    // proofs read log_degree + log_blowup): another log_lde is refused.
+    for (log_blowup, log_lde) in [(2, lde + 1), (2, lde - 1), (1, lde + 1), (3, lde)] {
+        let b = bparams(log_blowup, 4);
+        assert!(
+            matches!(
+                stir::check(&b, &base, ld, log_lde),
+                Err(ConfigError::Iopp(_))
+            ),
+            "log_blowup {log_blowup}, log_lde {log_lde}"
+        );
+    }
+    assert_eq!(stir::check(&bparams(2, 4), &base, ld, ld + 2), Ok(()));
 }
 
 /// `L_i` against `L_{i−1}^{k_{i−1}}`, by enumeration, for every round of

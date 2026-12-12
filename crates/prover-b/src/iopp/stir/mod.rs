@@ -13,16 +13,35 @@
 //! - [`poly`]: the polynomial fold, quotient and degree correction, and the
 //!   verifier's virtual value; [`ood`]: the out-of-domain samples. The coset
 //!   fold is FRI's (`iopp::fold`).
-//! - [`Stir`]: the candidate.
+//! - [`Stir`]: the candidate, an [`Iopp`]: its prover (`prove.rs`), its
+//!   verifier (`verify.rs`) and its proof [`StirProof`] with the encoding
+//!   (`proof.rs`). Each round commits `g_i` on `L_i` in a salted tree of
+//!   `k_i`-row coset leaves, salted from the IOPP's generator in round
+//!   order; commit grinding precedes `r_0^fold` and each round's message,
+//!   query grinding the final indices.
 
-use p3_field::TwoAdicField;
+use p3_field::{ExtensionField, PrimeCharacteristicRing, TwoAdicField};
+use pq_primitives::Suite;
+use pq_prover::ProofRng;
 
+use crate::encode::{DecodeError, Reader, Writer};
+use crate::field::BExt;
 use crate::iopp::fri::fold_schedule;
-use crate::stark::BParams;
-use crate::{ConfigError, Coset, ntt};
+use crate::iopp::{Input, Iopp};
+use crate::stark::{BParams, VerifyError};
+use crate::{Candidate, ConfigError, Coset, Transcript, ntt};
 
 pub mod ood;
 pub mod poly;
+mod proof;
+mod prove;
+mod verify;
+
+pub use proof::{StirProof, StirRound};
+#[cfg(feature = "test-config")]
+pub use prove::StirCheat;
+#[cfg(not(feature = "test-config"))]
+use prove::StirCheat;
 
 /// STIR's parameters (spec §12.8; `iopp_params` of §12.2, in this order:
 /// [`config_elems_u64`]). `t_0`, round 1's shift queries, is
@@ -136,10 +155,11 @@ fn pow2(log: usize) -> Option<usize> {
 /// STIR's own configuration checks (spec §12.8, *Configuration checks*) for
 /// the tested degree `2^log_degree` on an LDE coset of `2^log_lde` points:
 /// `log_folding ≥ 2`; `log_folding ≤ log_degree`; `log_final_len <
-/// log_degree`; `log_lde > log_degree`; at least one round; `M` round
-/// queries; every `t_i` (`t_0` = `num_queries`) in `1..=2^24`; and
-/// `t_{i−1} + s < d_i` for every round `i` (ePrint 2024/390, Lemma 4.4's
-/// `|G_i| < d_i`). The calculator calls it.
+/// log_degree`; `log_lde = log_degree + log_blowup` (the one LDE coset
+/// [`tree_leaves`] and the proofs use) and `log_lde > log_degree`; at least
+/// one round; `M` round queries; every `t_i` (`t_0` = `num_queries`) in
+/// `1..=2^24`; and `t_{i−1} + s < d_i` for every round `i` (ePrint
+/// 2024/390, Lemma 4.4's `|G_i| < d_i`). The calculator calls it.
 ///
 /// # Errors
 ///
@@ -161,6 +181,11 @@ pub fn check(
     if p.log_final_len >= log_degree {
         return Err(ConfigError::Iopp(
             "STIR folds at least once: log_final_len below log_degree",
+        ));
+    }
+    if log_degree.checked_add(b.log_blowup) != Some(log_lde) {
+        return Err(ConfigError::Iopp(
+            "STIR's LDE coset must have 2^{log_degree + log_blowup} points",
         ));
     }
     if log_lde <= log_degree {
@@ -234,4 +259,186 @@ pub fn config_elems_u64(p: &StirParams) -> Vec<u64> {
         .chain(p.round_queries.iter().copied())
         .map(|x| x as u64)
         .collect()
+}
+
+/// The geometry of a STIR proof (spec §12.8, *Rounds*, *Domains*): the folds,
+/// each `L_i` and each `L_i^{k_i}`, for the prover and the verifier.
+struct Geometry<F> {
+    /// Folds `0, …, M`.
+    rounds: Vec<RoundDims>,
+    /// `L_0, …, L_M`.
+    domains: Vec<Coset<F>>,
+    /// `L_0^{k_0}, …, L_M^{k_M}`.
+    folded: Vec<Coset<F>>,
+}
+
+impl<F: TwoAdicField> Geometry<F> {
+    /// The geometry of `p` on an LDE coset of `2^log_lde` points for the
+    /// tested degree `2^log_degree`, a configuration [`check`] accepts.
+    fn new(log_lde: usize, log_degree: usize, p: &StirParams) -> Self {
+        let rounds = rounds(log_lde, log_degree, p);
+        let domains: Vec<Coset<F>> = (0..rounds.len())
+            .map(|i| domain(log_lde, i, &rounds))
+            .collect();
+        let folded = domains
+            .iter()
+            .zip(&rounds)
+            .map(|(l, r)| Coset::new(r.log_leaves(), l.shift().exp_power_of_2(r.log_fold)))
+            .collect();
+        Self {
+            rounds,
+            domains,
+            folded,
+        }
+    }
+
+    /// `M`, the round count.
+    fn m(&self) -> usize {
+        self.rounds.len().saturating_sub(1)
+    }
+
+    /// `t_0, …, t_M`.
+    fn queries(&self, b: &BParams, p: &StirParams) -> Vec<usize> {
+        core::iter::once(b.num_queries)
+            .chain(p.round_queries.iter().copied())
+            .collect()
+    }
+
+    /// Point `j` of `L_i`, `s_i·ω_{N_i}^j`.
+    fn point(&self, i: usize, j: usize) -> F {
+        self.domains[i].shift() * self.domains[i].generator().exp_u64(j as u64)
+    }
+
+    /// Point `j` of `L_i^{k_i}`, `s_i^{k_i}·ω_{N_i}^{k_i·j}`.
+    fn folded_point(&self, i: usize, j: usize) -> F {
+        self.folded[i].shift() * self.folded[i].generator().exp_u64(j as u64)
+    }
+
+    /// Whether an out-of-domain sample of round `i` is refused: a point of
+    /// `L_i` or of `L_{i−1}^{k_{i−1}}` (§12.8, *Transcript*, step 2.2).
+    fn excluded<EF: ExtensionField<F>>(&self, i: usize, x: EF) -> bool {
+        self.domains[i].contains(x) || self.folded[i - 1].contains(x)
+    }
+
+    /// Round `i`'s shift points `y_j` of the distinct indices of `idx`, in
+    /// increasing index order: points of `L_{i−1}^{k_{i−1}}` (a repeated
+    /// index counts once, §12.8, *Prover*).
+    fn shift_points<EF: ExtensionField<F>>(&self, i: usize, idx: &[usize]) -> Vec<EF> {
+        let mut distinct = idx.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        distinct
+            .into_iter()
+            .map(|j| EF::from(self.folded_point(i - 1, j)))
+            .collect()
+    }
+}
+
+impl Stir {
+    /// A cheating STIR prover (test entry point, feature `test-config`):
+    /// [`Iopp::prove`] with `cheat`'s deviations (an out-of-domain reply off
+    /// by one, a `g_i` folded at `r + 1`, the final polynomial's constant
+    /// term off by one), each continuing the transcript consistently. With
+    /// the default `cheat` it is the honest prover.
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn prove_cheating<S, EF>(
+        b: &BParams,
+        p: &StirParams,
+        codeword: &[EF],
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        salts: &mut ProofRng<S>,
+        cheat: &StirCheat,
+    ) -> (StirProof<S, EF>, Vec<usize>)
+    where
+        S: Suite,
+        S::F: TwoAdicField + Ord,
+        EF: BExt<S::F>,
+    {
+        prove::prove(b, p, codeword, log_degree, transcript, salts, cheat)
+    }
+}
+
+impl<S: Suite, EF: BExt<S::F>> Iopp<S, EF> for Stir
+where
+    S::F: TwoAdicField + Ord,
+{
+    type Params = StirParams;
+    type Proof = StirProof<S, EF>;
+
+    fn candidate() -> Candidate {
+        Candidate::Stir
+    }
+
+    fn config_elems(p: &StirParams) -> Vec<S::F> {
+        config_elems_u64(p)
+            .into_iter()
+            .map(S::F::from_u64)
+            .collect()
+    }
+
+    fn input_leaf_arity(p: &StirParams) -> usize {
+        input_leaf_arity(p)
+    }
+
+    fn check(
+        b: &BParams,
+        p: &StirParams,
+        log_degree: usize,
+        log_lde: usize,
+    ) -> Result<(), ConfigError> {
+        check(b, p, log_degree, log_lde)
+    }
+
+    fn revealed_functionals(b: &BParams, p: &StirParams, log_degree: usize) -> usize {
+        revealed_functionals(b, p, log_degree)
+    }
+
+    fn tree_leaves(b: &BParams, p: &StirParams, log_degree: usize) -> Vec<usize> {
+        tree_leaves(b, p, log_degree)
+    }
+
+    fn prove(
+        b: &BParams,
+        p: &StirParams,
+        codeword: &[EF],
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        salts: &mut ProofRng<S>,
+    ) -> (StirProof<S, EF>, Vec<usize>) {
+        prove::prove(
+            b,
+            p,
+            codeword,
+            log_degree,
+            transcript,
+            salts,
+            &StirCheat::default(),
+        )
+    }
+
+    fn verify(
+        b: &BParams,
+        p: &StirParams,
+        proof: &StirProof<S, EF>,
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        input: &mut Input<'_, EF>,
+    ) -> Result<(), VerifyError> {
+        verify::verify(b, p, proof, log_degree, transcript, input)
+    }
+
+    fn encode(proof: &StirProof<S, EF>, w: &mut Writer<S>) {
+        proof::encode(proof, w);
+    }
+
+    fn decode(
+        b: &BParams,
+        p: &StirParams,
+        log_degree: usize,
+        r: &mut Reader<'_, S>,
+    ) -> Result<StirProof<S, EF>, DecodeError> {
+        proof::decode(b, p, log_degree, r)
+    }
 }
