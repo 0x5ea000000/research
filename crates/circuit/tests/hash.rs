@@ -523,7 +523,7 @@ fn assert_lanes_bound<S: AirSuite>(circuit: &Circuit<S>) -> Vec<usize> {
     per_port
 }
 
-/// Handover 3, per statement: [`assert_lanes_bound`] on the ZKTransfer, PoL
+/// Per statement: [`assert_lanes_bound`] on the ZKTransfer, PoL
 /// and PoQ circuits. Every input port reads some data lane in some statement:
 /// on kb-rpo the second port reads Jive lanes `1..D` (slots `16..24`), which
 /// only ZKTransfer's output-nonce compressions bind to ports (a Merkle

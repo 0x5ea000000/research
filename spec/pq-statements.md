@@ -490,11 +490,11 @@ further child, a hedge generator, at `merkle-tree/src/hiding_mmcs.rs:99-106` or
 is thus its own stream (the root's `len` differs from the children's hedge inputs, and
 the children's 32-byte seeds, hence their keys, are distinct except with probability
 `≈ 2^{-247}`). Every root element is used once, as a fork seed; a fork's hedge stream
-only for its key; and every bulk-stream element once, either as a fork seed (item 3) or
-a ChaCha12 key or as one random value: an opened salt reveals salts only, never a seed,
-a key or the root. The verifying key's preprocessed commitment is not part of an
-attempt: it is built with public salts, so that a verifier rebuilds the key, which hide nothing
-(the preprocessed columns hold no secret). Its configuration takes hedge generators, no
+is used only for its key; and every bulk-stream element is used once, either as a fork
+seed (item 3) or a ChaCha12 key or as one random value: an opened salt reveals salts
+only, never a seed, a key or the root. The verifying key's preprocessed commitment is
+not part of an attempt: it is built with public salts (so that a verifier rebuilds the
+key), which hide nothing (the preprocessed columns hold no secret). Its configuration takes hedge generators, no
 bulk generator, as items 2–4 do (`from_rng`, the FRI MMCS's forked by Plonky3's clone),
 from a *public root*: the hedge stream of `[|id|] ‖ bytes_to_elems(id) ‖ [|suite|] ‖
 bytes_to_elems(suite)`, the statement ID and the suite name encoded as in items 1–2 of
@@ -2359,16 +2359,16 @@ security). *One target*: the cost of linking one given output. *T targets*: the 
 linking some output of `T`, where one guess can be tested against all `T` (§5.2: `pk`,
 `stake_pk` and `zk_id` are one pool), `SE · log2 p − log2 T`: 172 / 165.9 at
 `T = 2^20`, at least 128 for `log2 T < 63.999999999` (Goldilocks) and `< 57.9`
-(KoalaBear). Review rows: the internal security review of the statement layer, §3.
+(KoalaBear).
 
-| Claim | Rests on | One target | T targets | Conditions | Review |
-|---|---|---|---|---|---|
-| Output commitments hide their notes (value, keys) | `nonce_randomness` | `SE · log2 p`, claimed 128 (the PRF bound of §1.4) | no amortization: the seed hashes the transfer's input nullifiers, which no other transfer shares (§6.5 Precondition, at least one active input), so a guess of `nonce_randomness` tests one transfer | R1, R2 | 22, 46 |
-| The reward commitment hides `reward_public_key` | `reward_randomness`: uniform, or derived from `staking_sk` (R3) | `SE · log2 p` (derived: the truncated output, about 0.83 bit less, as `nf_key`, §5.2), claimed 128; the slot is in the reward nonce, so a guess tests one slot | derived: through `staking_sk`, the bound of §5.2; uniform and fresh: no amortization | R3 | 24 |
-| A nullifier is unlinkable to its commitment, and the spent note stays hidden | `nf_key` | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `nf_key` secret; the cold-staking node links (§11.4) | 26, 27, 46 |
-| PoL: the note, its set, value and keys stay hidden; entropy contributions are unlinkable across slots and to the note | `staking_sk` (the entropy contribution; no other output depends on the note) | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `staking_sk` secret; the cold-staking node links (§11.4) | 48 |
-| PoQ Core and Leader: the key nullifier is unlinkable to the key; the role and `index` stay hidden | `core_sk` (Core), `staking_sk` (Leader) | `SE · log2 p`, claimed 128 | Core: against the `M` registered keys (the `zk_id` under `core_root` are public), `SE · log2 p − log2 M`, 172 / 165.9 at `M = 2^20`. Leader: against the `stake_pk` pool, the bound of §5.2; a guess tested against `T` observed key nullifiers directly needs their `index` and `pol_sl` too, so it costs no less | R4 | 50 |
-| PoQ Pow: the same | `pow_nonce` | `SE · log2 p`, claimed 128 | against `N` Pow-role nodes: `SE · log2 p − log2 N` | R4, R5; without R5 the entropy of `pow_nonce` is unspecified | 51 |
+| Claim | Rests on | One target | T targets | Conditions |
+|---|---|---|---|---|
+| Output commitments hide their notes (value, keys) | `nonce_randomness` | `SE · log2 p`, claimed 128 (the PRF bound of §1.4) | no amortization: the seed hashes the transfer's input nullifiers, which no other transfer shares (§6.5 Precondition, at least one active input), so a guess of `nonce_randomness` tests one transfer | R1, R2 |
+| The reward commitment hides `reward_public_key` | `reward_randomness`: uniform, or derived from `staking_sk` (R3) | `SE · log2 p` (derived: the truncated output, about 0.83 bit less, as `nf_key`, §5.2), claimed 128; the slot is in the reward nonce, so a guess tests one slot | derived: through `staking_sk`, the bound of §5.2; uniform and fresh: no amortization | R3 |
+| A nullifier is unlinkable to its commitment, and the spent note stays hidden | `nf_key` | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `nf_key` secret; the cold-staking node links (§11.4) |
+| PoL: the note, its set, value and keys stay hidden; entropy contributions are unlinkable across slots and to the note | `staking_sk` (the entropy contribution; no other output depends on the note) | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `staking_sk` secret; the cold-staking node links (§11.4) |
+| PoQ Core and Leader: the key nullifier is unlinkable to the key; the role and `index` stay hidden | `core_sk` (Core), `staking_sk` (Leader) | `SE · log2 p`, claimed 128 | Core: against the `M` registered keys (the `zk_id` under `core_root` are public), `SE · log2 p − log2 M`, 172 / 165.9 at `M = 2^20`. Leader: against the `stake_pk` pool, the bound of §5.2; a guess tested against `T` observed key nullifiers directly needs their `index` and `pol_sl` too, so it costs no less | R4 |
+| PoQ Pow: the same | `pow_nonce` | `SE · log2 p`, claimed 128 | against `N` Pow-role nodes: `SE · log2 p − log2 N` | R4, R5; without R5 the entropy of `pow_nonce` is unspecified |
 
 The role is never hashed (§8.4): a key nullifier reveals its role only to a holder of
 its key. The figures are those of a generic search; algebraic (CICO) attacks work one

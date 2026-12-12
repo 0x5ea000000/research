@@ -31,8 +31,9 @@ pub struct LogUp {
 /// The committed columns, or only their count in the opening batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Columns {
-    /// Only the number of batched `(column, point)` pairs is known (review
-    /// §4.1's reference instance). Enough for soundness, not for the size.
+    /// Only the number of batched `(column, point)` pairs is known (security
+    /// review §4.1's reference instance). Enough for soundness, not for the
+    /// size.
     Batched(usize),
     /// The committed matrices of a batch-STARK instance.
     Committed {

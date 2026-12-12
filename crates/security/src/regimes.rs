@@ -47,8 +47,9 @@
 //! instance at one height, so the circuits pay nothing, and so does prover B,
 //! which commits every matrix on one LDE coset.
 //!
-//! **Batching** (the mode changes the batch and combination terms by about
-//! 10 bits each). The constraint combination and the
+//! **Batching** (the mode changes the batch and combination terms by
+//! `log2(N − 1)` and `log2 C` bits, which depend on the instance). The
+//! constraint combination and the
 //! opening batch draw their coefficients per [`Batching`]:
 //! - [`Batching::Powers`] (prover A, and prover B's `batching = 0`): the
 //!   powers of one challenge. The `C` constraints combine as a polynomial of

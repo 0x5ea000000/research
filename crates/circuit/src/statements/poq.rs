@@ -20,7 +20,7 @@
 //! The role is three witness flags `r_c, r_l, r_p` (Core, Leader, Pow), each
 //! a bit (`r·r − r = 0`) with `r_c + r_l + r_p = 1`: exactly one is 1, so the
 //! role is one of three values (§8.2). One set of flags drives every
-//! role-dependent value (§8.4 Mux; review §6B):
+//! role-dependent value (§8.4 Mux; security review §6B):
 //!
 //! - the key, element-wise `key_j = r_c·core_sk_j + r_l·staking_sk_j +
 //!   r_p·pow_nonce_j`;

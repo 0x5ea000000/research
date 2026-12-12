@@ -99,7 +99,7 @@ pub struct ZkParams {
 }
 
 impl ZkParams {
-    /// The like-for-like baseline (review §4.8) of `pq_air::config`:
+    /// The like-for-like baseline (security review §4.8) of `pq_air::config`:
     /// `ρ = 1/8`, 38 queries, 16 bits of query grinding and none elsewhere,
     /// binary folding to a constant, one random codeword per extension
     /// coordinate (the minimum), the root as the cap. No security level is
