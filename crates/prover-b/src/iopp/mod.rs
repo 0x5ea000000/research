@@ -21,6 +21,8 @@ use crate::field::BExt;
 use crate::stark::{BParams, VerifyError};
 use crate::{Candidate, ConfigError, Transcript};
 
+#[doc(hidden)]
+pub mod fold;
 pub mod fri;
 pub mod stir;
 

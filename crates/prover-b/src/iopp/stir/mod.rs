@@ -10,6 +10,9 @@
 //!   calls.
 //! - [`input_leaf_arity`], [`revealed_functionals`], [`tree_leaves`] and
 //!   [`config_elems_u64`]: STIR's side of the IOPP contract (§12.6).
+//! - [`poly`]: the polynomial fold, quotient and degree correction, and the
+//!   verifier's virtual value; [`ood`]: the out-of-domain samples. The coset
+//!   fold is FRI's (`iopp::fold`).
 //! - [`Stir`]: the candidate.
 
 use p3_field::TwoAdicField;
@@ -17,6 +20,9 @@ use p3_field::TwoAdicField;
 use crate::iopp::fri::fold_schedule;
 use crate::stark::BParams;
 use crate::{ConfigError, Coset, ntt};
+
+pub mod ood;
+pub mod poly;
 
 /// STIR's parameters (spec §12.8; `iopp_params` of §12.2, in this order:
 /// [`config_elems_u64`]). `t_0`, round 1's shift queries, is
