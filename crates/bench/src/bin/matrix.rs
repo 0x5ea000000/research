@@ -79,7 +79,8 @@
 //!   calibration never lands in the run's CSV.
 //! - `--query-pow` and `--max-grinding` are the main matrix's budgets, passed
 //!   to `pq_security::tune` (the query proof of work; the cap on every other
-//!   site, also capped by the field's proof-of-work limit). The PoQ, FRI
+//!   site, also capped by the field's proof-of-work limit), for prover A's
+//!   main matrix and prover B's (`--prover b-fri`) alike. The PoQ, FRI
 //!   shape and grinding sections keep 16 / 16 (security review §4.8).
 //! - A row whose configuration (statement, suite, extension, parameters) is
 //!   already measured under another key copies that measurement.
@@ -125,7 +126,7 @@ use std::process::Command;
 use pq_bench::cpus::{cpus_string, parse_cpus, performance_cores, pin_to};
 use pq_bench::fast_report;
 use pq_bench::progress::{Done, Progress};
-use pq_bench::rows::{self, FRI_TOP, MAX_GRINDING, QUERY_POW};
+use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_b::{self, BInstances, BRow};
 use pq_bench::spec::Prover;
 use pq_bench::table::{self, GeneratorRun, Record};
@@ -462,9 +463,15 @@ fn run_sets<R: MatrixRow>(run: &mut Runner, sets: Vec<(String, Set<R>)>) {
 /// tagged `b-fri <section>`.
 fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     let has = |s: Section| a.sections.contains(&s);
-    let main = rows_b::main_rows(instances);
+    let main = rows_b::main_rows(instances, a.query_pow, a.max_grinding);
+    // The other sections are built on the main table's budgets, as A's.
+    let main16 = if (a.query_pow, a.max_grinding) == (QUERY_POW, MAX_GRINDING) {
+        main.clone()
+    } else {
+        rows_b::main_rows(instances, QUERY_POW, MAX_GRINDING)
+    };
     let cells = if has(Section::FriShape) || has(Section::FriExtended) {
-        rows_b::fri_cells(instances, &main)
+        rows_b::fri_cells(instances, &main16)
     } else {
         Vec::new()
     };
@@ -488,14 +495,14 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     if has(Section::Grinding) {
         sets.push((
             tag(Section::Grinding),
-            Set::All(rows_b::grinding_rows(instances, &main)),
+            Set::All(rows_b::grinding_rows(instances, &main16)),
         ));
     }
     if has(Section::FriShape) {
         sets.push((tag(Section::FriShape), Set::Top(ranked(&cells))));
     }
     if has(Section::FriExtended) {
-        let extended = rows_b::fri_extended_cells(instances, &main, &cells);
+        let extended = rows_b::fri_extended_cells(instances, &main16, &cells);
         sets.push((tag(Section::FriExtended), Set::Top(ranked(&extended))));
         // The frontier within A's search range (rows of the extended
         // section; a shape already among a cell's top ones is resumed).
@@ -505,7 +512,7 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     sets
 }
 
-/// One phase's rows: every row, or the top [`FRI_TOP`] buildable shapes of
+/// One phase's rows: every row, or the top [`TOP`] buildable shapes of
 /// every cell (each cell's ranked rows).
 #[derive(Clone)]
 enum Set<R> {
@@ -518,7 +525,7 @@ impl<R: MatrixRow> Set<R> {
     fn len(&self) -> usize {
         match self {
             Self::All(rows) => rows.len(),
-            Self::Top(cells) => cells.iter().map(|c| c.len().min(FRI_TOP)).sum(),
+            Self::Top(cells) => cells.iter().map(|c| c.len().min(TOP)).sum(),
         }
     }
 }
@@ -585,7 +592,7 @@ fn row_sets(a: &Args, instances: &Instances) -> Vec<(String, Set<Row>)> {
 }
 
 /// The rows of `set` a run over `records` (the CSV) proves or records: every
-/// row, or per cell the ranked shapes up to the [`FRI_TOP`]-th one not
+/// row, or per cell the ranked shapes up to the [`TOP`]-th one not
 /// recorded unbuildable (a row not yet recorded counts as buildable).
 fn built_rows<'s, R: MatrixRow>(set: &'s Set<R>, records: &[Record]) -> Vec<&'s R> {
     match set {
@@ -595,7 +602,7 @@ fn built_rows<'s, R: MatrixRow>(set: &'s Set<R>, records: &[Record]) -> Vec<&'s 
             for cell in cells {
                 let mut buildable = 0;
                 for row in cell {
-                    if buildable == FRI_TOP {
+                    if buildable == TOP {
                         break;
                     }
                     out.push(row);
@@ -1002,17 +1009,17 @@ impl Runner {
         self.records = table::read(&self.csv).expect("read the CSV");
     }
 
-    /// The top [`FRI_TOP`] buildable shapes of every cell, by expected bytes:
+    /// The top [`TOP`] buildable shapes of every cell, by expected bytes:
     /// an unbuildable one is recorded and the next one taken.
     fn top<R: MatrixRow>(&mut self, phase: &str, cells: &[Vec<R>]) {
-        let total = cells.iter().map(|c| c.len().min(FRI_TOP)).sum();
+        let total = cells.iter().map(|c| c.len().min(TOP)).sum();
         self.progress.phase(phase, total);
         let pending = pending_rows(&Set::Top(cells.to_vec()), &self.records);
         self.progress.pending(pending);
         for cell in cells {
             let mut buildable = 0;
             for row in cell {
-                if buildable == FRI_TOP {
+                if buildable == TOP {
                     break;
                 }
                 let rec = self.row(row);

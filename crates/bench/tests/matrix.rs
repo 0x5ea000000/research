@@ -585,9 +585,9 @@ fn historical_csvs_are_calculator_v1() {
     assert_eq!(per_section["poq"], 9);
     assert_eq!(per_section["baseline"], 40);
     assert_eq!(per_section["grinding"], (3 * 2 + 1) * 36);
-    assert_eq!(per_section["fri-shape"], 48 * rows::FRI_TOP);
+    assert_eq!(per_section["fri-shape"], 48 * rows::TOP);
     assert_eq!(per_section["model-check"], 10);
-    assert_eq!(per_section["fri-extended"], 12 * rows::FRI_TOP);
+    assert_eq!(per_section["fri-extended"], 12 * rows::TOP);
     assert!(records.iter().all(|r| r.get("section") != "air-opt"));
 
     // The AIR optimization's rows: the matrix CSV's picks (by measured bytes,
@@ -954,8 +954,8 @@ fn committed_fast_csv_matches_the_calculator() {
         for (s, n) in complete {
             assert_eq!(per_section[s], n, "{s}");
         }
-        assert!(per_section["fri-shape"] >= 48 * rows::FRI_TOP);
-        assert!(per_section["fri-extended"] >= 12 * rows::FRI_TOP);
+        assert!(per_section["fri-shape"] >= 48 * rows::TOP);
+        assert!(per_section["fri-extended"] >= 12 * rows::TOP);
     }
 }
 
@@ -1552,7 +1552,7 @@ fn check_b_row(row: &BRow) {
 #[test]
 fn b_main_row_set_is_the_matrix() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -1593,6 +1593,44 @@ fn b_main_row_set_is_the_matrix() {
 /// cap × input coset leaves × batching, 480 shapes per cell, ranked by the
 /// size model); the extended sweep (blowups up to 128 and beyond where its
 /// smallest shape sits at the edge, final lengths up to 128).
+/// `--query-pow` and `--max-grinding` reach prover B's main rows as A's:
+/// every row carries the budgets and every tuned row grinds its queries at
+/// `query_pow` and every other site at most `max_grinding`.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: hundreds of calls of tune_fri"
+)]
+fn b_main_rows_take_query_pow() {
+    let instances = BInstances::build();
+    for (query_pow, max_grinding) in [(20, 8), (12, 0)] {
+        let main = rows_b::main_rows(&instances, query_pow, max_grinding);
+        assert_eq!(main.len(), 240);
+        let mut tuned = 0;
+        for row in &main {
+            assert_eq!(
+                (row.spec.query_pow, row.spec.max_grinding),
+                (query_pow, max_grinding)
+            );
+            if let Some(p) = row
+                .params
+                .as_ref()
+                .filter(|_| row.status == Status::Feasible)
+            {
+                tuned += 1;
+                assert_eq!(p.pow.query, query_pow, "{:?}", row.spec);
+                let others = [p.pow.lookup, p.pow.ood, p.pow.batch, p.pow.commit];
+                assert!(
+                    others.iter().all(|&g| g <= max_grinding),
+                    "{:?}: {others:?}",
+                    row.spec
+                );
+            }
+        }
+        assert!(tuned > 0, "no feasible row at {query_pow}/{max_grinding}");
+    }
+}
+
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1600,7 +1638,7 @@ fn b_main_row_set_is_the_matrix() {
 )]
 fn b_sections_counts() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let poq = rows_b::poq_rows(&instances);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
@@ -1650,7 +1688,10 @@ fn b_sections_counts() {
         }
     }
     let extended = rows_b::fri_extended_cells(&instances, &main, &cells);
-    assert!((6..=12).contains(&extended.len()), "{}", extended.len());
+    // Two statements × three regimes × two suite pairs: the smallest pair
+    // of every cell is a KoalaBear one, so the best Goldilocks one is
+    // swept too.
+    assert_eq!(extended.len(), 12);
     for cell in &extended {
         assert!(cell.evaluated >= 7 * 8 * 4 * 5 * 2, "{:?}", cell.base);
         let best = cell.ranked.first().expect("a feasible extended shape");
@@ -1749,7 +1790,7 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
 #[test]
 fn every_b_figure_comes_from_pq_security() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
     all.extend(rows_b::baseline_rows(&instances));
     let mut fresh = std::collections::HashMap::new();
@@ -1844,7 +1885,7 @@ fn every_b_figure_comes_from_pq_security() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_b_rows_verify_with_a_fresh_key() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -1989,7 +2030,7 @@ fn b_csv_matches_the_calculator() {
             None => assert_eq!(within, "", "{key}"),
         }
     }
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let grinding = rows_b::grinding_rows(&instances, &main).len();
     for (s, n) in [
         ("main", 240),
@@ -1999,13 +2040,13 @@ fn b_csv_matches_the_calculator() {
     ] {
         assert_eq!(per_section.get(s).copied().unwrap_or(0), n, "{s}");
     }
-    assert!(per_section["fri-shape"] >= 48 * rows_b::FRI_TOP);
-    assert!(per_section["fri-extended"] >= 6 * rows_b::FRI_TOP);
+    assert!(per_section["fri-shape"] >= 48 * rows::TOP);
+    assert!(per_section["fri-extended"] >= 6 * rows::TOP);
 }
 
 /// The FRI shape and extended sections of prover B's CSV hold exactly the
-/// rows the binary builds: the top `FRI_TOP` shapes of every FRI shape
-/// cell; the top `FRI_TOP` of every extended cell and its frontier
+/// rows the binary builds: the top `TOP` shapes of every FRI shape
+/// cell; the top `TOP` of every extended cell and its frontier
 /// (`rows_b::frontier`). No row was unbuildable, so the top ones are the
 /// first ranked.
 #[test]
@@ -2027,12 +2068,12 @@ fn b_csv_sweeps_are_the_binarys() {
             .collect()
     };
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances);
+    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
     let cells = rows_b::fri_cells(&instances, &main);
     let top = |cells: &[rows_b::BFriCell]| -> BTreeSet<String> {
         cells
             .iter()
-            .flat_map(|c| c.ranked.iter().take(rows_b::FRI_TOP))
+            .flat_map(|c| c.ranked.iter().take(rows::TOP))
             .map(|r| r.spec.key())
             .collect()
     };

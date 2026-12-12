@@ -10,8 +10,10 @@
 //! digest rebuilt (the "fresh key"). The setup time is the statement's
 //! preparation (the program, the configuration checks, the preprocessed
 //! tree). The instance is the test vector of seed
-//! [`pq_statements::vectors::SEED`] of the statement. B's restarts are not
-//! visible from its public prove path: every proof counts one attempt.
+//! [`pq_statements::vectors::SEED`] of the statement. A proof is the
+//! statement's prove path (its native check, then B's prover) through
+//! `Prepared::prove_counted`, which also returns the attempts the restart
+//! loop took (the CSV's `retries` are those beyond the first).
 //!
 //! The byte breakdown decodes the proof (spec §12.4, §12.6, §12.7) into A's
 //! parts ([`Breakdown`]): the input caps (`commitments`); the openings at `ζ`
@@ -25,11 +27,16 @@
 //! A panic or an error of B's configuration, prover or verifier is returned
 //! as an `Err` (the row is then unbuildable), never propagated.
 
+use core::convert::Infallible;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 use p3_field::{BasedVectorSpace, TwoAdicField};
 use pq_air::AirSuite;
+use pq_circuit::statements::encoding::{pol_witness, poq_witness, transfer_witness};
+use pq_circuit::statements::pol::pol_instance;
+use pq_circuit::statements::poq::poq_instance;
+use pq_circuit::statements::transfer::transfer_instance;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::BulkRng;
 use pq_prover_b::encode::{Reader, elem_bytes};
@@ -197,12 +204,13 @@ where
     S::F: TwoAdicField + Ord,
 {
     fn prepared(&self) -> &Prepared<S, EF, Fri>;
-    fn prove_one(&self) -> Result<Vec<u8>, String>;
+    /// A proof and the attempts it took.
+    fn prove_one(&self) -> Result<(Vec<u8>, usize), String>;
     fn verify_one(&self, proof: &[u8]) -> Result<(), String>;
 }
 
 macro_rules! proves {
-    ($ty:ident, $case:ident) => {
+    ($ty:ident, $case:ident, $instance:ident, $witness:ident, |$p:ident| $bytes:expr) => {
         impl<S, EF> Proves<S, EF> for ($ty<S, EF>, $case<S::F>)
         where
             S: AirSuite,
@@ -213,10 +221,15 @@ macro_rules! proves {
                 self.0.prepared()
             }
 
-            fn prove_one(&self) -> Result<Vec<u8>, String> {
+            /// The statement wrapper's prove path (its native
+            /// check, then B's prover), counting the attempts.
+            fn prove_one(&self) -> Result<(Vec<u8>, usize), String> {
+                let $p = &self.1.public;
+                let (publics, _) = $instance::<S, Infallible>($p, &self.1.witness)
+                    .map_err(|e| format!("prove: {e:?}"))?;
                 self.0
-                    .prove(&self.1.public, &self.1.witness)
-                    .map(|(proof, _)| proof)
+                    .prepared()
+                    .prove_counted(&publics, &$witness::<S>(&self.1.witness), &$bytes)
                     .map_err(|e| format!("prove: {e}"))
             }
 
@@ -229,9 +242,20 @@ macro_rules! proves {
     };
 }
 
-proves!(BTransfer, TransferCase);
-proves!(BPol, PolCase);
-proves!(BPoq, PoqCase);
+proves!(
+    BTransfer,
+    TransferCase,
+    transfer_instance,
+    transfer_witness,
+    |p| [p.msg.as_slice()]
+);
+proves!(BPol, PolCase, pol_instance, pol_witness, |p| [p
+    .msg
+    .as_slice()]);
+proves!(BPoq, PoqCase, poq_instance, poq_witness, |p| [
+    p.k_part_one.as_slice(),
+    p.k_part_two.as_slice()
+]);
 
 /// Proves and measures with `make` building the statement (`bulk` set by
 /// the caller), `fresh` building it afresh for the fresh-key check.
@@ -257,7 +281,7 @@ where
     }
     for rep in 0..reps {
         let t = Instant::now();
-        let proof = caught("prove", || statement.prove_one())??;
+        let (proof, attempts) = caught("prove", || statement.prove_one())??;
         let prove_ms = ms(t);
         let t = Instant::now();
         caught("verify", || statement.verify_one(&proof))??;
@@ -272,7 +296,7 @@ where
         out.proofs.push(ProofStats {
             bytes: proof.len(),
             prove_ms,
-            attempts: 1,
+            attempts,
             breakdown,
         });
     }

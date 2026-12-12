@@ -62,16 +62,22 @@ where
         entropy: [u8; 32],
         hooks: &Hooks,
     ) -> Result<Proved<S::F, EF>, ProveError> {
-        let trace = self.trace(publics, witness)?;
-        self.prove_inner(
-            publics,
-            witness,
-            &trace,
-            byte_inputs,
-            &mut |_| Ok(entropy),
-            hooks,
-            true,
-        )
+        self.prove_witness(publics, witness, byte_inputs, &mut |_| Ok(entropy), hooks)
+    }
+
+    /// [`Self::prove_counted`] with the entropy `entropy` and forced
+    /// restarts ([`Hooks`]), on the same path.
+    #[doc(hidden)]
+    pub fn prove_counted_with_hooks(
+        &self,
+        publics: &[S::F],
+        witness: &[S::F],
+        byte_inputs: &[&[u8]],
+        entropy: [u8; 32],
+        hooks: &Hooks,
+    ) -> Result<(Vec<u8>, usize), ProveError> {
+        self.prove_witness(publics, witness, byte_inputs, &mut |_| Ok(entropy), hooks)
+            .map(|(proof, record)| (proof, record.attempts))
     }
 
     /// A proof of the given main trace (a mutated one, for the A/B

@@ -110,18 +110,46 @@ where
         witness: &[S::F],
         byte_inputs: &[&[u8]],
     ) -> Result<Vec<u8>, ProveError> {
-        phase!(Witness);
-        let trace = self.trace(publics, witness)?;
-        self.prove_inner(
+        self.prove_counted(publics, witness, byte_inputs)
+            .map(|(proof, _)| proof)
+    }
+
+    /// [`Self::prove`], with the number of attempts the proof took (1
+    /// without a restart, spec §12.6).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove`].
+    pub fn prove_counted(
+        &self,
+        publics: &[S::F],
+        witness: &[S::F],
+        byte_inputs: &[&[u8]],
+    ) -> Result<(Vec<u8>, usize), ProveError> {
+        self.prove_witness(
             publics,
             witness,
-            &trace,
             byte_inputs,
             &mut |_| os_entropy().map_err(ProveError::Entropy),
             &Hooks::default(),
-            true,
         )
-        .map(|(proof, _)| proof)
+        .map(|(proof, record)| (proof, record.attempts))
+    }
+
+    /// The proof of `witness` with `entropy(attempt)` on every attempt and
+    /// the restarts `hooks` forces (none but in the test entry points), and
+    /// what the prover did.
+    pub(super) fn prove_witness(
+        &self,
+        publics: &[S::F],
+        witness: &[S::F],
+        byte_inputs: &[&[u8]],
+        entropy: &mut dyn FnMut(usize) -> Result<[u8; 32], ProveError>,
+        hooks: &Hooks,
+    ) -> Result<Proved<S::F, EF>, ProveError> {
+        phase!(Witness);
+        let trace = self.trace(publics, witness)?;
+        self.prove_inner(publics, witness, &trace, byte_inputs, entropy, hooks, true)
     }
 
     /// The main trace of `witness`.

@@ -22,11 +22,11 @@
 //! - **grinding**: A's trade-off on B's smallest main rows;
 //! - **FRI shape**: arity × final length × cap × input coset leaves ×
 //!   batching at the blowup of each cell's smallest main row, ranked by
-//!   expected bytes, the top [`FRI_TOP`] measured;
+//!   expected bytes, the top [`TOP`](crate::rows::TOP) measured;
 //! - **extended**: blowups up to 128 × final lengths up to 128 × every arity
 //!   × cap × coset leaves, widened beyond while the smallest shape sits at
 //!   the edge ([`EXTENDED_LOG_BLOWUP_LIMIT`], [`EXTENDED_LOG_FINAL_LIMIT`]);
-//!   the top [`FRI_TOP`] of each cell are measured, and its [`frontier`]
+//!   the top [`TOP`](crate::rows::TOP) of each cell are measured, and its [`frontier`]
 //!   within prover A's search range (the model's smallest shape at each
 //!   blowup up to 128, final length at most 128).
 
@@ -58,8 +58,6 @@ use crate::table::{self, Record, RowView};
 
 /// The CSV of prover B's matrix (in `docs/benchmarks`).
 pub const CSV_STEM: &str = "2026-12-11-prover-b-fri";
-/// Configurations measured per cell of the FRI shape sweeps.
-pub const FRI_TOP: usize = 3;
 /// The batchings of the FRI shape sweep, the main matrix's first.
 pub const BATCHINGS: [Batching; 2] = [Batching::Independent, Batching::Powers];
 /// The shapes of one FRI shape cell: arity × final length × cap × input
@@ -411,14 +409,20 @@ pub fn main_spec(
     }
 }
 
-/// The main matrix's specs.
-pub fn main_specs() -> Vec<Spec> {
+/// The main matrix's specs, with the query proof of work `query_pow` and
+/// at most `max_grinding` bits at every other site (the harness's
+/// `--query-pow` and `--max-grinding`, as for prover A).
+pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
         for suite_ext in SuiteExt::ALL {
             for regime in Regime::ALL {
                 for log_blowup in LOG_BLOWUPS {
-                    specs.push(main_spec(statement, suite_ext, regime, log_blowup));
+                    specs.push(Spec {
+                        query_pow,
+                        max_grinding,
+                        ..main_spec(statement, suite_ext, regime, log_blowup)
+                    });
                 }
             }
         }
@@ -434,9 +438,9 @@ pub fn evaluate_all(instances: &BInstances, specs: &[Spec]) -> Vec<BRow> {
         .collect()
 }
 
-/// The main matrix, sized.
-pub fn main_rows(instances: &BInstances) -> Vec<BRow> {
-    evaluate_all(instances, &main_specs())
+/// The main matrix ([`main_specs`]), sized.
+pub fn main_rows(instances: &BInstances, query_pow: usize, max_grinding: usize) -> Vec<BRow> {
+    evaluate_all(instances, &main_specs(query_pow, max_grinding))
 }
 
 /// The feasible row of `rows` with the fewest expected bytes that `keep`
@@ -459,7 +463,7 @@ pub fn smallest(rows: &[BRow], statement: Statement, regime: Regime) -> Option<&
 pub fn poq_rows(instances: &BInstances) -> Vec<BRow> {
     let mut rows = Vec::new();
     for regime in Regime::ALL {
-        let candidates: Vec<BRow> = main_specs()
+        let candidates: Vec<BRow> = main_specs(QUERY_POW, MAX_GRINDING)
             .into_iter()
             .filter(|s| s.statement == Statement::Pol && s.regime == Some(regime))
             .map(|s| Spec {
