@@ -79,8 +79,9 @@ impl Candidate {
 
 /// B's configuration list (spec §12.2, item 3): the parameters shared by
 /// every candidate, then the candidate's own (`iopp_params`, FRI's
-/// `[log_arity, log_final_len, input_coset_leaves]`, STIR's `[log_folding,
-/// log_final_len, ood_samples, t_1, …, t_M]`).
+/// `[log_arity, log_final_len, input_coset_leaves]`, STIR's
+/// `[log_first_folding, log_folding, log_final_len, ood_samples, t_1, …,
+/// t_M]`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BConfig {
     /// The candidate (its element is the list's first).

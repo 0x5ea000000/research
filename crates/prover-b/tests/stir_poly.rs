@@ -257,6 +257,7 @@ fn deg_cor_matches_definition() {
 /// degree `d_1`, for `|K| = 2^10`, `T = 2^8`, `k = 4`.
 fn round_one<F: TwoAdicField>() -> (Coset<F>, Vec<F>, usize) {
     let p = StirParams {
+        log_first_folding: 2,
         log_folding: 2,
         log_final_len: 2,
         ood_samples: 3,
@@ -417,6 +418,7 @@ where
 {
     let mut rng = StdRng::seed_from_u64(seed);
     let p = StirParams {
+        log_first_folding: 2,
         log_folding: 2,
         log_final_len: 2,
         ood_samples: 3,

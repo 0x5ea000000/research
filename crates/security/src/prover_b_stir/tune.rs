@@ -16,11 +16,13 @@ use crate::{Error, Extension, Grinding, JbBound, Regime};
 /// What [`tune_stir`] searches over: A's [`TuneTarget`] (regime, blowup,
 /// STIR's `log_folding` as `log_folding_factor` and `log_final_len` as
 /// `log_final_poly_len`, cap, query proof of work, the grinding cap of the
-/// other sites) with B's batching.
+/// other sites) with STIR's first fold and B's batching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BStirTuneTarget {
     /// The regime and the shape but the queries, `s` and the grinding.
     pub base: TuneTarget,
+    /// `log2 k_0`, STIR's first fold.
+    pub log_first_folding: usize,
     /// How the constraint combination and the DEEP batch draw their
     /// coefficients.
     pub batching: Batching,
@@ -341,6 +343,7 @@ pub fn tune_stir(
         log_degree + t.log_blowup,
         log_degree,
         &StirParams {
+            log_first_folding: target.log_first_folding,
             log_folding: t.log_folding_factor,
             log_final_len: t.log_final_poly_len,
             ood_samples: 0,
@@ -358,6 +361,7 @@ pub fn tune_stir(
         salt_elems: zk.salt_elems,
     };
     let stir_at = |s: usize, rest: Vec<usize>| StirParams {
+        log_first_folding: target.log_first_folding,
         log_folding: t.log_folding_factor,
         log_final_len: t.log_final_poly_len,
         ood_samples: s,

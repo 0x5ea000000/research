@@ -363,7 +363,7 @@ impl Instance {
         let log_a = match iopp {
             IoppChoice::Fri(fri) if fri.input_coset_leaves => fri.log_arity,
             IoppChoice::Fri(_) => 0,
-            IoppChoice::Stir(p) => p.log_folding,
+            IoppChoice::Stir(p) => p.log_first_folding,
         };
         if log_a > log_lde {
             return fail("the input leaf arity exceeds the LDE coset".into());

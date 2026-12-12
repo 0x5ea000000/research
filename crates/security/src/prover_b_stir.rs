@@ -5,11 +5,12 @@
 //! size [`crate::prover_b_size::size_stir`].
 //!
 //! **Shape and zero knowledge** ([`Instance::dims_for`]): as FRI's, with the
-//! input leaf arity `k_0`, `n_D = t_0·k_0` (round 1's `t_0` shift queries
-//! each open the input trees at the `k_0` points of one leaf), the salt rule
-//! over every private leaf, STIR's round trees (`|L_i|/k_i` leaves each)
-//! included, and STIR's own checks ([`pq_prover_b::iopp::stir::check`], so
-//! the calculator refuses exactly what STIR refuses).
+//! input leaf arity `k_0 = 2^{log_first_folding}`, `n_D = t_0·k_0` (round
+//! 1's `t_0` shift queries each open the input trees at the `k_0` points of
+//! one leaf), the salt rule over every private leaf, STIR's round trees
+//! (`|L_i|/k_i` leaves each) included, and STIR's own checks
+//! ([`pq_prover_b::iopp::stir::check`], so the calculator refuses exactly
+//! what STIR refuses).
 //!
 //! **STARK-level terms** (ALI, DEEP, the opening batch, LogUp) are FRI's
 //! ([`crate::regimes`]): with independent batching the constraint

@@ -1,11 +1,12 @@
 //! STIR, the second candidate of prover B (spec §12.8; Arnon, Chiesa,
 //! Fenzi, Yogev, ePrint 2024/390, Construction 5.2 with Remark 5.3).
 //!
-//! - [`StirParams`]: the fold arity, the final polynomial's length, the
-//!   out-of-domain samples and the query counts of rounds `1, …, M`
-//!   (`iopp_params` of §12.2).
-//! - [`rounds`]: each fold's domain size, arity and tested degree, from
-//!   FRI's [`fold_schedule`]; [`domain`]: the domain `L_i` of round `i`.
+//! - [`StirParams`]: the first fold's arity, the later folds' arity, the
+//!   final polynomial's length, the out-of-domain samples and the query
+//!   counts of rounds `1, …, M` (`iopp_params` of §12.2).
+//! - [`rounds`]: each fold's domain size, arity and tested degree: the first
+//!   fold, then FRI's [`fold_schedule`]; [`domain`]: the domain `L_i` of
+//!   round `i`.
 //! - [`check`]: STIR's configuration checks, which the calculator also
 //!   calls.
 //! - [`input_leaf_arity`], [`revealed_functionals`], [`tree_leaves`] and
@@ -48,7 +49,10 @@ use prove::StirCheat;
 /// [`BParams::num_queries`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StirParams {
-    /// `log2` of the full folds' arity `k` (at least 2).
+    /// `log2 k_0`, the first fold's arity (at least 1): the input trees'
+    /// leaves hold `k_0` rows.
+    pub log_first_folding: usize,
+    /// `log2` of the later folds' arity `k` (at least 2).
     pub log_folding: usize,
     /// `log2` of the final polynomial's coefficient count.
     pub log_final_len: usize,
@@ -94,21 +98,29 @@ impl RoundDims {
 
 /// The folds of `p` on an LDE coset of `2^log_lde` points for the tested
 /// degree `2^log_degree` (spec §12.8, *Rounds*): `M + 1` entries, entry `i`
-/// for `L_i`, from FRI's [`fold_schedule`] with `log_arity = log_folding`.
-/// Empty if `log_folding < 2` or `log_final_len ≥ log_degree`
-/// (configurations [`check`] refuses).
+/// for `L_i`. Fold 0 has `r_0 = min(log_first_folding, log_degree −
+/// log_final_len)`; folds `1, …, M` are FRI's [`fold_schedule`] of the
+/// remaining degree `2^{log_degree − r_0}` with `log_arity = log_folding`.
+/// With `log_first_folding = log_folding` this is FRI's schedule of
+/// `2^log_degree`. Empty if `log_first_folding = 0`, `log_folding < 2` or
+/// `log_final_len ≥ log_degree` (configurations [`check`] refuses).
 ///
 /// # Panics
 ///
 /// If `log_lde < M` (a configuration [`check`] refuses: it needs `log_lde >
 /// log_degree`).
 pub fn rounds(log_lde: usize, log_degree: usize, p: &StirParams) -> Vec<RoundDims> {
-    if p.log_folding < 2 {
+    if p.log_first_folding == 0 || p.log_folding < 2 || p.log_final_len >= log_degree {
         return Vec::new();
     }
+    let r0 = p.log_first_folding.min(log_degree - p.log_final_len);
     let mut log_d = log_degree;
-    fold_schedule(log_degree, p.log_folding, p.log_final_len)
-        .into_iter()
+    core::iter::once(r0)
+        .chain(fold_schedule(
+            log_degree - r0,
+            p.log_folding,
+            p.log_final_len,
+        ))
         .enumerate()
         .map(|(i, r)| {
             let dims = RoundDims {
@@ -154,12 +166,13 @@ fn pow2(log: usize) -> Option<usize> {
 
 /// STIR's own configuration checks (spec §12.8, *Configuration checks*) for
 /// the tested degree `2^log_degree` on an LDE coset of `2^log_lde` points:
-/// `log_folding ≥ 2`; `log_folding ≤ log_degree`; `log_final_len <
-/// log_degree`; `log_lde = log_degree + log_blowup` (the one LDE coset
-/// [`tree_leaves`] and the proofs use) and `log_lde > log_degree`; at least
-/// one round; `M` round queries; every `t_i` (`t_0` = `num_queries`) in
-/// `1..=2^24`; and `t_{i−1} + s < d_i` for every round `i` (ePrint
-/// 2024/390, Lemma 4.4's `|G_i| < d_i`). The calculator calls it.
+/// `log_first_folding ≥ 1`; `log_folding ≥ 2`; `log_folding ≤ log_degree`;
+/// `log_final_len < log_degree`; `log_first_folding + log_final_len <
+/// log_degree` (at least one round); `log_lde = log_degree + log_blowup`
+/// (the one LDE coset [`tree_leaves`] and the proofs use) and `log_lde >
+/// log_degree`; `M` round queries; every `t_i` (`t_0` = `num_queries`) in
+/// `1..=2^24`; and `t_{i−1} + s < d_i` for every round `i`, `d_1 = d_0/k_0`
+/// (ePrint 2024/390, Lemma 4.4's `|G_i| < d_i`). The calculator calls it.
 ///
 /// # Errors
 ///
@@ -170,6 +183,11 @@ pub fn check(
     log_degree: usize,
     log_lde: usize,
 ) -> Result<(), ConfigError> {
+    if p.log_first_folding == 0 {
+        return Err(ConfigError::Iopp(
+            "STIR's log_first_folding must be at least 1",
+        ));
+    }
     if p.log_folding < 2 {
         return Err(ConfigError::Iopp("STIR's log_folding must be at least 2"));
     }
@@ -183,6 +201,12 @@ pub fn check(
             "STIR folds at least once: log_final_len below log_degree",
         ));
     }
+    // log_final_len < log_degree: no underflow.
+    if p.log_first_folding >= log_degree - p.log_final_len {
+        return Err(ConfigError::Iopp(
+            "STIR needs at least one round: log_first_folding + log_final_len below log_degree",
+        ));
+    }
     if log_degree.checked_add(b.log_blowup) != Some(log_lde) {
         return Err(ConfigError::Iopp(
             "STIR's LDE coset must have 2^{log_degree + log_blowup} points",
@@ -194,7 +218,9 @@ pub fn check(
         ));
     }
     let rounds = rounds(log_lde, log_degree, p);
-    let m = rounds.len() - 1;
+    // At least two folds after the checks above; kept so that a change to
+    // them fails closed.
+    let m = rounds.len().saturating_sub(1);
     if m == 0 {
         return Err(ConfigError::Iopp(
             "STIR needs at least one round: M = 0 is one FRI fold",
@@ -227,18 +253,19 @@ pub fn check(
     Ok(())
 }
 
-/// The input leaf arity `a = k_0 = 2^{log_folding}` (spec §12.8, *The IOPP
-/// contract*): every configuration [`check`] accepts has a full first fold.
-/// `0` if it does not fit (refused by the STARK layer's configuration).
+/// The input leaf arity `a = k_0 = 2^{log_first_folding}` (spec §12.8, *The
+/// IOPP contract*): every configuration [`check`] accepts has `r_0 =
+/// log_first_folding`. `0` if it does not fit (refused by the STARK layer's
+/// configuration).
 pub fn input_leaf_arity(p: &StirParams) -> usize {
-    pow2(p.log_folding).unwrap_or(0)
+    pow2(p.log_first_folding).unwrap_or(0)
 }
 
 /// `n_D = t_0·k_0` (spec §12.6, §12.8): round 1's `t_0` shift queries each
 /// open the input trees at the `k_0` points of one leaf. Saturates at
 /// `usize::MAX`.
 pub fn revealed_functionals(b: &BParams, p: &StirParams, _log_degree: usize) -> usize {
-    pow2(p.log_folding).map_or(usize::MAX, |k| b.num_queries.saturating_mul(k))
+    pow2(p.log_first_folding).map_or(usize::MAX, |k| b.num_queries.saturating_mul(k))
 }
 
 /// The leaf count `|L_i|/k_i` of each round tree, `i = 1, …, M` (spec §12.8,
@@ -251,14 +278,20 @@ pub fn tree_leaves(b: &BParams, p: &StirParams, log_degree: usize) -> Vec<usize>
         .collect()
 }
 
-/// The configuration elements (`iopp_params` of §12.2): `[log_folding,
-/// log_final_len, ood_samples, t_1, …, t_M]`, `n_iopp = 3 + M`.
+/// The configuration elements (`iopp_params` of §12.2):
+/// `[log_first_folding, log_folding, log_final_len, ood_samples, t_1, …,
+/// t_M]`, `n_iopp = 4 + M`.
 pub fn config_elems_u64(p: &StirParams) -> Vec<u64> {
-    [p.log_folding, p.log_final_len, p.ood_samples]
-        .into_iter()
-        .chain(p.round_queries.iter().copied())
-        .map(|x| x as u64)
-        .collect()
+    [
+        p.log_first_folding,
+        p.log_folding,
+        p.log_final_len,
+        p.ood_samples,
+    ]
+    .into_iter()
+    .chain(p.round_queries.iter().copied())
+    .map(|x| x as u64)
+    .collect()
 }
 
 /// The geometry of a STIR proof (spec §12.8, *Rounds*, *Domains*): the folds,

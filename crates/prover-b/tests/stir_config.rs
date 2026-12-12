@@ -3,20 +3,23 @@
 //!
 //! - `rounds` reproduces §12.8's examples table: the fold schedule `r_0, …,
 //!   r_M`, the round count `M` and the degrees `d_1, …, d_M`, on `L_i` of
-//!   `|K|/2^i` points;
-//! - `check` refuses `log_folding < 2`, `M = 0`, a query list of another
-//!   length than `M`, a zero or oversized `t_i`, `t_{i−1} + s ≥ d_i`, a fold
-//!   larger than the tested degree, a blowup of 1, and an LDE coset other
-//!   than the blowup's; the configuration one step inside each limit is
-//!   accepted;
+//!   `|K|/2^i` points, first folds of 2 and 4 included; with
+//!   `log_first_folding = log_folding` it is FRI's schedule with
+//!   `log_arity = log_folding`, refusals included;
+//! - `check` refuses `log_first_folding = 0`, `log_first_folding +
+//!   log_final_len ≥ log_degree`, `log_folding < 2`, `M = 0`, a query list
+//!   of another length than `M`, a zero or oversized `t_i`, `t_{i−1} + s ≥
+//!   d_i` (`d_1 = d_0/k_0`), a fold larger than the tested degree, a blowup
+//!   of 1, and an LDE coset other than the blowup's; the configuration one
+//!   step inside each limit is accepted;
 //! - every `L_i` (`i ≥ 1`) is disjoint from `L_{i−1}^{k_{i−1}}`, has
 //!   `|K|/2^i` points and avoids `0`, by enumeration on Goldilocks and
-//!   KoalaBear;
-//! - the configuration elements are `[log_folding, log_final_len,
-//!   ood_samples, t_1, …, t_M]`, and STIR's binding parts from FRI's at the
-//!   protocol string;
-//! - `revealed_functionals = t_0·k_0` and the round trees have `|L_i|/k_i`
-//!   leaves.
+//!   KoalaBear, first folds of 2, 4 and 8 included;
+//! - the configuration elements are `[log_first_folding, log_folding,
+//!   log_final_len, ood_samples, t_1, …, t_M]`, and STIR's binding parts
+//!   from FRI's at the protocol string;
+//! - `revealed_functionals = t_0·k_0`, the input leaf arity is `k_0` and
+//!   the round trees have `|L_i|/k_i` leaves.
 
 use std::collections::HashSet;
 
@@ -25,18 +28,38 @@ use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
 use pq_primitives::{GlP2, KbRpo, Suite, bytes_to_elems};
 use pq_prover::StatementId;
+use pq_prover_b::iopp::fri::fold_schedule;
 use pq_prover_b::iopp::stir::{self, RoundDims};
 use pq_prover_b::{
     BConfig, BParams, Batching, Candidate, ConfigError, Coset, PowSites, StirParams, binding, ntt,
 };
 
+/// STIR's parameters with a first fold equal to the later ones.
 fn stir_params(
     log_folding: usize,
     log_final_len: usize,
     ood_samples: usize,
     round_queries: Vec<usize>,
 ) -> StirParams {
+    first_fold(
+        log_folding,
+        log_folding,
+        log_final_len,
+        ood_samples,
+        round_queries,
+    )
+}
+
+/// STIR's parameters with a first fold of `2^log_first_folding`.
+fn first_fold(
+    log_first_folding: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    round_queries: Vec<usize>,
+) -> StirParams {
     StirParams {
+        log_first_folding,
         log_folding,
         log_final_len,
         ood_samples,
@@ -62,26 +85,37 @@ fn bparams(log_blowup: usize, num_queries: usize) -> BParams {
     }
 }
 
-/// A row of §12.8's examples table: `(log_degree, log_folding,
-/// log_final_len, r_0 … r_M, log2 d_1 … d_M)`.
-type Row = (usize, usize, usize, &'static [usize], &'static [usize]);
+/// A row of §12.8's examples table: `(log_degree, log_first_folding,
+/// log_folding, log_final_len, r_0 … r_M, log2 d_1 … d_M)`.
+type Row = (
+    usize,
+    usize,
+    usize,
+    usize,
+    &'static [usize],
+    &'static [usize],
+);
 
 /// §12.8's examples table, its accepted rows.
-const TABLE: [Row; 5] = [
-    (14, 4, 6, &[4, 4], &[10]),
-    (17, 4, 6, &[4, 4, 3], &[13, 9]),
-    (17, 4, 0, &[4, 4, 4, 4, 1], &[13, 9, 5, 1]),
-    (17, 3, 6, &[3, 3, 3, 2], &[14, 11, 8]),
-    (12, 2, 4, &[2, 2, 2, 2], &[10, 8, 6]),
+const TABLE: [Row; 9] = [
+    (14, 4, 4, 6, &[4, 4], &[10]),
+    (17, 4, 4, 6, &[4, 4, 3], &[13, 9]),
+    (17, 4, 4, 0, &[4, 4, 4, 4, 1], &[13, 9, 5, 1]),
+    (17, 3, 3, 6, &[3, 3, 3, 2], &[14, 11, 8]),
+    (12, 2, 2, 4, &[2, 2, 2, 2], &[10, 8, 6]),
+    (14, 1, 4, 6, &[1, 4, 3], &[13, 9]),
+    (14, 2, 4, 6, &[2, 4, 2], &[12, 8]),
+    (17, 1, 4, 6, &[1, 4, 4, 2], &[16, 12, 8]),
+    (17, 2, 4, 6, &[2, 4, 4, 1], &[15, 11, 7]),
 ];
 
 #[test]
 fn stir_rounds_match_spec_table() {
-    for (log_degree, log_folding, log_final_len, r, d) in TABLE {
+    for (log_degree, log_first_folding, log_folding, log_final_len, r, d) in TABLE {
         let log_lde = log_degree + 3;
         let m = r.len() - 1;
         assert_eq!(d.len(), m, "table row {log_degree}/{log_folding}");
-        let p = stir_params(log_folding, log_final_len, 0, vec![1; m]);
+        let p = first_fold(log_first_folding, log_folding, log_final_len, 0, vec![1; m]);
         let rounds = stir::rounds(log_lde, log_degree, &p);
         let expected: Vec<RoundDims> = (0..=m)
             .map(|i| RoundDims {
@@ -121,6 +155,56 @@ fn stir_rounds_match_spec_table() {
         stir::check(&bparams(3, 1), &p, 10, 13),
         Err(ConfigError::Iopp(_))
     ));
+
+    // log_degree 10, log_first_folding 4, log_folding 4, log_final_len 6:
+    // log_first_folding + log_final_len = log_degree, no later fold.
+    let p = first_fold(4, 4, 6, 0, vec![]);
+    assert_eq!(stir::rounds(13, 10, &p).len(), 1);
+    assert!(matches!(
+        stir::check(&bparams(3, 1), &p, 10, 13),
+        Err(ConfigError::Iopp(_))
+    ));
+}
+
+/// With `log_first_folding = log_folding`, `rounds` is the schedule STIR
+/// had before the first fold was its own parameter: FRI's
+/// [`fold_schedule`] with `log_arity = log_folding` (empty for
+/// `log_folding < 2`), on `L_i` of `|K|/2^i` points, refusals included.
+#[test]
+fn stir_first_fold_equal_reproduces_the_old_schedule() {
+    let mut accepted = 0;
+    for log_degree in 8..=18 {
+        for log_folding in [2, 3, 4] {
+            for log_final_len in 0..=6 {
+                let log_lde = log_degree + 2;
+                let old = fold_schedule(log_degree, log_folding, log_final_len);
+                let m = old.len().saturating_sub(1);
+                let p = first_fold(log_folding, log_folding, log_final_len, 0, vec![1; m]);
+                let at = format!("{log_degree}/{log_folding}/{log_final_len}");
+                let rounds = stir::rounds(log_lde, log_degree, &p);
+                let mut log_d = log_degree;
+                let expected: Vec<RoundDims> = old
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &r)| {
+                        let dims = RoundDims {
+                            log_n: log_lde - i,
+                            log_fold: r,
+                            log_degree: log_d,
+                        };
+                        log_d -= r;
+                        dims
+                    })
+                    .collect();
+                assert_eq!(rounds, expected, "{at}");
+                // Accepted exactly when the old schedule has a round.
+                let ok = stir::check(&bparams(2, 1), &p, log_degree, log_lde).is_ok();
+                assert_eq!(ok, m >= 1, "{at}");
+                accepted += usize::from(ok);
+            }
+        }
+    }
+    assert!(accepted > 150, "{accepted}");
 }
 
 /// Asserts that `p` (with `t_0 = t0`) is refused, as STIR's own refusal.
@@ -150,6 +234,23 @@ fn stir_configuration_refused() {
     let (ld, lde) = (6, 8);
     let base = stir_params(2, 2, 1, vec![3]);
     accepted(4, &base, ld, lde);
+
+    // log_first_folding = 0 refused, 1 accepted (r = 1, 2, 1: d_1 = 2^5,
+    // d_2 = 2^3).
+    refused(4, &first_fold(0, 2, 2, 1, vec![3]), ld, lde);
+    refused(4, &first_fold(0, 2, 2, 1, vec![3, 3]), ld, lde);
+    accepted(4, &first_fold(1, 2, 2, 1, vec![3, 3]), ld, lde);
+    // log_first_folding + log_final_len ≥ log_degree refused, one below
+    // accepted (r = 3, 1: a binary last fold).
+    refused(4, &first_fold(4, 2, 2, 1, vec![]), ld, lde);
+    refused(4, &first_fold(4, 2, 2, 1, vec![3]), ld, lde);
+    refused(4, &first_fold(5, 2, 2, 1, vec![]), ld, lde);
+    refused(4, &first_fold(usize::MAX, 2, 2, 1, vec![3]), ld, lde);
+    accepted(4, &first_fold(3, 2, 2, 1, vec![3]), ld, lde);
+    // t_0 + s < d_1 with d_1 = d_0/k_0: k_0 = 2 gives d_1 = 2^5, so
+    // t_0 + s = 32 refused, 31 accepted.
+    refused(31, &first_fold(1, 2, 2, 1, vec![3, 3]), ld, lde);
+    accepted(30, &first_fold(1, 2, 2, 1, vec![3, 3]), ld, lde);
 
     // log_folding = 1 refused, 2 accepted (the base).
     refused(4, &stir_params(1, 2, 1, vec![3, 3, 3]), ld, lde);
@@ -225,8 +326,21 @@ fn domains<F: TwoAdicField + PrimeField64>() {
     for log_lde in [8, 10] {
         for log_blowup in [1, 3] {
             let log_degree = log_lde - log_blowup;
-            for (log_folding, log_final_len) in [(2, 0), (2, 1), (3, 0), (3, 2), (4, 0), (4, 1)] {
-                let p = stir_params(log_folding, log_final_len, 0, vec![]);
+            for (log_first_folding, log_folding, log_final_len) in [
+                (2, 2, 0),
+                (2, 2, 1),
+                (3, 3, 0),
+                (3, 3, 2),
+                (4, 4, 0),
+                (4, 4, 1),
+                (1, 2, 0),
+                (1, 4, 1),
+                (2, 4, 0),
+                (3, 4, 1),
+                (1, 3, 2),
+                (2, 3, 0),
+            ] {
+                let p = first_fold(log_first_folding, log_folding, log_final_len, 0, vec![]);
                 let rounds = stir::rounds(log_lde, log_degree, &p);
                 let l0: Coset<F> = stir::domain(log_lde, 0, &rounds);
                 assert_eq!(l0, Coset::new(log_lde, ntt::default_shift::<F>()));
@@ -270,30 +384,39 @@ fn stir_domains_are_disjoint_from_the_folded_previous() {
 
 #[test]
 fn stir_config_elems_layout() {
-    let p = stir_params(4, 6, 1, vec![30, 20]);
-    assert_eq!(stir::config_elems_u64(&p), vec![4, 6, 1, 30, 20]);
+    let p = first_fold(1, 4, 6, 1, vec![30, 20, 10]);
+    assert_eq!(stir::config_elems_u64(&p), vec![1, 4, 6, 1, 30, 20, 10]);
 
-    // In B's list: protocol 2, n_iopp = 3 + M, 13 + n_iopp elements.
+    // In B's list: protocol 2, n_iopp = 4 + M, 13 + n_iopp elements.
     let config = config_of(
         &bparams(3, 38),
         Candidate::Stir,
         &stir::config_elems_u64(&p),
     );
     let values = config.values();
-    assert_eq!(values.len(), BConfig::FIXED_LEN + 3 + 2);
+    assert_eq!(values.len(), BConfig::FIXED_LEN + 4 + 3);
     assert_eq!(values[0], 2);
     assert_eq!(values[3], 38);
-    assert_eq!(values[12], 5);
-    assert_eq!(&values[13..], &[4, 6, 1, 30, 20]);
+    assert_eq!(values[12], 7);
+    assert_eq!(&values[13..], &[1, 4, 6, 1, 30, 20, 10]);
 
-    // At least 17 elements: M ≥ 1.
+    // The first fold is bound: two configurations that differ only in it
+    // have different lists.
+    let equal = first_fold(4, 4, 6, 1, vec![30, 20]);
+    assert_eq!(stir::config_elems_u64(&equal), vec![4, 4, 6, 1, 30, 20]);
+    assert_ne!(
+        stir::config_elems_u64(&equal),
+        stir::config_elems_u64(&first_fold(2, 4, 6, 1, vec![30, 20]))
+    );
+
+    // At least 18 elements: M ≥ 1.
     let one = stir_params(2, 0, 0, vec![7]);
     let config = config_of(
         &bparams(1, 9),
         Candidate::Stir,
         &stir::config_elems_u64(&one),
     );
-    assert_eq!(config.values().len(), 17);
+    assert_eq!(config.values().len(), 18);
 }
 
 /// B's configuration list for the shared `b` and the candidate's elements
@@ -365,17 +488,23 @@ fn stir_counts() {
     assert_eq!(stir::revealed_functionals(&b, &p, 17), 38 * 16);
     assert_eq!(stir::tree_leaves(&b, &p, 17), vec![1 << 15, 1 << 15]);
 
-    for (log_degree, log_folding, log_final_len, r, _) in TABLE {
+    // A first fold of 2: n_D = t_0·2.
+    let p = first_fold(1, 4, 6, 1, vec![30, 20, 10]);
+    assert_eq!(stir::revealed_functionals(&b, &p, 17), 38 * 2);
+    assert_eq!(stir::input_leaf_arity(&p), 2);
+
+    for (log_degree, log_first_folding, log_folding, log_final_len, r, _) in TABLE {
         for log_blowup in [1, 2, 3] {
             let m = r.len() - 1;
             let b = bparams(log_blowup, 11);
-            let p = stir_params(log_folding, log_final_len, 0, vec![1; m]);
+            let p = first_fold(log_first_folding, log_folding, log_final_len, 0, vec![1; m]);
             let log_lde = log_degree + log_blowup;
             assert_eq!(
                 stir::revealed_functionals(&b, &p, log_degree),
                 11 << r[0],
                 "t_0·k_0"
             );
+            assert_eq!(stir::input_leaf_arity(&p), 1 << r[0], "k_0");
             let expected: Vec<usize> = (1..=m).map(|i| 1 << (log_lde - i - r[i])).collect();
             assert_eq!(stir::tree_leaves(&b, &p, log_degree), expected);
         }

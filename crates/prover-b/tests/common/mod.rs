@@ -215,7 +215,7 @@ pub fn fri(log_arity: usize, log_final_len: usize, input_coset_leaves: bool) -> 
     }
 }
 
-/// STIR's parameters (spec §12.8).
+/// STIR's parameters (spec §12.8), the first fold equal to the later ones.
 pub fn stir(
     log_folding: usize,
     log_final_len: usize,
@@ -223,6 +223,7 @@ pub fn stir(
     round_queries: Vec<usize>,
 ) -> StirParams {
     StirParams {
+        log_first_folding: log_folding,
         log_folding,
         log_final_len,
         ood_samples,
@@ -255,7 +256,32 @@ pub fn stir_fit(
     ood_samples: usize,
     t: usize,
 ) -> StirParams {
-    let folds = fold_schedule(log_degree, log_folding, log_final_len);
+    stir_fit_first(
+        b,
+        log_degree,
+        log_folding,
+        log_folding,
+        log_final_len,
+        ood_samples,
+        t,
+    )
+}
+
+/// [`stir_fit`] with a first fold of `2^log_first_folding` (spec §12.8,
+/// *Rounds*: `r_0 = log_first_folding`, then FRI's schedule of the rest).
+pub fn stir_fit_first(
+    b: &mut BParams,
+    log_degree: usize,
+    log_first_folding: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    t: usize,
+) -> StirParams {
+    let r0 = log_first_folding.min(log_degree.saturating_sub(log_final_len));
+    let folds: Vec<usize> = core::iter::once(r0)
+        .chain(fold_schedule(log_degree - r0, log_folding, log_final_len))
+        .collect();
     // log2 d_i for i = 1, …, M.
     let mut log_d = log_degree;
     let degrees: Vec<usize> = folds
@@ -274,7 +300,10 @@ pub fn stir_fit(
         .collect();
     queries.push(t);
     b.num_queries = queries[0];
-    stir(log_folding, log_final_len, s, queries[1..].to_vec())
+    StirParams {
+        log_first_folding,
+        ..stir(log_folding, log_final_len, s, queries[1..].to_vec())
+    }
 }
 
 /// Fixed entropy number `i`.

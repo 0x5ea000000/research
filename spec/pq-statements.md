@@ -2529,14 +2529,14 @@ element count, then its elements), with two changes:
     (§12.3); `cap_height`: the Merkle cap height `c` (§12.3);
   - `n_iopp`, then `iopp_params`: the candidate's own parameter list and its length
     (FRI: `[log_arity, log_final_len, input_coset_leaves]`, `n_iopp = 3`, §12.7;
-    `input_coset_leaves` is `0` or `1`, §12.3. STIR: `[log_folding, log_final_len,
-    ood_samples, t_1, …, t_M]`, `n_iopp = 3 + M` with `M ≥ 1` its round count,
-    §12.8).
+    `input_coset_leaves` is `0` or `1`, §12.3. STIR: `[log_first_folding, log_folding,
+    log_final_len, ood_samples, t_1, …, t_M]`, `n_iopp = 4 + M` with `M ≥ 1` its round
+    count, §12.8).
 
   The order `salt_elems, cap_height` is the reverse of A's (`cap_height, SALT_ELEMS`,
   O6 item 3). This is harmless: the two lists are never read as one another, since the
   protocol string precedes B's list only, and their lengths differ as well (13 in A,
-  `13 + n_iopp` in B, 16 for FRI and at least 17 for STIR).
+  `13 + n_iopp` in B, 16 for FRI and at least 18 for STIR).
 
 Items 4 and 5 are O6's: B's circuit digest is A's for the same statement and suite (the
 same AIR), and the verifier rejects a byte input of another length before absorbing
@@ -3030,11 +3030,14 @@ choice is restated in its paragraph below.
 - **The final polynomial** has `d_M/k_M` coefficients. Construction 5.2's final round
   says "`d_M` coefficients", but `p̂ = Fold(f̂_M, k_M, r_M^fold)` has degree `< d_M/k_M`
   (Def 4.7), which is what §5.1's proof length and Remark 5.3 count (`d/∏_{i≤M} k_i`).
-- **The folds** follow §12.7's schedule: full folds of `k = 2^{log_folding}`, the last
-  possibly partial. §5.3 takes one `k` and `M = ⌊log_k(d/d_stop)⌋`; Construction 5.2
-  allows any powers of two.
-- **The folding factor** is at least 4, as in Theorem 5.1 and §5.3, ingredient (e);
-  the last, partial fold may be binary, which Construction 5.2 allows.
+- **The folds.** The first fold has its own arity `k_0 = 2^{log_first_folding}`; the
+  later ones follow §12.7's schedule: full folds of `k = 2^{log_folding}`, the last
+  possibly partial. Construction 5.2 takes independent folding parameters `k_0, …, k_M`
+  (powers of two), and Lemma 5.4 bounds the soundness error for any of them; §5.3 takes
+  one `k` and `M = ⌊log_k(d/d_stop)⌋`.
+- **The folding factor** of the later folds is at least 4, as in Theorem 5.1 and §5.3,
+  ingredient (e); the first fold may be any power of two from 2 on, and the last,
+  partial fold may be binary, which Construction 5.2 and Lemma 5.4 allow.
 - **At least one round** (`M ≥ 1`): with `M = 0`, STIR is one FRI fold and a final
   polynomial.
 - **The domains** are cosets, since `L_0 = K` is one: §5.3, setting (d) takes `L_i =
@@ -3050,31 +3053,42 @@ choice is restated in its paragraph below.
 
 **Parameters** (`iopp_params`, §12.2, in this order):
 
-- `log_folding ≥ 2`: the full folds have arity `k = 2^{log_folding}`;
+- `log_first_folding ≥ 1`: the first fold has arity `k_0 = 2^{log_first_folding}`;
+- `log_folding ≥ 2`: the later full folds have arity `k = 2^{log_folding}`;
 - `log_final_len`: the final polynomial has `2^{log_final_len}` coefficients;
 - `ood_samples = s ≥ 0`: the out-of-domain samples of each round;
 - `t_1, …, t_M`, each `≥ 1`: `t_i` (`i < M`) is the number of shift queries of round
   `i + 1`, `t_M` the number of final queries. `t_0`, round 1's shift queries (the
   queries to the input), is `num_queries` (§12.2).
 
-`n_iopp = 3 + M`. The round count `M` follows from `log_degree`, `log_folding` and
-`log_final_len` (*Rounds*), so the list's length is fixed by the configuration.
+`n_iopp = 4 + M`. The round count `M` follows from `log_degree`, `log_first_folding`,
+`log_folding` and `log_final_len` (*Rounds*), so the list's length is fixed by the
+configuration.
 
-**Rounds.** The folds `r_0, …, r_M` are §12.7's fold schedule with `log_arity =
-log_folding`: `M + 1` folds and `M` rounds, all folds full (`r_i = log_folding`) except
-possibly the last. Fold `i` (`0 ≤ i ≤ M`) tests the degree `d_i = 2^{log_degree −
-Σ_{j<i} r_j}` (`d_0 = T`) and folds by `k_i = 2^{r_i}`, so `d_{i+1} = d_i/k_i`, and the
-final polynomial has `d_M/k_M = 2^{log_final_len}` coefficients. Examples:
+**Rounds.** The first fold is `r_0 = min(log_first_folding, log_degree −
+log_final_len)`, which is `log_first_folding` in every configuration STIR accepts
+(*Configuration checks*). The folds `r_1, …, r_M` are §12.7's fold schedule of the
+remaining degree `2^{log_degree − r_0}` down to `2^{log_final_len}` coefficients with
+`log_arity = log_folding`: all full (`r_i = log_folding`) except possibly the last.
+That is `M + 1` folds and `M` rounds. Fold `i` (`0 ≤ i ≤ M`) tests the degree `d_i =
+2^{log_degree − Σ_{j<i} r_j}` (`d_0 = T`) and folds by `k_i = 2^{r_i}`, so `d_{i+1} =
+d_i/k_i`, and the final polynomial has `d_M/k_M = 2^{log_final_len}` coefficients. With
+`log_first_folding = log_folding` the folds are §12.7's schedule of `T` itself.
+Examples:
 
-| `log_degree` | `log_folding` | `log_final_len` | `r_0, …, r_M` | `M` | `log2 d_1, …, log2 d_M` |
-|---|---|---|---|---|---|
-| 14 | 4 | 6 | 4, 4 | 1 | 10 |
-| 17 | 4 | 6 | 4, 4, 3 | 2 | 13, 9 |
-| 17 | 4 | 0 | 4, 4, 4, 4, 1 | 4 | 13, 9, 5, 1 |
-| 17 | 3 | 6 | 3, 3, 3, 2 | 3 | 14, 11, 8 |
-| 12 | 2 | 4 | 2, 2, 2, 2 | 3 | 10, 8, 6 |
-| 10 | 4 | 6 | 4 | 0 | none (refused: no round) |
-| 10 | 1 | 0 | none | none | none (refused: `log_folding < 2`) |
+| `log_degree` | `log_first_folding` | `log_folding` | `log_final_len` | `r_0, …, r_M` | `M` | `log2 d_1, …, log2 d_M` |
+|---|---|---|---|---|---|---|
+| 14 | 4 | 4 | 6 | 4, 4 | 1 | 10 |
+| 17 | 4 | 4 | 6 | 4, 4, 3 | 2 | 13, 9 |
+| 17 | 4 | 4 | 0 | 4, 4, 4, 4, 1 | 4 | 13, 9, 5, 1 |
+| 17 | 3 | 3 | 6 | 3, 3, 3, 2 | 3 | 14, 11, 8 |
+| 12 | 2 | 2 | 4 | 2, 2, 2, 2 | 3 | 10, 8, 6 |
+| 14 | 1 | 4 | 6 | 1, 4, 3 | 2 | 13, 9 |
+| 14 | 2 | 4 | 6 | 2, 4, 2 | 2 | 12, 8 |
+| 17 | 1 | 4 | 6 | 1, 4, 4, 2 | 3 | 16, 12, 8 |
+| 17 | 2 | 4 | 6 | 2, 4, 4, 1 | 3 | 15, 11, 7 |
+| 10 | 4 | 4 | 6 | 4 | 0 | none (refused: no round) |
+| 10 | 1 | 1 | 0 | none | none | none (refused: `log_folding < 2`) |
 
 `pq_prover_b::iopp::stir::rounds` computes them from `pq_prover_b::iopp::fri::fold_schedule`;
 the calculator uses that function, not a copy.
@@ -3084,12 +3098,15 @@ the calculator uses that function, not a copy.
 `s_i = s_{i−1}^{k_{i−1}}·ω_{N_{i−1}}`, so `|L_i| = |K|/2^i`; point `j` of `L_i` is
 `s_i·ω_{N_i}^j` (natural order, §12.3). `L_{i−1}^{k_{i−1}} =
 s_{i−1}^{k_{i−1}}·⟨ω_{N_{i−1}}^{k_{i−1}}⟩`, and the quotient of a point of `L_i` by a point of `L_{i−1}^{k_{i−1}}` is
-`ω_{N_{i−1}}^{1 + 2u − k_{i−1}·v}`, an odd power of `ω_{N_{i−1}}` (`k_{i−1}` is even),
-never `1` since `ω_{N_{i−1}}` has even order: `L_i ∩ L_{i−1}^{k_{i−1}} = ∅`. Every shift
-point therefore lies outside `L_i`, so B has no `Fill_i` oracle and no consistency check
-with `Ans_i` (Remark 5.3). No `L_i` contains `0`, and `|L_i|/d_i = 2^{log_blowup + Σ_{j<i}
-r_j − i} ≥ 2^{log_blowup}`, so every round's rate is at most §12.6's and `|L_i| > d_i`
-(Construction 5.2). `pq_prover_b::iopp::stir::domain` gives `L_i`.
+`ω_{N_{i−1}}^{1 + 2u − k_{i−1}·v}`, an odd power of `ω_{N_{i−1}}` (every `k_{i−1} ≥ 2`
+is even, whichever fold it is), never `1` since `ω_{N_{i−1}}` has even order: `L_i ∩
+L_{i−1}^{k_{i−1}} = ∅`. The argument uses only that `k_{i−1}` is even, so it holds for a
+first fold other than the later ones. Every shift point therefore lies outside `L_i`, so
+B has no `Fill_i` oracle and no consistency check with `Ans_i` (Remark 5.3). No `L_i`
+contains `0`, and `|L_i|/d_i = 2^{log_blowup + Σ_{j<i} r_j − i} ≥ 2^{log_blowup}` (every
+`r_j ≥ 1`), so every round's rate is at most §12.6's and `|L_i| > d_i` (Construction
+5.2); a first fold of 2 keeps round 1's rate at `ρ_0`. `pq_prover_b::iopp::stir::domain`
+gives `L_i`.
 
 **Commitments.** For `i = 1, …, M`, `g_i` on `L_i` is one `EF` column (its `k`
 coordinates, §12.3), in a tree of `|L_i|/k_i` coset leaves of `k_i` rows: leaf `j` holds
@@ -3176,7 +3193,7 @@ and `q = (g_i(x) − Âns_i(x))/V̂_{G_i}(x)`,
 
 Any failed witness, rejected multi-opening or unequal value rejects.
 
-**The IOPP contract** (§12.6). The input leaf arity is `a = k_0 = 2^{r_0}`.
+**The IOPP contract** (§12.6). The input leaf arity is `a = k_0 = 2^{log_first_folding}`.
 `revealed_functionals = t_0·k_0`: round 1's `t_0` shift queries each open the input trees
 at the `k_0` points of one leaf, and no other query reaches them. The leaf counts of
 STIR's own trees (D4) are `|L_i|/k_i`, `i = 1, …, M`. **Zero knowledge.** `R_EF` (§12.6)
@@ -3191,15 +3208,19 @@ specification's claim: no published work proves it, and its proof is owed.
 
 **Configuration checks** (STIR's own, at configuration time):
 
+- `log_first_folding ≥ 1` (Construction 5.2 takes any power of two as `k_0`, and Lemma
+  5.4 is stated for it);
 - `log_folding ≥ 2` (Theorem 5.1 and §5.3, ingredient (e) take `k ≥ 4`); the last
   fold may be binary;
 - `log_folding ≤ log_degree`, which keeps every parameter far below `p`, so that no two
-  configurations share a binding (§12.2);
-- `log_final_len < log_degree`, and `M ≥ 1` (at least one round);
+  configurations share a binding (§12.2; `log_first_folding` is bounded by the next
+  check);
+- `log_final_len < log_degree`, and `log_first_folding + log_final_len < log_degree`:
+  at least one later fold, so `r_0 = log_first_folding` and `M ≥ 1` (at least one round);
 - the list holds `M` queries `t_1, …, t_M`;
 - every `t_i` (`0 ≤ i ≤ M`) is at least 1 and at most `2^24`, far below `p` (§12.2);
-- for every round `i = 1, …, M`, `t_{i−1} + s < d_i` (computed without overflow): then
-  `|G_i| < d_i`, as Lemma 4.4 needs;
+- for every round `i = 1, …, M`, `t_{i−1} + s < d_i` (computed without overflow; `d_1 =
+  d_0/k_0`): then `|G_i| < d_i`, as Lemma 4.4 needs;
 - `|K| = 2^{log_blowup}·T` and `|K| > T` (§12.6's LDE coset and blowup, repeated so
   that the checks stand alone).
 

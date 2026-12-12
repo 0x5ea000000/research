@@ -25,10 +25,14 @@
 //! - `stir_refusals_agree_with_prover`, `stir_zk_budget_agrees_with_prover`,
 //!   `stir_rounds_match_prover`: the calculator refuses what the prover
 //!   refuses, and derives its sizes and rounds.
+//! - `stir_first_fold_enters_fold_term_and_leaves`: `ε_fold`, the input
+//!   leaf arity, `n_D` and the size model's input leaves follow
+//!   `log_first_folding`, not `log_folding`.
 //! - `stir_tuned_rows_reach_128`, `stir_tuner_takes_the_smallest_s`
 //!   (release): the parameter search on the main matrix.
 //! - `stir_size_model_within_1_5_percent` (release): the size model against
-//!   real PoL proofs, 12 configurations, 16 proofs each.
+//!   real PoL proofs, 14 configurations (two with a first fold of 2), 16
+//!   proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
@@ -81,8 +85,21 @@ fn params<S: Suite>(batching: Batching, log_blowup: usize, num_queries: usize) -
     }
 }
 
+/// STIR's parameters, the first fold equal to the later ones.
 fn stir_params(log_folding: usize, log_final_len: usize, s: usize, t: &[usize]) -> StirParams {
+    first_fold(log_folding, log_folding, log_final_len, s, t)
+}
+
+/// STIR's parameters with a first fold of `2^log_first_folding`.
+fn first_fold(
+    log_first_folding: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    s: usize,
+    t: &[usize],
+) -> StirParams {
     StirParams {
+        log_first_folding,
         log_folding,
         log_final_len,
         ood_samples: s,
@@ -786,6 +803,53 @@ where
             base_b.clone(),
             with_p(&|p| p.log_folding = 64),
         ),
+        (
+            "log_first_folding 0",
+            base_b.clone(),
+            with_p(&|p| p.log_first_folding = 0),
+        ),
+        (
+            "first fold of 64 bits",
+            base_b.clone(),
+            with_p(&|p| p.log_first_folding = 64),
+        ),
+        (
+            "first fold above the LDE",
+            base_b.clone(),
+            with_p(&|p| p.log_first_folding = ld + 3),
+        ),
+        (
+            "first fold and final length at the degree",
+            base_b.clone(),
+            first_fold(ld - 1, 2, 1, 1, &[]),
+        ),
+        (
+            "first fold and final length at the degree, a count",
+            base_b.clone(),
+            first_fold(ld - 1, 2, 1, 1, &[3]),
+        ),
+        (
+            "first fold of 2",
+            base_b.clone(),
+            first_fold(
+                1,
+                2,
+                1,
+                1,
+                &round_queries(ld, &first_fold(1, 2, 1, 1, &[]), 2, 5, true),
+            ),
+        ),
+        (
+            "first fold of 16, later folds of 4",
+            base_b.clone(),
+            first_fold(
+                4,
+                2,
+                1,
+                1,
+                &round_queries(ld, &first_fold(4, 2, 1, 1, &[]), 2, 5, true),
+            ),
+        ),
         ("M = 0", base_b.clone(), stir_params(4, ld - 4, 0, &[])),
         (
             "M = 0 with a count",
@@ -1079,12 +1143,63 @@ fn stir_rounds_match_prover() {
     }
 }
 
+/// The first fold is its own parameter: with later folds of 16 to 64
+/// coefficients and first folds of 2, 4 and 16, `ε_fold` (proven-UDR, no
+/// grinding) is `(k_0 − 1)·(|L_0|/k_0)/|F|` at `k_0 = 2^{log_first_folding}`,
+/// the input leaf arity is `k_0`, `n_D = t_0·k_0`, and the size model's
+/// input leaves hold `k_0` rows: its input contents divided by `k_0` times
+/// the expected distinct leaves are the same for every `k_0`.
+#[test]
+fn stir_first_fold_enters_fold_term_and_leaves() {
+    type S = KbP2;
+    let ext = Extension::KB5;
+    let inst = instance::<S, Kb5>(StatementId::POL, pol_circuit::<S>());
+    let hash = HashConfig::of_suite::<S>();
+    let ld = inst.log_degree();
+    let (lb, t0) = (3, 40);
+    let bits = ext.modulus_bits() as f64;
+    let mut per_row = Vec::new();
+    for first in [1, 2, 4] {
+        let p0 = first_fold(first, 4, 6, 0, &[]);
+        let p = first_fold(first, 4, 6, 0, &round_queries(ld, &p0, lb, 20, true));
+        let b = params::<S>(Batching::Independent, lb, t0);
+        let rounds = stir::rounds(ld + lb, ld, &p);
+        assert_eq!(rounds[0].log_fold, first);
+        assert!(rounds[1..].iter().all(|r| r.log_fold <= 4));
+        let reports = prover_b_stir::assess_stir(&inst, &b, &p, ext, &hash).expect("assess");
+        let r = of(&reports, Regime::ProvenUdr);
+        let k0 = (1usize << first) as f64;
+        close(
+            stir_term(r, STIR_FOLD_LABEL, 0),
+            bits - (k0 - 1.0).log2() - (ld + lb - first) as f64,
+            &format!("ε_fold at k_0 = {k0}"),
+        );
+        let d = inst
+            .dims_for(&b, &IoppChoice::Stir(p.clone()), ext)
+            .expect("dims");
+        assert_eq!(d.arity, 1 << first, "a = k_0");
+        assert_eq!(d.revealed, t0 << first, "n_D = t_0·k_0");
+        assert_eq!(d.log_leaves, ld + lb - first, "|K|/k_0 input leaves");
+        let z = prover_b::zk_terms_for(&inst, &b, &IoppChoice::Stir(p.clone()), ext).expect("zk");
+        assert!(z.budget_ok);
+        let size = prover_b_size::size_stir(&inst, &b, &p, ext, &hash).expect("size");
+        let leaves = (d.log_leaves as f64).exp2();
+        let distinct = leaves * (1.0 - (1.0 - 1.0 / leaves).powi(t0 as i32));
+        per_row.push(size.input_values / (distinct * k0));
+    }
+    for w in per_row.windows(2) {
+        assert!((w[0] - w[1]).abs() <= 1e-9 * w[0], "{per_row:?}");
+    }
+}
+
 // ---------------------------------------------------------------------------
-// The parameter search on the main matrix: k = 16, final length 64, cap 0,
-// independent batching, query proof of work 16, every other site at most 16.
+// The parameter search on the main matrix: a first fold of 2, later folds of
+// 16, final length 64, cap 0, independent batching, query proof of work 16,
+// every other site at most 16.
 
 fn main_target(regime: Regime, log_blowup: usize) -> BStirTuneTarget {
     BStirTuneTarget {
+        log_first_folding: 1,
         base: TuneTarget {
             regime,
             log_blowup,
@@ -1211,8 +1326,13 @@ fn stir_tuned_rows_reach_128() {
                 assert_eq!(params.pow.query, 16, "{at}");
                 assert!(prover_b::grinding(&params.pow).max() <= 16, "{at}");
                 assert_eq!(
-                    (stir.log_folding, stir.log_final_len, params.cap_height),
-                    (4, 6, 0)
+                    (
+                        stir.log_first_folding,
+                        stir.log_folding,
+                        stir.log_final_len,
+                        params.cap_height
+                    ),
+                    (1, 4, 6, 0)
                 );
                 println!(
                     "TUNED {at}: {:.2} bits, s {}, t {:?}, pow {:?}, m {:?} {:?}, {:.0} bytes",
@@ -1341,42 +1461,57 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 192 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 224 times")]
 fn stir_size_model_within_1_5_percent() {
     println!(
-        "{:<8} {:>3} {:>4} {:>3} {:>16} {:>10} {:>10} {:>8} {:>8} {:>7}",
-        "suite", "k", "cap", "s", "t", "model", "mean", "min", "max", "err %"
+        "{:<8} {:>3} {:>3} {:>4} {:>3} {:>16} {:>10} {:>10} {:>8} {:>8} {:>7}",
+        "suite", "k_0", "k", "cap", "s", "t", "model", "mean", "min", "max", "err %"
     );
-    let mut worst = 0f64;
+    // (field, log_first_folding, log_folding, cap, s): every fold equal,
+    // then two first folds of 2.
+    let mut configs = Vec::new();
     for field in [0, 1] {
         for log_folding in [2, 3, 4] {
             for (cap, s) in [(0, 0), (2, 2)] {
-                let ld = 14;
-                let p0 = stir_params(log_folding, 2, s, &[]);
-                let p = stir_params(log_folding, 2, s, &round_queries(ld, &p0, 2, 24, true));
-                let mut b = BParams {
-                    cap_height: cap,
-                    ..params::<GlP2>(Batching::Independent, 2, 30)
-                };
-                let (name, (model, mean, min, max)) = if field == 0 {
-                    ("gl-p2", measure::<GlP2, Gl3>(&b, &p))
-                } else {
-                    b.salt_elems = salt::<KbP2>();
-                    ("kb-p2", measure::<KbP2, Kb5>(&b, &p))
-                };
-                let err = 100.0 * (model - mean) / mean;
-                let t: Vec<usize> = core::iter::once(b.num_queries)
-                    .chain(p.round_queries.iter().copied())
-                    .collect();
-                println!(
-                    "{name:<8} {:>3} {cap:>4} {s:>3} {:>16} {model:>10.0} {mean:>10.1} {min:>8} \
-                     {max:>8} {err:>7.3}",
-                    1 << log_folding,
-                    format!("{t:?}")
-                );
-                worst = worst.max(err.abs());
+                configs.push((field, log_folding, log_folding, cap, s));
             }
         }
+    }
+    configs.push((0, 1, 4, 0, 0));
+    configs.push((1, 1, 4, 2, 2));
+    let mut worst = 0f64;
+    for (field, first, log_folding, cap, s) in configs {
+        let ld = 14;
+        let p0 = first_fold(first, log_folding, 2, s, &[]);
+        let p = first_fold(
+            first,
+            log_folding,
+            2,
+            s,
+            &round_queries(ld, &p0, 2, 24, true),
+        );
+        let mut b = BParams {
+            cap_height: cap,
+            ..params::<GlP2>(Batching::Independent, 2, 30)
+        };
+        let (name, (model, mean, min, max)) = if field == 0 {
+            ("gl-p2", measure::<GlP2, Gl3>(&b, &p))
+        } else {
+            b.salt_elems = salt::<KbP2>();
+            ("kb-p2", measure::<KbP2, Kb5>(&b, &p))
+        };
+        let err = 100.0 * (model - mean) / mean;
+        let t: Vec<usize> = core::iter::once(b.num_queries)
+            .chain(p.round_queries.iter().copied())
+            .collect();
+        println!(
+            "{name:<8} {:>3} {:>3} {cap:>4} {s:>3} {:>16} {model:>10.0} {mean:>10.1} {min:>8} \
+             {max:>8} {err:>7.3}",
+            1 << first,
+            1 << log_folding,
+            format!("{t:?}")
+        );
+        worst = worst.max(err.abs());
     }
     assert!(worst <= 1.5, "worst model error {worst:.3} %");
 }

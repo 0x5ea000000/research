@@ -5,7 +5,9 @@
 //!
 //! - `stir_accepts_low_degree`: a word of degree `< T` verifies, every
 //!   schedule (fold arity 4, 8, 16 × final length 1, 8, 32 × 0, 1, 2
-//!   out-of-domain samples, fitted so that §12.8 accepts it);
+//!   out-of-domain samples, fitted so that §12.8 accepts it, and five
+//!   schedules whose first fold differs from the later ones, first folds
+//!   of 2, 4 and 8);
 //! - `stir_rejects_degree_plus_one`: a word of degree exactly `T` is
 //!   rejected, every schedule;
 //! - `stir_rejects_far_word`: a low-degree word with 10 % of its points
@@ -16,7 +18,8 @@
 //!   whose `g_i` is the fold at `r + 1`, or whose final polynomial's
 //!   constant term is off by one, at round 1 and at the last round, each
 //!   continuing the transcript consistently, is rejected at the final
-//!   check; the same prover without a cheat makes the honest proof;
+//!   check, on three schedules and one with a first fold of 2; the same
+//!   prover without a cheat makes the honest proof;
 //! - `stir_duplicate_shift_indices_verify`: a configuration whose round-1
 //!   shift indices repeat proves and verifies (`G_1` counts a repeated
 //!   index once);
@@ -32,6 +35,10 @@
 //!
 //! Through the STARK layer (spec §12.6):
 //!
+//! - `stir_first_fold_two_proves_and_verifies`: PoL with a first fold of
+//!   2, later folds of 16 to 64 coefficients, 0 and 1 out-of-domain
+//!   samples, on gl-p2 GL³ and kb-p2 KB⁵; its input leaves hold 2 rows and
+//!   `n_D = 2·t_0`;
 //! - `stir_every_shape_proves`: fold arity 4, 8, 16 × final length 1, 8,
 //!   64 × 0, 1, 2 out-of-domain samples × cap height 0, 2, every `t_i = 8`,
 //!   on PoL (release; the hash smoke circuit with `t_i = 4` in debug) on
@@ -56,7 +63,9 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{Instance, entropy, fnv1a64, hash, instances, log_degree_of, params, stir_fit};
+use common::{
+    Instance, entropy, fnv1a64, hash, instances, log_degree_of, params, stir_fit, stir_fit_first,
+};
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::mutations;
@@ -140,7 +149,7 @@ fn stir_bparams<S: Suite>() -> BParams {
 
 /// Every schedule of the STIR-alone tests at `T = 2^10`: `(B's parameters,
 /// STIR's)`, fitted (`stir_fit`, 16 queries per round) and accepted by
-/// §12.8's checks.
+/// §12.8's checks; then five whose first fold differs from the later ones.
 fn shapes<S: Suite>() -> Vec<(BParams, StirParams)> {
     let mut out = Vec::new();
     for log_folding in [2, 3, 4] {
@@ -160,6 +169,20 @@ fn shapes<S: Suite>() -> Vec<(BParams, StirParams)> {
     // Nine schedules, each with s = 0, 1, 2 except folds of 8 to a
     // constant (d_3 = 2 allows s = 0 only).
     assert_eq!(out.len(), 25, "the schedules");
+    // (log_first_folding, log_folding, log_final_len), one sample.
+    for (first, log_folding, log_final_len) in
+        [(1, 4, 3), (1, 2, 0), (2, 4, 5), (3, 4, 0), (1, 3, 5)]
+    {
+        let mut b = stir_bparams::<S>();
+        let p = stir_fit_first(&mut b, LOG_DEGREE, first, log_folding, log_final_len, 1, 16);
+        stir::check(&b, &p, LOG_DEGREE, LOG_DEGREE + b.log_blowup)
+            .unwrap_or_else(|e| panic!("{p:?}: {e}"));
+        assert_eq!(
+            stir::rounds(LOG_DEGREE + b.log_blowup, LOG_DEGREE, &p)[0].log_fold,
+            first
+        );
+        out.push((b, p));
+    }
     out
 }
 
@@ -326,13 +349,14 @@ where
     }
 }
 
-/// The cheating schedules: at least two rounds, one out-of-domain sample.
+/// The cheating schedules: at least two rounds, one out-of-domain sample;
+/// the last has a first fold of 2 (`r = 1, 4, 3`).
 fn cheat_shapes<S: Suite>() -> Vec<(BParams, StirParams)> {
-    [(2, 2), (3, 1), (4, 0)]
+    [(2, 2, 2), (3, 3, 1), (4, 4, 0), (1, 4, 2)]
         .into_iter()
-        .map(|(log_folding, log_final_len)| {
+        .map(|(first, log_folding, log_final_len)| {
             let mut b = stir_bparams::<S>();
-            let p = stir_fit(&mut b, LOG_DEGREE, log_folding, log_final_len, 1, 16);
+            let p = stir_fit_first(&mut b, LOG_DEGREE, first, log_folding, log_final_len, 1, 16);
             assert!(p.round_queries.len() >= 2 && p.ood_samples == 1, "{p:?}");
             stir::check(&b, &p, LOG_DEGREE, LOG_DEGREE + b.log_blowup).expect("accepted");
             (b, p)
@@ -588,7 +612,7 @@ fn stir_input_points_are_the_revealed_functionals() {
     for (b, p) in shapes::<S>() {
         let log_lde = LOG_DEGREE + b.log_blowup;
         let a = <Stir as Iopp<S, EF>>::input_leaf_arity(&p);
-        assert_eq!(a, 1 << p.log_folding, "a = k_0");
+        assert_eq!(a, 1 << p.log_first_folding, "a = k_0");
         let n_d = <Stir as Iopp<S, EF>>::revealed_functionals(&b, &p, LOG_DEGREE);
         assert_eq!(n_d, b.num_queries * a, "t_0·k_0");
         let word = low_degree_word::<S, EF>(&mut rng, LOG_DEGREE, log_lde);
@@ -921,6 +945,79 @@ where
         assert_eq!(log_degree, 14);
         assert_eq!((proven, refused), (36, 18));
     }
+}
+
+/// PoL with a first fold of 2 and later folds of 16 to 64 coefficients
+/// (`r = 1, 4, 3`), `s = 0, 1`, 16 queries per round: it proves and
+/// verifies, `a = k_0 = 2`, `n_D = 2·t_0`, and every input tree's opened
+/// leaf holds 2 rows of the tree's width.
+fn first_fold_two<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let pol = common::statements::<S>().into_iter().nth(1).expect("PoL");
+    assert_eq!(pol.name, "pol");
+    let log_degree = log_degree_of(&(pol.circuit)());
+    let bytes = pol.byte_inputs();
+    for s in [0, 1] {
+        let mut b = params::<S>(Batching::Independent, 16);
+        b.pow.commit = 1;
+        let p = stir_fit_first(&mut b, log_degree, 1, 4, 6, s, 16);
+        assert_eq!(
+            (p.log_first_folding, p.log_folding, p.ood_samples),
+            (1, 4, s)
+        );
+        let rounds = stir::rounds(log_degree + b.log_blowup, log_degree, &p);
+        assert_eq!(
+            rounds.iter().map(|r| r.log_fold).collect::<Vec<_>>(),
+            vec![1, 4, 3]
+        );
+        let prepared = prepare::<S, EF>(&pol, b.clone(), p.clone());
+        let shape = ProofShape::of(&prepared);
+        assert_eq!(shape.input_leaf_arity, 2, "a = k_0");
+        assert_eq!(shape.revealed_functionals, 2 * b.num_queries, "t_0·k_0");
+        let proof = prepared
+            .prove(&pol.publics, &pol.witness, &bytes)
+            .unwrap_or_else(|e| panic!("{} s {s}: {e}", S::NAME));
+        prepared
+            .verify(&pol.publics, &bytes, &proof)
+            .unwrap_or_else(|e| panic!("{} s {s}: {e}", S::NAME));
+        let parts = prepared.parts(&proof).expect("parts");
+        let k = EF::DIMENSION;
+        let trees: [(Option<&MultiOpening<S>>, usize); 4] = [
+            (parts.prep.as_ref(), shape.prep_width),
+            (Some(&parts.round1), shape.widths[0]),
+            (parts.aux.as_ref(), shape.aux_ext_cols * k),
+            (
+                Some(&parts.quotient),
+                *shape.widths.last().expect("quotient"),
+            ),
+        ];
+        for (o, width) in trees.into_iter().filter_map(|(o, w)| o.map(|o| (o, w))) {
+            assert!(!o.rows.is_empty());
+            assert!(
+                o.rows.iter().all(|r| r.len() == 2 * width),
+                "{} s {s}: an input leaf of another height than 2",
+                S::NAME
+            );
+        }
+        let mut tampered = proof.clone();
+        let last = tampered.len() - 1;
+        tampered[last / 2] ^= 0x10;
+        assert!(prepared.verify(&pol.publics, &bytes, &tampered).is_err());
+        println!(
+            "{} {} k_0 2, k 16, final 64, s {s}: {} bytes",
+            S::NAME,
+            pol.name,
+            proof.len()
+        );
+    }
+}
+
+#[test]
+fn stir_first_fold_two_proves_and_verifies() {
+    first_fold_two::<GlP2, Gl3>();
+    first_fold_two::<KbP2, Kb5>();
 }
 
 #[test]
@@ -1339,7 +1436,7 @@ macro_rules! suite {
     };
 }
 
-suite!(gl_p2, GlP2, Gl3, Gl5, 0x1536_a85f_5089_3118);
-suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x801d_5d4f_c3b3_2cb2);
-suite!(kb_p2, KbP2, Kb5, Kb8, 0x0f16_89b0_851c_4b2f);
-suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x03de_aaac_26d8_bc12);
+suite!(gl_p2, GlP2, Gl3, Gl5, 0x771e_50db_c835_f045);
+suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x2a4d_5ebe_1574_20c9);
+suite!(kb_p2, KbP2, Kb5, Kb8, 0x4c36_5087_4ef1_5ac0);
+suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x2691_0875_bcef_d403);
