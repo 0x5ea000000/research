@@ -519,7 +519,7 @@ type Gl5 = BinomialExtensionField<Goldilocks, 5>;
 type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
 type Kb8 = BinomialExtensionField<KoalaBear, 8>;
 
-/// C1, I1 in zero knowledge: `verify` (`ZkTransfer::verify` of a `(4, 8)`
+/// In zero knowledge, `verify` (`ZkTransfer::verify` of a `(4, 8)`
 /// proof of `public`, `outputs`) rejects the outputs' split moved by one
 /// (`N_3` presented as a commitment), the same with the flags moved (the
 /// flat public values unchanged), an extra nullifier, empty slot vectors and

@@ -408,8 +408,8 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
     }
     r.set("calculator", CALCULATOR);
     if v.reports.len() == 3 {
-        // The target regime's levels (C17: one pair of columns per row);
-        // none for a baseline row, which claims no level.
+        // The target regime's levels, one pair of columns per row; none for
+        // a baseline row, which claims no level.
         if let Some(regime) = s.regime {
             let i = Regime::ALL
                 .iter()

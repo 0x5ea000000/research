@@ -424,7 +424,7 @@ fn slot_vectors_checked<S: AirSuite>() {
     );
 }
 
-/// C1, I1: every ZKTransfer verifier of the `(4, 8)` circuit — the
+/// Every ZKTransfer verifier of the `(4, 8)` circuit — the
 /// one-shot `verify_transfer` and `PreparedTransfer::verify` — rejects every
 /// relabelling of [`relabelled`] with its slot-count error, before any
 /// proof check and without a panic, and an instance of another shape

@@ -11,17 +11,22 @@
 //!   notes and the security panel's files);
 //! - working labels: numbered work items, review items and their tables,
 //!   an `R` and a number in parentheses, and one of the capitals of
-//!   internal finding identifiers followed by a number;
+//!   internal finding and plan identifiers (`C`, `D`, `E`, `F`, `H`, `I`,
+//!   `L`, `M`, `N`, `O`, `P`, `Q`, `S`, `T`, `V`, `Z`) followed by a number;
 //! - "review §x" that does not say which review: the published convention
 //!   is "security review §x" (README), or "statement-layer review §x".
 //!   Comment markers are stripped and lines joined first, so a citation
 //!   broken over two comment lines reads as one.
 //!
-//! Labels the published files define or use for their own purposes (the
-//! spec's permutation-input classes of §1.5, its assumptions of §11.3, its
-//! Lagrange selectors, Rust type parameters) are listed in [`ALLOWED`],
-//! each with its reason; an entry that no longer exempts anything fails the
-//! test, so the list cannot go stale.
+//! Labels the published files define or use for their own purposes are
+//! listed with their reason: the labels the spec defines, which any
+//! published file may cite (ZKTransfer's, PoL's and PoQ's constraints, the
+//! circuit obligations and their negative tests, the salt rule), in
+//! [`SPEC_LABELS`]; the rest (the spec's permutation-input classes of §1.5,
+//! its assumptions of §11.3, its Lagrange selectors, Rust type parameters),
+//! file by file, in [`ALLOWED`]. An entry that no longer exempts anything
+//! fails the test, and so does a spec label the spec no longer carries, so
+//! neither list can go stale.
 //!
 //! This file is not scanned: it spells the patterns out, built from
 //! fragments so that it holds none of them itself.
@@ -89,6 +94,52 @@ const ALLOWED: &[Allowed] = &[
         numbers: &[2],
         parenthesized: false,
         reason: "a Rust type parameter (the other suite of the field)",
+    },
+];
+
+/// A family of labels the spec defines, which any published file may cite
+/// (in parentheses or not). Numbers outside `numbers` are still caught.
+struct SpecLabel {
+    letter: char,
+    numbers: &'static [u32],
+    reason: &'static str,
+}
+
+const SPEC_LABELS: &[SpecLabel] = &[
+    SpecLabel {
+        letter: 'C',
+        numbers: &[1, 2, 3, 4, 5],
+        reason: "§6.5's ZKTransfer constraints",
+    },
+    SpecLabel {
+        letter: 'P',
+        numbers: &[0, 1, 2, 3, 4, 5],
+        reason: "§7.5's PoL constraints; `P2` is also §1.5's Poseidon2 permutation",
+    },
+    SpecLabel {
+        letter: 'Q',
+        numbers: &[0, 1, 2, 3, 4, 5],
+        reason: "§8.5's PoQ constraints",
+    },
+    SpecLabel {
+        letter: 'O',
+        numbers: &[1, 2, 3, 4, 5, 6],
+        reason: "§2.6's circuit obligations",
+    },
+    SpecLabel {
+        letter: 'N',
+        numbers: &[1, 2, 3, 4, 5, 6],
+        reason: "§2.6's negative tests of the obligations",
+    },
+    SpecLabel {
+        letter: 'D',
+        numbers: &[4],
+        reason: "the salt rule of §1.5 and §12.6",
+    },
+    SpecLabel {
+        letter: 'M',
+        numbers: &[31],
+        reason: "the field in the name RPO-M31 (eprint 2024/1635), §1.1",
     },
 ];
 
@@ -207,11 +258,23 @@ fn labels(line: &str) -> Vec<(char, u32, bool)> {
         let paren = i > 0 && chars[i - 1] == '(' && chars.get(end) == Some(&')');
         if c == 'R' && paren {
             out.push((c, number, true));
-        } else if "SZFHTELV".contains(c) {
+        } else if "CDEFHILMNOPQSTVZ".contains(c) {
             out.push((c, number, false));
         }
     }
     out
+}
+
+/// Whether the spec carries the label `letter` `number`, alone or as the
+/// head of a lettered item (`X1a`, `X1b`, …).
+fn spec_carries(spec: &str, letter: char, number: u32) -> bool {
+    let label = format!("{letter}{number}");
+    spec.match_indices(label.as_str()).any(|(i, _)| {
+        let before = spec[..i].chars().next_back();
+        let after = spec[i + label.len()..].chars().next();
+        !before.is_some_and(is_word)
+            && !after.is_some_and(|c| c.is_ascii_digit() || c.is_ascii_uppercase() || c == '_')
+    })
 }
 
 /// A numbered work item: `plan 3`, `Plan-3`, `plan3`, `Task 3`.
@@ -287,6 +350,7 @@ fn published_files_carry_no_internal_references() {
     let phrases = phrases();
     let mut hits = Vec::new();
     let mut used = vec![false; ALLOWED.len()];
+    let mut spec_used = vec![false; SPEC_LABELS.len()];
     for path in files.iter().filter(|f| *f != this) {
         let bytes = fs::read(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
         let text = String::from_utf8_lossy(&bytes);
@@ -306,6 +370,13 @@ fn published_files_carry_no_internal_references() {
                 hits.push(hit(what.to_string()));
             }
             for (letter, number, paren) in labels(line) {
+                let spec = SPEC_LABELS
+                    .iter()
+                    .position(|a| a.letter == letter && a.numbers.contains(&number));
+                if let Some(k) = spec {
+                    spec_used[k] = true;
+                    continue;
+                }
                 let allowed = ALLOWED.iter().position(|a| {
                     a.path == path
                         && a.letter == letter
@@ -327,12 +398,27 @@ fn published_files_carry_no_internal_references() {
             });
         }
     }
-    let stale: Vec<String> = ALLOWED
+    let mut stale: Vec<String> = ALLOWED
         .iter()
         .zip(&used)
         .filter(|(_, u)| !**u)
         .map(|(a, _)| format!("{} {}{:?} ({})", a.path, a.letter, a.numbers, a.reason))
         .collect();
+    stale.extend(
+        SPEC_LABELS
+            .iter()
+            .zip(&spec_used)
+            .filter(|(_, u)| !**u)
+            .map(|(a, _)| format!("any file {}{:?} ({})", a.letter, a.numbers, a.reason)),
+    );
+    let spec = fs::read_to_string(root.join("spec/pq-statements.md")).expect("the spec");
+    for a in SPEC_LABELS {
+        for n in a.numbers {
+            if !spec_carries(&spec, a.letter, *n) {
+                stale.push(format!("{}{n}: not in the spec ({})", a.letter, a.reason));
+            }
+        }
+    }
     let report: Vec<String> = hits
         .iter()
         .map(|h| format!("{}:{}: {}", h.path, h.line, h.what))
@@ -359,6 +445,18 @@ fn the_matchers_find_what_they_name() {
     );
     let line = format!("GL3 KB5 0x{f}2 x_{s}1 {s}1a A1 (r2)", f = 'F', s = 'S');
     assert!(labels(&line).is_empty());
+    let line = format!("{}17, {}6 ({}2) {}5 {}3 {}4", 'C', 'P', 'I', 'M', 'Q', 'D');
+    assert_eq!(
+        labels(&line),
+        [
+            ('C', 17, false),
+            ('P', 6, false),
+            ('I', 2, false),
+            ('M', 5, false),
+            ('Q', 3, false),
+            ('D', 4, false)
+        ]
+    );
     let (p, cap) = (["pl", "an"].concat(), ["Pl", "an"].concat());
     assert!(work_item(&format!("see {p} 3b")).is_some());
     assert!(work_item(&format!("the {cap}-2 notes")).is_some());
