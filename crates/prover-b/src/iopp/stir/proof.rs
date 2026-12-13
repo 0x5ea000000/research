@@ -139,6 +139,12 @@ pub(super) fn encode<S: Suite, EF: BasedVectorSpace<S::F>>(
 /// `2^log_degree`: every count from the configuration, round `i`'s
 /// multi-opening bounded by `t_i` leaves and `t_i·(log2(|L_i|/k_i) − c'_i)`
 /// siblings.
+///
+/// The configuration must have passed [`check`](super::check) first, as
+/// every caller's has: the STARK layer decodes only with a configuration
+/// that `stark::configure` accepted, which runs it. The round schedule and
+/// the final polynomial's `2^log_final_len` coefficients are taken from it
+/// unchecked here.
 pub(super) fn decode<S: Suite, EF: BasedVectorSpace<S::F>>(
     b: &BParams,
     p: &StirParams,

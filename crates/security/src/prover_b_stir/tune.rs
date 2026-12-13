@@ -372,7 +372,12 @@ pub fn tune_stir(
         ..PowSites::default()
     };
     let cap = t.max_grinding.min(ext.field.max_pow_bits());
-    // The search at the shape of t_0 = q, until t_0 is the shape's.
+    // The search at the shape of t_0 = q, until t_0 is the shape's. The
+    // fixed point is sought for at most 8 searches; if it is not reached,
+    // the last search's result is kept, which may not be the fewest
+    // queries. That is fail-closed: the configuration kept is assessed
+    // again below (`assess_stir` at its own shape) and refused unless it
+    // reaches the target.
     let mut q = 1;
     let mut found = None;
     for _ in 0..8 {
