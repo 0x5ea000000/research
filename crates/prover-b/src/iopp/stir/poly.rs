@@ -116,6 +116,38 @@ impl<EF: Field> Ans<EF> {
         self.points.iter().map(|&y| x - y).product()
     }
 
+    /// `V̂_G`'s `|G| + 1` coefficients (monic), in `O(|G|²)`.
+    pub fn vanishing_coeffs(&self) -> Vec<EF> {
+        let mut c = Vec::with_capacity(self.points.len() + 1);
+        c.push(EF::ONE);
+        for &y in &self.points {
+            // c ← c·(X − y).
+            c.push(EF::ZERO);
+            for i in (1..c.len()).rev() {
+                c[i] = c[i - 1] - y * c[i];
+            }
+            c[0] = -y * c[0];
+        }
+        c
+    }
+
+    /// `Âns`'s `|G|` coefficients (none for an empty `G`), in `O(|G|²)`:
+    /// `Σ_j w_j·Ans(x_j)·V̂_G(X)/(X − x_j)`.
+    pub fn interpolant_coeffs(&self) -> Vec<EF> {
+        let g = self.points.len();
+        let v = self.vanishing_coeffs();
+        let mut out = vec![EF::ZERO; g];
+        for (&xj, &wj) in self.points.iter().zip(&self.weighted) {
+            // V̂_G / (X − x_j): b_{g−1} = v_g, b_{i−1} = v_i + x_j·b_i.
+            let mut b = EF::ZERO;
+            for i in (1..=g).rev() {
+                b = v[i] + xj * b;
+                out[i - 1] += wj * b;
+            }
+        }
+        out
+    }
+
     /// At `x ∉ G`: `V̂_G(x)`, its inverse and `Σ_j w_j·Ans(x_j)/(x − x_j)`
     /// (so that `Âns(x) = V̂_G(x)·sum`), with one inversion. `None` at `x ∈
     /// G`.

@@ -47,6 +47,68 @@ fn interpolate<F: TwoAdicField + Ord, EF: BExt<F>>(word: &[EF], shift: F, len: u
     out
 }
 
+/// `ĝ` at each of `points` (Horner), in parallel with the `parallel`
+/// feature.
+fn answers_at<EF: p3_field::Field>(g_hat: &[EF], points: &[EF]) -> Vec<EF> {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        points.par_iter().map(|&x| eval_ext(g_hat, x)).collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    points.iter().map(|&x| eval_ext(g_hat, x)).collect()
+}
+
+/// The smallest `ĝ` that [`quotient_by_evals`] takes; below it the
+/// synthetic divisions are as fast.
+const MIN_EVAL_QUOTIENT: usize = 256;
+
+/// `quotient(g_hat, ans)`, the quotient of `ĝ` by `V̂_G`, computed in
+/// evaluation form on the coset `shift·⟨ω_n⟩`, `n = |ĝ|`: there it is
+/// `(ĝ − Âns)/V̂_G` point by point (`Âns` and `V̂_G` from their
+/// coefficients, all three by one transform each), then interpolated. With
+/// `ans` holding `ĝ`'s values on `G`, `ĝ − Âns` is a multiple of `V̂_G` and
+/// the result is the synthetic divisions' to the coefficient. `None`
+/// (the caller divides) for an `n` that is no power of two or below
+/// [`MIN_EVAL_QUOTIENT`], or a coset that meets `G`.
+fn quotient_by_evals<F: TwoAdicField + Ord, EF: BExt<F>>(
+    g_hat: &[EF],
+    ans: &Ans<EF>,
+    shift: F,
+) -> Option<Vec<EF>> {
+    let (n, g) = (g_hat.len(), ans.len());
+    if !n.is_power_of_two() || n < MIN_EVAL_QUOTIENT || n <= g {
+        return None;
+    }
+    let evals = |c: &[EF]| -> Vec<EF> {
+        let mut c = c.to_vec();
+        c.resize(n, EF::ZERO);
+        unflatten::<F, EF>(&ntt::evals_on_coset(flatten::<F, EF>(&c), 0, shift).values)
+    };
+    let v = evals(&ans.vanishing_coeffs());
+    if v.iter().any(|x| x.is_zero()) {
+        return None;
+    }
+    let v_inv = p3_field::batch_multiplicative_inverse(&v);
+    let a = evals(&ans.interpolant_coeffs());
+    let mut q = evals(g_hat);
+    let at = |(j, x): (usize, &mut EF)| *x = (*x - a[j]) * v_inv[j];
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        q.par_iter_mut().enumerate().for_each(at);
+    }
+    #[cfg(not(feature = "parallel"))]
+    q.iter_mut().enumerate().for_each(at);
+    let mut q = interpolate(&q, shift, n);
+    debug_assert!(
+        q[n - g..].iter().all(|c| c.is_zero()),
+        "ĝ − Âns is a multiple of V̂_G"
+    );
+    q.truncate(n - g);
+    Some(q)
+}
+
 /// STIR's proof of `codeword` (`f` on `K`, stored order) for the degree
 /// bound `2^log_degree`, with `cheat`'s deviations; returns the proof and
 /// round 1's shift indices in draw order (the positions of the input
@@ -158,9 +220,12 @@ where
             .copied()
             .chain(geo.shift_points::<EF>(i, &idx))
             .collect();
-        let answers: Vec<EF> = points.iter().map(|&x| eval_ext(&g_hat, x)).collect();
+        let answers = answers_at(&g_hat, &points);
         let ans = Ans::new(&points, &answers).expect("G_i is a set");
-        let f_hat = deg_cor(&quotient(&g_hat, &ans), r_comb, ans.len());
+        // On L_i's coset, which G_i avoids (§12.8, Domains).
+        let q = quotient_by_evals(&g_hat, &ans, geo.domains[i].shift())
+            .unwrap_or_else(|| quotient(&g_hat, &ans));
+        let f_hat = deg_cor(&q, r_comb, ans.len());
         phase!(StirFold);
         g_hat = poly_fold(&f_hat, r[i].log_fold, one_off(i + 1, r_fold));
 
@@ -205,4 +270,47 @@ where
         openings,
     };
     (proof, positions)
+}
+
+#[cfg(test)]
+mod tests {
+    use p3_goldilocks::Goldilocks;
+    use p3_koala_bear::KoalaBear;
+
+    use super::*;
+    use crate::field::{Gl3, Kb5};
+
+    /// The quotient in evaluation form equals the synthetic divisions', for
+    /// points in the extension and in the base field, `|G|` from 1 to 300.
+    fn same_quotient<F: TwoAdicField + Ord, EF: BExt<F>>() {
+        let n = 1024;
+        let g_hat: Vec<EF> = (0..n as u64)
+            .map(|i| {
+                EF::from_u64(i.wrapping_mul(0x9E37_79B9) % 1_000_003)
+                    + EF::GENERATOR * EF::from_u64(i)
+            })
+            .collect();
+        let shift = F::GENERATOR;
+        for g in [1usize, 7, 64, 300] {
+            let points: Vec<EF> = (0..g as u64)
+                .map(|j| {
+                    if j % 2 == 0 {
+                        EF::from(F::from_u64(j + 2).square())
+                    } else {
+                        EF::GENERATOR + EF::from_u64(j)
+                    }
+                })
+                .collect();
+            let answers: Vec<EF> = points.iter().map(|&x| eval_ext(&g_hat, x)).collect();
+            let ans = Ans::new(&points, &answers).expect("distinct points");
+            let fast = quotient_by_evals::<F, EF>(&g_hat, &ans, shift).expect("applies");
+            assert_eq!(fast, quotient(&g_hat, &ans), "|G| = {g}");
+        }
+    }
+
+    #[test]
+    fn quotient_by_evals_is_the_synthetic_divisions() {
+        same_quotient::<Goldilocks, Gl3>();
+        same_quotient::<KoalaBear, Kb5>();
+    }
 }
