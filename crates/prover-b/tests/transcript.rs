@@ -5,7 +5,7 @@
 //!   outputs of the reference `ProofTranscript` in all four suites;
 //! - grinding returns the smallest witness, the same on one thread and
 //!   sixteen, also when it is the last candidate of the search's first
-//!   parallel block or the first of the second; at `g = 0` the witness is
+//!   run or the first of the second; at `g = 0` the witness is
 //!   `0` and only `0` passes;
 //! - query indices are capped at 24 bits on KoalaBear;
 //! - the binding is §12.2's layout, rejects byte inputs of another length,
@@ -137,8 +137,8 @@ fn grind_is_deterministic_across_threads() {
     grind_threads::<KbRpo>();
 }
 
-/// The proof-of-work bits of the block-boundary test: the search's blocks
-/// are then `2^10` witnesses, the smallest block size.
+/// The proof-of-work bits of the run-boundary test; the search's runs are
+/// `2^10` candidates (one run per thread per round).
 const BOUNDARY_BITS: usize = 10;
 
 /// The smallest witness of [`BOUNDARY_BITS`] bits for the transcript that
@@ -154,14 +154,15 @@ fn smallest_witness<S: Suite>(binding: &[S::F], limit: u64) -> Option<u64> {
 }
 
 /// Transcripts (bindings `[seed]`, `seed = 0, 1, …`) whose smallest
-/// witness at `g = 10` is the last candidate of the search's first parallel
-/// block (`1023`), then the first of the second (`1024`): `grind` returns
+/// witness at `g = 10` is the last candidate of the search's first run
+/// (`1023`), then the first of the second (`1024`; the second round on one
+/// thread, the second run of the first round on sixteen): `grind` returns
 /// it, on one thread and on sixteen. About one seed in 2 800 for each.
 fn grind_boundary<S: Suite>() {
-    let block = 1u64 << BOUNDARY_BITS;
-    for target in [block - 1, block] {
+    let run = 1u64 << BOUNDARY_BITS;
+    for target in [run - 1, run] {
         let seed = (0..200_000u64)
-            .find(|&seed| smallest_witness::<S>(&[S::F::from_u64(seed)], block) == Some(target))
+            .find(|&seed| smallest_witness::<S>(&[S::F::from_u64(seed)], run) == Some(target))
             .unwrap_or_else(|| panic!("{}: no transcript with smallest witness {target}", S::NAME));
         let binding = [S::F::from_u64(seed)];
         for threads in [1, 16] {
@@ -178,11 +179,11 @@ fn grind_boundary<S: Suite>() {
     }
 }
 
-/// The block boundary of the parallel search, on both fields' packings
+/// The run boundary of the parallel search, on both fields' packings
 /// (release builds: the search over transcripts takes seconds there).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release builds: a search over transcripts")]
-fn grind_finds_a_witness_at_the_block_boundary() {
+fn grind_finds_a_witness_at_the_run_boundary() {
     grind_boundary::<GlP2>();
     grind_boundary::<KbP2>();
 }
