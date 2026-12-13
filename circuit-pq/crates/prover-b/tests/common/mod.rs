@@ -1,7 +1,9 @@
 //! Shared fixtures of the STARK-layer tests (`tests/stark.rs`, `tests/zk.rs`,
-//! `tests/fri.rs`, `tests/statements.rs`): the circuits and their honest
-//! instances, the parameters, and [`Direct`], a test-only low-degree test
-//! that stands in for a real IOPP.
+//! `tests/fri.rs`, `tests/stir.rs`, `tests/stir_stark.rs`,
+//! `tests/statements.rs`, `tests/negative.rs`, `tests/fuzz.rs`): the
+//! circuits and their honest instances, the parameters (FRI's and STIR's),
+//! STIR's query draws read from a transcript log, and [`Direct`], a
+//! test-only low-degree test that stands in for a real IOPP.
 //!
 //! [`Direct`] sends the coefficients of the tested
 //! polynomial `f` as its proof, which are uniform thanks to the randomizer
@@ -26,9 +28,11 @@ use pq_prover::ProofRng;
 use pq_prover::StatementId;
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::BExt;
-use pq_prover_b::iopp::fri::FriParams;
+use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
+use pq_prover_b::iopp::stir::StirParams;
 use pq_prover_b::iopp::{Input, Iopp};
 use pq_prover_b::stark::{BParams, PowSites, VerifyError};
+use pq_prover_b::transcript::Op;
 use pq_prover_b::{Batching, Candidate, ConfigError, Mat, Transcript, ntt};
 
 /// The gate and hash smoke circuits' statements: no byte inputs.
@@ -212,6 +216,135 @@ pub fn fri(log_arity: usize, log_final_len: usize, input_coset_leaves: bool) -> 
         log_final_len,
         input_coset_leaves,
     }
+}
+
+/// STIR's parameters (spec §12.8), the first fold equal to the later ones.
+pub fn stir(
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    round_queries: Vec<usize>,
+) -> StirParams {
+    StirParams {
+        log_first_folding: log_folding,
+        log_folding,
+        log_final_len,
+        ood_samples,
+        round_queries,
+    }
+}
+
+/// `log2 T` of `circuit`'s proofs (spec §12.6: `T = 2·|H|`).
+pub fn log_degree_of<S: AirSuite>(circuit: &Circuit<S>) -> usize
+where
+    S::F: TwoAdicField,
+{
+    let height = pq_prover_b::arith::Program::compile(circuit.air()).height();
+    height.trailing_zeros() as usize + 1
+}
+
+/// A STIR schedule fitted to the tested degree `2^log_degree`: folds of
+/// `2^log_folding` to a final polynomial of `2^log_final_len` coefficients,
+/// `s = min(ood_samples, d_min − 2)` out-of-domain samples (`d_min` the
+/// smallest `d_i`, `i ≥ 1`) and `t_{i−1} = min(t, d_i − 1 − s)` shift
+/// queries in each round, so that `t_{i−1} + s < d_i` (spec §12.8,
+/// *Configuration checks*), and `t_M = t` final queries. Sets
+/// `b.num_queries` to `t_0`. The schedule may still be one §12.8 refuses
+/// (no round, a fold arity below 4).
+pub fn stir_fit(
+    b: &mut BParams,
+    log_degree: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    t: usize,
+) -> StirParams {
+    stir_fit_first(
+        b,
+        log_degree,
+        log_folding,
+        log_folding,
+        log_final_len,
+        ood_samples,
+        t,
+    )
+}
+
+/// [`stir_fit`] with a first fold of `2^log_first_folding` (spec §12.8,
+/// *Rounds*: `r_0 = log_first_folding`, then FRI's schedule of the rest).
+pub fn stir_fit_first(
+    b: &mut BParams,
+    log_degree: usize,
+    log_first_folding: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    t: usize,
+) -> StirParams {
+    let r0 = log_first_folding.min(log_degree.saturating_sub(log_final_len));
+    let folds: Vec<usize> = core::iter::once(r0)
+        .chain(fold_schedule(log_degree - r0, log_folding, log_final_len))
+        .collect();
+    // log2 d_i for i = 1, …, M.
+    let mut log_d = log_degree;
+    let degrees: Vec<usize> = folds
+        .iter()
+        .take(folds.len().saturating_sub(1))
+        .map(|r| {
+            log_d -= r;
+            1usize << log_d
+        })
+        .collect();
+    let d_min = degrees.iter().copied().min().unwrap_or(2);
+    let s = ood_samples.min(d_min.saturating_sub(2));
+    let mut queries: Vec<usize> = degrees
+        .iter()
+        .map(|&d| t.min(d.saturating_sub(1 + s)).max(1))
+        .collect();
+    queries.push(t);
+    b.num_queries = queries[0];
+    StirParams {
+        log_first_folding,
+        ..stir(log_folding, log_final_len, s, queries[1..].to_vec())
+    }
+}
+
+/// The index draws of a transcript log: `(log_n, index)` in order.
+pub fn index_draws(log: &[Op]) -> Vec<(usize, usize)> {
+    log.iter()
+        .filter_map(|op| match op {
+            Op::SampleIndex { log_n, index } => Some((*log_n, *index)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sorted, distinct values of `v`.
+pub fn sorted(mut v: Vec<usize>) -> Vec<usize> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The query indices of a STIR transcript, split by round: round 1's shift
+/// indices (`t_0`), …, round `M`'s (`t_{M−1}`), the final ones (`t_M`).
+pub fn split_draws(
+    b: &BParams,
+    p: &StirParams,
+    draws: &[(usize, usize)],
+) -> Vec<Vec<(usize, usize)>> {
+    let counts: Vec<usize> = core::iter::once(b.num_queries)
+        .chain(p.round_queries.iter().copied())
+        .collect();
+    assert_eq!(draws.len(), counts.iter().sum::<usize>());
+    let mut out = Vec::new();
+    let mut rest = draws;
+    for c in counts {
+        let (head, tail) = rest.split_at(c);
+        out.push(head.to_vec());
+        rest = tail;
+    }
+    out
 }
 
 /// Fixed entropy number `i`.

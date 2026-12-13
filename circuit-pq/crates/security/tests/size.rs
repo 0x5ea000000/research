@@ -1,5 +1,5 @@
 //! The proof-size model against real zero-knowledge PoL proofs, every suite
-//! and extension of prover A, at the like-for-like baseline (review §4.8).
+//! and extension of prover A, at the like-for-like baseline (security review §4.8).
 //!
 //! Everything but the Merkle multi-proofs is exact for the shape; the number
 //! of pruned digests depends on how the query indices collide. The test

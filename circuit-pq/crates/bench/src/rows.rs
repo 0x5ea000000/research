@@ -41,8 +41,9 @@ pub const LOG_ARITIES: [usize; 4] = [1, 2, 3, 4];
 pub const LOG_FINALS: [usize; 6] = [0, 1, 2, 3, 4, 5];
 /// The Merkle cap heights of the sweep.
 pub const CAPS: [usize; 5] = [0, 1, 2, 3, 4];
-/// Configurations measured per cell of the FRI shape sweep.
-pub const FRI_TOP: usize = 3;
+/// Configurations measured per cell of the FRI shape sweeps, prover A's and
+/// prover B's.
+pub const TOP: usize = 3;
 /// The blowups of the extended sweep, as `log2`: 2 to 128.
 pub const EXTENDED_LOG_BLOWUPS: [usize; 7] = [1, 2, 3, 4, 5, 6, 7];
 /// The final polynomial lengths of the extended sweep, as `log2`: 32, 64,
@@ -445,6 +446,7 @@ pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
                         prover: Prover::A,
                         batching: Batching::Powers,
                         coset_leaves: false,
+                        log_first_folding: 0,
                     });
                 }
             }
@@ -530,6 +532,7 @@ pub fn baseline_rows(instances: &Instances) -> Vec<Row> {
                 prover: Prover::A,
                 batching: Batching::Powers,
                 coset_leaves: false,
+                log_first_folding: 0,
             });
         }
     }
@@ -600,6 +603,7 @@ pub fn model_check_rows(instances: &Instances) -> Vec<Row> {
                 prover: Prover::A,
                 batching: Batching::Powers,
                 coset_leaves: false,
+                log_first_folding: 0,
             });
         }
     }
@@ -719,6 +723,7 @@ pub fn fri_extended_cells(instances: &Instances, main: &[Row], cells: &[FriCell]
                     prover: Prover::A,
                     batching: Batching::Powers,
                     coset_leaves: false,
+                    log_first_folding: 0,
                 };
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
@@ -816,6 +821,7 @@ pub fn air_opt_rows(instances: &Instances, v1: &[crate::table::Record]) -> Vec<R
             prover: Prover::A,
             batching: Batching::Powers,
             coset_leaves: false,
+            log_first_folding: 0,
         });
     }
     specs.sort();

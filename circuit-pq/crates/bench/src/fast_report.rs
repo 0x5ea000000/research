@@ -16,6 +16,10 @@ use crate::rows::{Instances, zk_shape};
 use crate::spec::Spec;
 use crate::table::{self, Record};
 
+/// The CSV of prover A's 2026-12-10 run (in `docs/benchmarks`), the matrix
+/// binary's default and the CSV the prover-B documents compare against.
+pub const CSV_STEM: &str = "2026-12-10-prover-a-fast";
+
 const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
 
@@ -50,7 +54,7 @@ pub fn smallest<'a>(
 
 /// The grinding of `r` other than the query proof of work, by site, and
 /// the query proof of work if it is not 16.
-fn grinding_words(r: &Record) -> String {
+pub fn grinding_words(r: &Record) -> String {
     let sites: Vec<(&str, String)> = [
         ("lookup", "g_lookup"),
         ("ood", "g_ood"),

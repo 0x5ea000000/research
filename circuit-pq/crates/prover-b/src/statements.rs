@@ -1,7 +1,10 @@
 //! Prover B's zero-knowledge proofs of the three statements, with the
 //! binding of spec §12.2: [`BTransfer`], [`BPol`], [`BPoq`], each a
 //! statement circuit, its [`StatementId`] and its configuration, prepared
-//! once ([`Prepared`]), with FRI (§12.7) as the default IOPP.
+//! once ([`Prepared`]), with FRI (§12.7) as the default IOPP. With `I =`
+//! [`Stir`](crate::Stir) the same wrappers prove with STIR (§12.8):
+//! `BTransfer<S, EF, Stir>`, `BPol<S, EF, Stir>`, `BPoq<S, EF, Stir>`, with
+//! [`StirParams`](crate::StirParams) as the IOPP's parameters.
 //!
 //! As prover A's wrappers do, the statement fixes the circuit, the ID and the
 //! byte inputs together: `msg` (ZKTransfer, PoL), `k_part_one` then

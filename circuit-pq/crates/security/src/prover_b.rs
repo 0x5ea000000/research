@@ -1,7 +1,9 @@
 //! The calculator of prover B with its first candidate, FRI (`pq-prover-b`,
 //! spec §12.6 and §12.7): soundness ([`assess_fri`]), zero knowledge
 //! ([`zk_terms`]), the parameter search ([`tune_fri`]) and, in
-//! [`crate::prover_b_size`], the proof size.
+//! [`crate::prover_b_size`], the proof size. The second candidate, STIR,
+//! shares the shape and zero-knowledge terms ([`Instance::dims_for`],
+//! [`zk_terms_for`]); its soundness is [`crate::prover_b_stir`]'s.
 //!
 //! **Shape.** [`Instance::from_shape`] reads what does not depend on the
 //! configuration from the prover's [`ProofShape`]: `|H|`, the constraints
@@ -64,7 +66,7 @@
 //!   committed height) is 0.
 //! - **Query** (site `query`): `α^q`, `α = (1 + ρ⁺)/2` (UDR),
 //!   `(1 + 1/2m)·√ρ` (proven-JB), the random-words `ρ + η` (conjectured,
-//!   DG25 §1.5).
+//!   DG25, ePrint 2025/2010, §1.5).
 //! - **LogUp** (site `lookup`): `L·N_I·(W + 2)/|EF|` (Haböck 2022/1530;
 //!   `p3-security`'s `fingerprint_error`), `N_I = (I − I₀)·|H| + I₀`, `W` the
 //!   widest tuple: B's fingerprint `α_L − (b_i + Σ_j β_L^j·f_{i,j})` is monic
@@ -88,6 +90,7 @@
 //! a PCS ([`ZkTerms::chacha12_keys`] is 0).
 
 use pq_prover_b::iopp::fri::{self, FriParams, Layer, fold_schedule, layers};
+use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::zk::retry::MAX_ATTEMPTS;
 use pq_prover_b::{Batching, ProofShape};
@@ -168,14 +171,37 @@ pub struct Dims {
     pub chunks: usize,
     /// `N`, the openings at `ζ` and `ζ·g`.
     pub n_batched: usize,
-    /// FRI's layers (`pq_prover_b::iopp::fri::layers`).
+    /// FRI's layers (`pq_prover_b::iopp::fri::layers`); empty with STIR.
     pub layers: Vec<Layer>,
+    /// The leaf counts of the IOPP's own trees, which the salt rule counts:
+    /// FRI's committed layers', STIR's round trees' `|L_i|/k_i`
+    /// (`pq_prover_b::iopp::stir::tree_leaves`).
+    pub iopp_tree_leaves: Vec<usize>,
     /// `L`, every salted leaf of one proof.
     pub private_leaves: u64,
     /// The leakage budget: `h_w ≤ |H|` (then `h_q ≤ |H|` too).
     pub budget_ok: bool,
     /// The salt rule D4: `⌊SALT_ELEMS·log2 p⌋ ≥ 128 + log2 L`.
     pub salts_ok: bool,
+}
+
+/// One input tree of a proof, committed on `K` with `|K|/a` leaves (spec
+/// §12.6, step 14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputTree {
+    /// Base elements per row (a leaf holds `a` rows).
+    pub width: usize,
+    /// Salt elements per leaf; 0 for the public preprocessed tree.
+    pub salt_elems: usize,
+}
+
+/// Prover B's IOPP and its parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum IoppChoice {
+    /// FRI (spec §12.7).
+    Fri(FriParams),
+    /// STIR (spec §12.8).
+    Stir(StirParams),
 }
 
 /// `⌈log2 x⌉`, `x ≥ 1`.
@@ -233,14 +259,70 @@ impl Instance {
         self.log_h + 1
     }
 
+    /// The input trees of a proof, in its order: the preprocessed tree
+    /// (public, if the AIR has preprocessed columns), round 1 (the main
+    /// columns and the randomizer's `k`), the LogUp trace (its `k`-wide
+    /// columns, if the AIR has a bus) and the quotient's `chunks` (`k` wide
+    /// each), the private ones salted with `salt_elems`. The salt rule's
+    /// leaf count ([`Dims::private_leaves`]) and the size model
+    /// ([`crate::prover_b_size`]) both read it.
+    pub fn input_trees(&self, k: usize, chunks: usize, salt_elems: usize) -> Vec<InputTree> {
+        let mut trees = Vec::with_capacity(4);
+        if self.prep_width > 0 {
+            trees.push(InputTree {
+                width: self.prep_width,
+                salt_elems: 0,
+            });
+        }
+        trees.push(InputTree {
+            width: self.main_width + k,
+            salt_elems,
+        });
+        if self.logup.is_some() {
+            trees.push(InputTree {
+                width: k * self.aux_ext_cols,
+                salt_elems,
+            });
+        }
+        trees.push(InputTree {
+            width: k.saturating_mul(chunks),
+            salt_elems,
+        });
+        trees
+    }
+
     /// The sizes `params` and `fri` derive, with the prover's checks
-    /// (module documentation).
+    /// (module documentation). It mirrors the prover's `configure` (the
+    /// checks, their order, the budget, `K_q`, the chunks, the salted
+    /// leaves); `b_refusals_agree_with_prover` (`tests/prover_b.rs`) keeps
+    /// the two equal.
     ///
     /// # Errors
     ///
     /// [`Error::InvalidShape`] for a configuration the prover refuses for
     /// another reason than its leakage budget or salt rule.
     pub fn dims(&self, params: &BParams, fri: &FriParams, ext: Extension) -> Result<Dims, Error> {
+        self.dims_for(params, &IoppChoice::Fri(*fri), ext)
+    }
+
+    /// The sizes `params` and the IOPP `iopp` derive, with the prover's
+    /// checks in the prover's order ([`Self::dims`] for FRI; for STIR the
+    /// input leaf arity is `k_0`, the IOPP's checks are
+    /// [`pq_prover_b::iopp::stir::check`], `n_D` is
+    /// [`pq_prover_b::iopp::stir::revealed_functionals`] and the salt rule
+    /// counts every round tree's leaves). `stir_refusals_agree_with_prover`
+    /// (`tests/prover_b_stir.rs`) keeps it equal to the prover's.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidShape`] for a configuration the prover refuses for
+    /// another reason than its leakage budget or salt rule.
+    pub fn dims_for(
+        &self,
+        params: &BParams,
+        iopp: &IoppChoice,
+        ext: Extension,
+    ) -> Result<Dims, Error> {
         let fail = |why: String| Err(Error::InvalidShape(why));
         let field = ext.field;
         if !matches!(
@@ -278,10 +360,10 @@ impl Instance {
                 "the LDE coset 2^{log_lde} exceeds the two-adicity 2^{two_adicity}"
             ));
         }
-        let log_a = if fri.input_coset_leaves {
-            fri.log_arity
-        } else {
-            0
+        let log_a = match iopp {
+            IoppChoice::Fri(fri) if fri.input_coset_leaves => fri.log_arity,
+            IoppChoice::Fri(_) => 0,
+            IoppChoice::Stir(p) => p.log_first_folding,
         };
         if log_a > log_lde {
             return fail("the input leaf arity exceeds the LDE coset".into());
@@ -293,11 +375,18 @@ impl Instance {
                 "query indices of {log_leaves} bits exceed KoalaBear's 24"
             ));
         }
-        fri::check(fri, log_t).map_err(|e| Error::InvalidShape(e.to_string()))?;
+        match iopp {
+            IoppChoice::Fri(fri) => fri::check(fri, log_t),
+            IoppChoice::Stir(p) => stir::check(params, p, log_t, log_lde),
+        }
+        .map_err(|e| Error::InvalidShape(e.to_string()))?;
 
         // The leakage budget (HAK §4.1 eqs. (9), (10)).
         let k = ext.degree;
-        let revealed = params.num_queries.saturating_mul(arity);
+        let revealed = match iopp {
+            IoppChoice::Fri(_) => params.num_queries.saturating_mul(arity),
+            IoppChoice::Stir(p) => stir::revealed_functionals(params, p, log_t),
+        };
         let trace_mask = revealed.saturating_add(k).saturating_mul(2);
         let quotient_mask = revealed.saturating_add(1);
         let budget_ok = trace_mask <= n && quotient_mask <= n;
@@ -321,13 +410,27 @@ impl Instance {
         let chunks = quotient_coeffs.div_ceil(chunk_span);
 
         // D4: every salted leaf of one proof.
-        let layers = layers(log_lde, log_t, fri);
-        let input_trees = 2 + u64::from(self.logup.is_some());
-        let private_leaves = layers
+        let (layers, iopp_tree_leaves) = match iopp {
+            IoppChoice::Fri(fri) => {
+                let layers = layers(log_lde, log_t, fri);
+                let leaves = layers
+                    .iter()
+                    .filter(|l| l.committed)
+                    .map(|l| 1usize << l.log_leaves())
+                    .collect();
+                (layers, leaves)
+            }
+            IoppChoice::Stir(p) => (Vec::new(), stir::tree_leaves(params, p, log_t)),
+        };
+        let input_trees = self
+            .input_trees(k, chunks, params.salt_elems)
             .iter()
-            .filter(|l| l.committed)
-            .fold(input_trees << log_leaves, |sum, l| {
-                sum.saturating_add(1u64 << l.log_leaves())
+            .filter(|t| t.salt_elems > 0)
+            .count() as u64;
+        let private_leaves = iopp_tree_leaves
+            .iter()
+            .fold(input_trees << log_leaves, |sum, &l| {
+                sum.saturating_add(l as u64)
             });
         let salts_ok = salt_check(field, params.salt_elems, (private_leaves as f64).log2()).ok;
 
@@ -343,15 +446,19 @@ impl Instance {
                 ));
             }
             // Every configuration value of the binding is below p (§12.2).
-            let values = [
-                params.log_blowup,
-                params.num_queries,
-                params.salt_elems,
-                params.cap_height,
-                fri.log_arity,
-                fri.log_final_len,
+            let mut values = vec![
+                params.log_blowup as u64,
+                params.num_queries as u64,
+                params.salt_elems as u64,
+                params.cap_height as u64,
             ];
-            if values.iter().any(|&v| v as u64 >= field.order()) {
+            match iopp {
+                IoppChoice::Fri(fri) => {
+                    values.extend([fri.log_arity as u64, fri.log_final_len as u64]);
+                }
+                IoppChoice::Stir(p) => values.extend(stir::config_elems_u64(p)),
+            }
+            if values.iter().any(|&v| v >= field.order()) {
                 return fail("a configuration value not below p".into());
             }
         }
@@ -374,6 +481,7 @@ impl Instance {
                 + chunks
                 + self.next_openings,
             layers,
+            iopp_tree_leaves,
             private_leaves,
             budget_ok,
             salts_ok,
@@ -487,7 +595,7 @@ pub fn soundness(
 }
 
 /// The zero-knowledge terms of a configuration (module documentation).
-fn zk_of(instance: &Instance, dims: &Dims, params: &BParams, ext: Extension) -> ZkTerms {
+pub(crate) fn zk_of(instance: &Instance, dims: &Dims, params: &BParams, ext: Extension) -> ZkTerms {
     let log2_leaves = (dims.private_leaves as f64).log2();
     let salt = salt_check(ext.field, params.salt_elems, log2_leaves);
     let t = (dims.log_degree as f64).exp2();
@@ -539,7 +647,23 @@ pub fn zk_terms(
     fri: &FriParams,
     ext: Extension,
 ) -> Result<ZkTerms, Error> {
-    let dims = instance.dims(params, fri, ext)?;
+    zk_terms_for(instance, params, &IoppChoice::Fri(*fri), ext)
+}
+
+/// The zero-knowledge terms of `instance` under `params` and the IOPP
+/// `iopp` ([`zk_terms`] for either candidate): STIR's `n_D = t_0·k_0`, and
+/// salts over every private leaf, STIR's round trees included.
+///
+/// # Errors
+///
+/// As [`Instance::dims_for`].
+pub fn zk_terms_for(
+    instance: &Instance,
+    params: &BParams,
+    iopp: &IoppChoice,
+    ext: Extension,
+) -> Result<ZkTerms, Error> {
+    let dims = instance.dims_for(params, iopp, ext)?;
     Ok(zk_of(instance, &dims, params, ext))
 }
 

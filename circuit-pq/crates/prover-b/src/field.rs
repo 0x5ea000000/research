@@ -22,10 +22,24 @@ pub type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
 /// KB⁸: KoalaBear's octic binomial extension.
 pub type Kb8 = BinomialExtensionField<KoalaBear, 8>;
 
+/// The seal of [`BExt`]: a supertrait no other crate can name, so no other
+/// crate can implement [`BExt`].
+mod sealed {
+    /// Implemented for the four permitted extensions only.
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for Gl3 {}
+impl sealed::Sealed for Gl5 {}
+impl sealed::Sealed for Kb5 {}
+impl sealed::Sealed for Kb8 {}
+
 /// A permitted challenge field of B over the base field `F`: implemented
 /// for the four permitted extensions only ([`Gl3`], [`Gl5`] over Goldilocks;
-/// [`Kb5`], [`Kb8`] over KoalaBear).
-pub trait BExt<F: Field>: ExtensionField<F> + TwoAdicField {}
+/// [`Kb5`], [`Kb8`] over KoalaBear), and sealed (`tests/deps.rs` checks the
+/// implementations). [`permitted`] refuses any other extension at
+/// configuration time as well.
+pub trait BExt<F: Field>: ExtensionField<F> + TwoAdicField + sealed::Sealed {}
 
 impl BExt<Goldilocks> for Gl3 {}
 impl BExt<Goldilocks> for Gl5 {}

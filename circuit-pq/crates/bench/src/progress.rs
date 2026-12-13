@@ -5,6 +5,10 @@
 //! <UTC time> [<phase>] <done>/<total> (<pct>%) <statement> <suite> <ext> <regime> b=<blowup> q=<queries> → <bytes> B, prove1 <ms> ms, pool <ms> ms [<fast generator>; ctr <1 thr>/<pool>, chacha <1 thr>/<pool>] | elapsed <h:mm> ETA <h:mm> run ETA <h:mm>
 //! ```
 //!
+//! Prover B's phases are named by the candidate ([`phase_label`]: `[b-fri
+//! main]`, `[b-stir main]`); STIR's shape sweeps also show the first fold,
+//! the later folds, the final length, the cap and the batching.
+//!
 //! A pool-only pass ([`Progress::pool_label`], the wallet pass: `4t`) logs
 //! its pool times under that label, with its budget verdict:
 //!
@@ -221,6 +225,23 @@ impl Progress {
                     rec.get("max_grinding")
                 );
             }
+            "stir-shape" | "stir-extended" | "model-check"
+                if !rec.get("log_first_folding").is_empty() =>
+            {
+                let pow = |c: &str| {
+                    rec.get(c)
+                        .parse::<u32>()
+                        .map_or("?".to_string(), |x| (1u64 << x).to_string())
+                };
+                shape = format!(
+                    " first={} folding={} final={} cap={} {}",
+                    pow("log_first_folding"),
+                    pow("log_arity"),
+                    pow("log_final"),
+                    rec.get("cap"),
+                    rec.get("batching")
+                );
+            }
             "fri-shape" | "fri-extended" => {
                 let pow = |c: &str| {
                     rec.get(c)
@@ -355,6 +376,17 @@ impl Progress {
         }
         let line = format!("{} {}", now(), self.line(rec, how));
         self.write(&line);
+    }
+}
+
+/// The progress log's label of phase `phase` of `prover`'s run: prover B's
+/// phases are tagged by the candidate (`b-fri main`, `b-stir main`); a
+/// phase already tagged is kept.
+pub fn phase_label(prover: crate::spec::Prover, phase: &str) -> String {
+    match prover {
+        crate::spec::Prover::A => phase.to_string(),
+        b if phase.starts_with(b.name()) => phase.to_string(),
+        b => format!("{} {phase}", b.name()),
     }
 }
 

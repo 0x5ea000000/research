@@ -35,6 +35,11 @@
 //!   batchings, input coset leaves off and on;
 //! - `fri_proof_bytes_pinned`: FNV-1a-64 of a fixed-entropy proof of the
 //!   gate circuit per suite;
+//! - `fri_proof_bytes_pinned_matrix`: FNV-1a-64 of fixed-entropy proofs of
+//!   the gate circuit and PoL (PoL in release builds), arity 8 to a final
+//!   polynomial of 8 coefficients, input coset leaves off and on, four
+//!   suites and both extensions of each field: a refactor of the STARK
+//!   layer or of FRI that changes a proof byte fails here;
 //! - `malformed_fri_proofs_rejected`: truncation, a trailing byte, a flipped
 //!   bit anywhere: `Err`, never a panic.
 
@@ -45,7 +50,7 @@ use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64, TwoAdicF
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::{BulkRng, ProofRng};
-use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::{Fri, FriParams, fold_schedule, layers};
 use pq_prover_b::stark::{BParams, Prepared, VerifyError};
@@ -349,8 +354,8 @@ where
             let leaves = 1usize << (layer.log_height - layer.log_arity);
             let s = pq_prover_b::zk::rng::salts(&mut salts, leaves, b.salt_elems);
             let (cap, tree) = merkle::commit::<S>(
-                &[&flatten(&word)],
-                Some(&s),
+                &[std::sync::Arc::new(flatten(&word))],
+                Some(s),
                 b.cap_height,
                 Some(1 << layer.log_arity),
             );
@@ -791,6 +796,106 @@ where
         "{}: proof bytes changed: {got:#018x} ({} bytes)",
         S::NAME,
         proof.len()
+    );
+}
+
+/// The digests of the matrix's proofs of one suite and extension, in the
+/// order gate (coset leaves off, on), then PoL (off, on); PoL is proven in
+/// release builds only. The gate circuit is proven with power batching,
+/// PoL with independent batching, so that both paths are pinned.
+fn pinned_matrix<S: AirSuite, EF: BExt<S::F>>() -> Vec<(String, u64)>
+where
+    S::F: TwoAdicField + Ord,
+{
+    let mut insts = vec![(gate::<S>(3), Batching::Powers)];
+    if !cfg!(debug_assertions) {
+        let pol = common::statements::<S>().into_iter().nth(1).expect("PoL");
+        assert_eq!(pol.name, "pol");
+        insts.push((pol, Batching::Independent));
+    }
+    let mut out = Vec::new();
+    for (inst, batching) in &insts {
+        for coset in [false, true] {
+            let mut b = params::<S>(*batching, 8);
+            b.pow.commit = 1;
+            let prepared = prepare::<S, EF>(inst, b, fri(3, 3, coset));
+            let bytes = inst.byte_inputs();
+            let proof = prepared
+                .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(42))
+                .expect("prove");
+            prepared
+                .verify(&inst.publics, &bytes, &proof)
+                .expect("verify");
+            out.push((
+                format!("{} {} {} coset {coset}", S::NAME, EF::DIMENSION, inst.name),
+                fnv1a64(&proof),
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn fri_proof_bytes_pinned_matrix() {
+    // `(suite, extension degree, circuit, coset leaves)` → digest.
+    const EXPECTED: [(&str, u64); 32] = [
+        ("gl-p2 3 gate coset false", 0xbdc7_7f80_22d9_d41e),
+        ("gl-p2 3 gate coset true", 0x0907_3b15_e70b_d9a7),
+        ("gl-p2 3 pol coset false", 0x5606_7308_cdad_0134),
+        ("gl-p2 3 pol coset true", 0x1f1a_84ef_17ef_b946),
+        ("gl-p2 5 gate coset false", 0xb207_863b_5dc0_4156),
+        ("gl-p2 5 gate coset true", 0x47e7_b651_fbdf_f3cb),
+        ("gl-p2 5 pol coset false", 0x1567_06ad_51d2_ed87),
+        ("gl-p2 5 pol coset true", 0xbaa0_9560_8f3c_38a7),
+        ("gl-rpo 3 gate coset false", 0x73f0_47d6_678c_b25c),
+        ("gl-rpo 3 gate coset true", 0x1313_16d5_67c7_9960),
+        ("gl-rpo 3 pol coset false", 0x500b_b437_874c_b532),
+        ("gl-rpo 3 pol coset true", 0x2764_9bac_7862_c29c),
+        ("gl-rpo 5 gate coset false", 0xf5bb_df1b_875a_6a16),
+        ("gl-rpo 5 gate coset true", 0xef6c_4daf_282c_dfe9),
+        ("gl-rpo 5 pol coset false", 0xb53c_f86a_2493_5bfb),
+        ("gl-rpo 5 pol coset true", 0xda1a_762c_ea42_e0e0),
+        ("kb-p2 5 gate coset false", 0xe775_9440_0109_5e62),
+        ("kb-p2 5 gate coset true", 0xc531_5252_9bba_80b9),
+        ("kb-p2 5 pol coset false", 0x6095_10a4_74cf_f5b7),
+        ("kb-p2 5 pol coset true", 0xe9e1_2e5f_1d4b_115d),
+        ("kb-p2 8 gate coset false", 0x49b8_42a2_1a67_29ed),
+        ("kb-p2 8 gate coset true", 0x5406_c4be_e84e_c729),
+        ("kb-p2 8 pol coset false", 0xff0e_57e3_f4dc_3d2d),
+        ("kb-p2 8 pol coset true", 0xa422_175e_aee3_1d4a),
+        ("kb-rpo 5 gate coset false", 0x3140_d886_c371_3612),
+        ("kb-rpo 5 gate coset true", 0x3cda_3643_796d_cc7a),
+        ("kb-rpo 5 pol coset false", 0x8a1e_3e5b_cdae_0ed3),
+        ("kb-rpo 5 pol coset true", 0xa42f_43f0_8f81_dbfa),
+        ("kb-rpo 8 gate coset false", 0xf0a4_a931_fd1a_8355),
+        ("kb-rpo 8 gate coset true", 0x96ea_e684_118d_e6c8),
+        ("kb-rpo 8 pol coset false", 0x6e6f_5387_30c8_d00f),
+        ("kb-rpo 8 pol coset true", 0xc90b_18e3_ea46_eb82),
+    ];
+    let mut got = Vec::new();
+    got.extend(pinned_matrix::<GlP2, Gl3>());
+    got.extend(pinned_matrix::<GlP2, Gl5>());
+    got.extend(pinned_matrix::<GlRpo, Gl3>());
+    got.extend(pinned_matrix::<GlRpo, Gl5>());
+    got.extend(pinned_matrix::<KbP2, Kb5>());
+    got.extend(pinned_matrix::<KbP2, Kb8>());
+    got.extend(pinned_matrix::<KbRpo, Kb5>());
+    got.extend(pinned_matrix::<KbRpo, Kb8>());
+    let mut changed = Vec::new();
+    for (name, digest) in &got {
+        let expected = EXPECTED
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name}: no pinned digest"))
+            .1;
+        if *digest != expected {
+            changed.push(format!("{name}: {digest:#018x}, pinned {expected:#018x}"));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "proof bytes changed:\n{}",
+        changed.join("\n")
     );
 }
 

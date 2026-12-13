@@ -848,7 +848,7 @@ pub fn markdown(records: &[Record], out: &Path) -> String {
         let _ = writeln!(
             s,
             "\n## FRI shape sweep (top {} per cell)\n",
-            crate::rows::FRI_TOP
+            crate::rows::TOP
         );
         s += &fri_table(&fri);
     }
@@ -856,7 +856,7 @@ pub fn markdown(records: &[Record], out: &Path) -> String {
         let _ = writeln!(
             s,
             "\n## Extended FRI shape sweep (top {} per cell)\n",
-            crate::rows::FRI_TOP
+            crate::rows::TOP
         );
         s += &extended_table(&extended, &main);
     }

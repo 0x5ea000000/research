@@ -1,7 +1,7 @@
 //! The calculator against the security review's parameter targets (§4.2–§4.6),
 //! Plonky3's own composite reports, and the zero-knowledge target D4.
 //!
-//! The reference instance of review §4.1: trace 2^16, 512 batched codewords,
+//! The reference instance of security review §4.1: trace 2^16, 512 batched codewords,
 //! 1024 constraints, degree 3 (8 quotient chunks with ZK), two opening points,
 //! one committed height, FRI arity 2.
 
@@ -33,7 +33,7 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
-/// Review §4.1's reference instance at trace `2^log_trace`.
+/// Security review §4.1's reference instance at trace `2^log_trace`.
 fn reference(log_trace: usize) -> Instance {
     Instance {
         log_trace,
@@ -111,7 +111,7 @@ fn tuned(instance: &Instance, t: TuneTarget, ext: Extension) -> (FriShape, Repor
 }
 
 // ---------------------------------------------------------------------------
-// Review §4.3: queries per blowup.
+// Security review §4.3: queries per blowup.
 
 /// ρ = 1/8, query PoW 16 at trace 2^16: conjectured 38, proven-UDR 135,
 /// proven-JB 75 (KB⁸) and 80 (KB⁵, with batch 16 and commit 7).
@@ -290,7 +290,7 @@ fn queries_table_within_one() {
 }
 
 // ---------------------------------------------------------------------------
-// Review §4.5: the hash term, derived from the configuration.
+// Security review §4.5: the hash term, derived from the configuration.
 
 #[test]
 fn hash_terms() {
@@ -359,7 +359,7 @@ fn hash_terms() {
 }
 
 // ---------------------------------------------------------------------------
-// Review §4.2: GL² and KB⁴ fail every regime on the ungrindable ALI term.
+// Security review §4.2: GL² and KB⁴ fail every regime on the ungrindable ALI term.
 
 /// The ALI term has no grinding site and is below 128 at every `m`, so no
 /// grinding rescues GL² or KB⁴. Calculator v2 caps KoalaBear grinding at 24
@@ -436,7 +436,7 @@ fn small_extensions_fail_every_regime() {
 }
 
 // ---------------------------------------------------------------------------
-// Review §4.6: the quantum metric.
+// Security review §4.6: the quantum metric.
 
 #[test]
 fn quantum_example() {
@@ -466,7 +466,7 @@ fn quantum_example() {
 }
 
 // ---------------------------------------------------------------------------
-// Review §4.4: KB⁵ proven-JB, one configuration at two trace sizes.
+// Security review §4.4: KB⁵ proven-JB, one configuration at two trace sizes.
 
 /// Calculator v2 charges DEEP `L²` (2024/1553 Thm 2):
 /// the 2^16 configuration takes 2 bits of out-of-domain grinding
@@ -499,7 +499,7 @@ fn kb5_jb_is_not_rounded_up_at_2_20() {
             assert!(jb.composed_bits < 128.0);
         }
     }
-    // Arity 16 at 2^16: 125.58 (review §4.4), the fold term charged at
+    // Arity 16 at 2^16: 125.58 (security review §4.4), the fold term charged at
     // `log2(a − 1)`.
     let arity16 = FriShape {
         log_folding_factor: 4,

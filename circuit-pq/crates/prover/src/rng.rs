@@ -272,7 +272,7 @@ impl<S: Suite> ProofRng<S> {
     /// `next_u64` below `p`; KoalaBear: the next `next_u32 >> 1` below `p`,
     /// read as a Montgomery form).
     pub fn next_element(&mut self) -> S::F {
-        let p = S::F::ORDER_U64;
+        let inv = self.monty_inv;
         match &mut self.src {
             Source::Hedge { state, next } => {
                 let w = S::WIDTH;
@@ -285,26 +285,12 @@ impl<S: Suite> ProofRng<S> {
                 *next += 1;
                 u
             }
-            Source::Counter { key, buf } => {
-                let word = buf.next(|first, n, out| ctr_words::<S>(key, first, n, out));
-                if Self::WIDE {
-                    S::F::from_u64(word)
-                } else {
-                    from_monty::<S::F>(word >> 1, self.monty_inv)
-                }
-            }
-            Source::ChaCha { .. } if Self::WIDE => loop {
-                let x = self.next_u64();
-                if x < p {
-                    return S::F::from_u64(x);
-                }
-            },
-            Source::ChaCha { .. } => loop {
-                let x = u64::from(self.next_u32() >> 1);
-                if x < p {
-                    return from_monty::<S::F>(x, self.monty_inv);
-                }
-            },
+            Source::Counter { key, buf } => element_of_words(false, inv, || {
+                buf.next(|first, n, out| ctr_words::<S>(key, first, n, out))
+            }),
+            Source::ChaCha { key, buf } => element_of_words(true, inv, || {
+                u64::from(buf.next(|first, n, out| chacha_words(key, first, n, out)))
+            }),
         }
     }
 
@@ -312,7 +298,6 @@ impl<S: Suite> ProofRng<S> {
     /// [`Self::next_element`] once per element, read from the generated
     /// stream in one loop.
     pub fn fill_elements(&mut self, out: &mut [S::F]) {
-        let p = S::F::ORDER_U64;
         let inv = self.monty_inv;
         match &mut self.src {
             Source::Hedge { .. } => {
@@ -322,34 +307,16 @@ impl<S: Suite> ProofRng<S> {
             }
             Source::Counter { key, buf } => {
                 for x in out.iter_mut() {
-                    let word = buf.next(|first, n, out| ctr_words::<S>(key, first, n, out));
-                    *x = if Self::WIDE {
-                        S::F::from_u64(word)
-                    } else {
-                        from_monty::<S::F>(word >> 1, inv)
-                    };
+                    *x = element_of_words(false, inv, || {
+                        buf.next(|first, n, out| ctr_words::<S>(key, first, n, out))
+                    });
                 }
             }
             Source::ChaCha { key, buf } => {
-                let mut word =
-                    || u64::from(buf.next(|first, n, out| chacha_words(key, first, n, out)));
                 for x in out.iter_mut() {
-                    *x = loop {
-                        if Self::WIDE {
-                            // `next_u64`: two keystream words, the first low.
-                            let lo = word();
-                            let v = lo | (word() << 32);
-                            if v < p {
-                                break S::F::from_u64(v);
-                            }
-                        } else {
-                            // `next_u32 >> 1`.
-                            let v = word() >> 1;
-                            if v < p {
-                                break from_monty::<S::F>(v, inv);
-                            }
-                        }
-                    };
+                    *x = element_of_words(true, inv, || {
+                        u64::from(buf.next(|first, n, out| chacha_words(key, first, n, out)))
+                    });
                 }
             }
         }
@@ -366,6 +333,42 @@ impl<S: Suite> ProofRng<S> {
             }
             Source::ChaCha { key, buf } => {
                 u64::from(buf.next(|first, n, out| chacha_words(key, first, n, out)))
+            }
+        }
+    }
+}
+
+/// The next element of a counter-mode or ChaCha12 stream from its
+/// generator words (`word()` returns the next one), the one conversion of
+/// [`ProofRng::next_element`] and [`ProofRng::fill_elements`]. Counter mode
+/// (`chacha = false`): one word per element, Goldilocks `[w]`, KoalaBear
+/// the Montgomery form `w >> 1`. ChaCha12: Plonky3's rejection sampling,
+/// Goldilocks `next_u64` (two keystream words, the first low) below `p`,
+/// KoalaBear `next_u32 >> 1` below `p` read as a Montgomery form. `inv` is
+/// [`monty_inv`] (unused on Goldilocks).
+#[inline(always)]
+fn element_of_words<F: PrimeField64>(chacha: bool, inv: F, mut word: impl FnMut() -> u64) -> F {
+    let p = F::ORDER_U64;
+    let wide = p > u64::from(u32::MAX);
+    if !chacha {
+        let w = word();
+        return if wide {
+            F::from_u64(w)
+        } else {
+            from_monty::<F>(w >> 1, inv)
+        };
+    }
+    loop {
+        if wide {
+            let lo = word();
+            let v = lo | (word() << 32);
+            if v < p {
+                return F::from_u64(v);
+            }
+        } else {
+            let v = word() >> 1;
+            if v < p {
+                return from_monty::<F>(v, inv);
             }
         }
     }

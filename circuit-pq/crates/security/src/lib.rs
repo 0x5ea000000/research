@@ -46,7 +46,9 @@
 //! - **Prover B** with FRI ([`prover_b`], [`prover_b_size`]): the same terms
 //!   on B's shape (`pq-prover-b`'s `ProofShape`), with its batching modes,
 //!   its zero-knowledge terms (spec §12.6), its parameter search and its
-//!   proof size.
+//!   proof size; with STIR ([`prover_b_stir`]): STIR's round-by-round
+//!   terms (ePrint 2024/390, Lemma 5.4) after the same STARK-level terms,
+//!   its search and, in [`prover_b_size`], its proof size.
 //!
 //! The calculator fails closed: a configuration below 128 bits is reported as
 //! failing whatever the margin (no bit count is rounded up), and an unknown
@@ -60,6 +62,7 @@ mod instance;
 pub mod pow;
 pub mod prover_b;
 pub mod prover_b_size;
+pub mod prover_b_stir;
 pub mod quantum;
 pub mod regimes;
 pub mod size;
@@ -425,7 +428,8 @@ pub enum Regime {
     /// Proven, Johnson bound at multiplicity `m`, on the field's
     /// [`JbBound`].
     ProvenJb,
-    /// The random-words heuristic (DG25 §1.5): a heuristic, not a proof.
+    /// The random-words heuristic (DG25, ePrint 2025/2010, §1.5): a
+    /// heuristic, not a proof.
     Conjectured,
 }
 
@@ -436,8 +440,8 @@ const JB_GOLDILOCKS_LABEL: &str =
 const JB_KOALABEAR_LABEL: &str = "proven-JB (DKT26 line count, ePrint 2026/2056 preprint, \
      extended to powers-batching curves by a derivation in p3-security, unreviewed; DEEP \
      charged L²)";
-const CONJECTURED_LABEL: &str =
-    "conjectured (random-words heuristic, DG25 §1.5; no known attack, not a proof)";
+const CONJECTURED_LABEL: &str = "conjectured (random-words heuristic, DG25, ePrint 2025/2010, \
+                                  §1.5; no known attack, not a proof)";
 
 impl Regime {
     /// The three regimes, in report order.

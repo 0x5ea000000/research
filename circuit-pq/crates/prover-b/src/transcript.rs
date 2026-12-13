@@ -25,11 +25,11 @@ use rayon::prelude::*;
 /// to `1/p`.
 pub const KB_MAX_INDEX_BITS: usize = 24;
 
-/// The grinding search scans the witnesses in blocks of `2^b` candidates,
-/// `b` the proof-of-work bits clamped to this range, each block in parallel
-/// (the smallest valid witness of the first block that has one).
-const MIN_BLOCK_BITS: usize = 10;
-const MAX_BLOCK_BITS: usize = 20;
+/// The grinding search's runs: each round of the search gives every thread
+/// one run of this many consecutive candidates, in index order, and the
+/// search stops after the first round holding a valid witness (its
+/// smallest), so it scans at most one round beyond the witness.
+const RUN: u64 = 1024;
 
 /// One transcript operation, values as canonical integers (feature `log`).
 /// An extension element is logged as its coefficients, one operation each.
@@ -152,7 +152,7 @@ impl<S: Suite> Transcript<S> {
 
     /// The smallest valid proof-of-work witness of `bits` bits in canonical
     /// order (`0` at `bits = 0`), with the transcript advanced past its
-    /// check. The search runs in parallel blocks (feature `parallel`) and
+    /// check. The search runs in parallel rounds (feature `parallel`) and
     /// returns the same witness on any number of threads.
     ///
     /// # Panics
@@ -170,10 +170,13 @@ impl<S: Suite> Transcript<S> {
     }
 
     /// The smallest `w` in `0..p` that passes the check of `bits ≥ 1` bits,
-    /// scanned block by block; each block in parallel, keeping its first
-    /// passing candidate in canonical order. The check's state is built
-    /// once (`ProofTranscript::pow_state`); the candidates are permuted a
-    /// packed vector at a time, `F::Packing::WIDTH` per permutation.
+    /// scanned round by round: each round is one run of [`RUN`] candidates
+    /// per thread (one run without the `parallel` feature), each run
+    /// scanned in order, and the round's first passing candidate in index
+    /// order is the result. The check's state is built once
+    /// (`ProofTranscript::pow_state`); the candidates are permuted a packed
+    /// vector at a time, `F::Packing::WIDTH` per permutation. The witness
+    /// does not depend on the number of threads.
     fn search(&self, bits: usize) -> S::F {
         type Pk<S> = <<S as Suite>::F as Field>::Packing;
         let p = S::F::ORDER_U64;
@@ -182,34 +185,39 @@ impl<S: Suite> Transcript<S> {
         let mask = (1u64 << bits) - 1;
         let (base, lane) = self.inner.pow_state();
         let base: Vec<Pk<S>> = base.into_iter().map(Pk::<S>::from).collect();
-        // The first passing candidate of `from .. from + lanes` (below p).
-        let first_of = |from: u64| -> Option<u64> {
+        // The first passing candidate of `from .. from + RUN` (below p).
+        let first_in = |from: u64| -> Option<u64> {
             let mut state = base.clone();
-            state[lane] = Pk::<S>::from_fn(|l| S::F::from_u64((from + l as u64) % p));
-            S::permute_packed(&mut state);
-            state[d]
-                .as_slice()
-                .iter()
-                .enumerate()
-                .map(|(l, x)| (from + l as u64, x))
-                .find(|&(w, x)| w < p && x.as_canonical_u64() & mask == 0)
-                .map(|(w, _)| w)
+            (0..RUN.div_ceil(lanes)).find_map(|v| {
+                let first = from + v * lanes;
+                state.clone_from(&base);
+                state[lane] = Pk::<S>::from_fn(|l| S::F::from_u64((first + l as u64) % p));
+                S::permute_packed(&mut state);
+                state[d]
+                    .as_slice()
+                    .iter()
+                    .enumerate()
+                    .map(|(l, x)| (first + l as u64, x))
+                    .find(|&(w, x)| w < p && w < from + RUN && x.as_canonical_u64() & mask == 0)
+                    .map(|(w, _)| w)
+            })
         };
-        let block = 1u64 << bits.clamp(MIN_BLOCK_BITS, MAX_BLOCK_BITS);
+        #[cfg(feature = "parallel")]
+        let runs = rayon::current_num_threads().max(1) as u64;
+        #[cfg(not(feature = "parallel"))]
+        let runs = 1u64;
         let mut start = 0u64;
         while start < p {
-            let end = start + block.min(p - start);
-            let vectors = (end - start).div_ceil(lanes);
             #[cfg(feature = "parallel")]
-            let found = (0..vectors)
+            let found = (0..runs)
                 .into_par_iter()
-                .find_map_first(|v| first_of(start + v * lanes));
+                .find_map_first(|r| first_in(start + r * RUN));
             #[cfg(not(feature = "parallel"))]
-            let found = (0..vectors).find_map(|v| first_of(start + v * lanes));
-            if let Some(w) = found.filter(|&w| w < end) {
+            let found = first_in(start);
+            if let Some(w) = found {
                 return S::F::from_u64(w);
             }
-            start = end;
+            start += runs * RUN;
         }
         panic!("no proof-of-work witness of {bits} bits")
     }

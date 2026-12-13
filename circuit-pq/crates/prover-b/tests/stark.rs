@@ -26,6 +26,11 @@
 //! - `pow_cap_enforced`: 24 bits on KoalaBear, 57 on
 //!   Goldilocks, at every site.
 //! - `log_blowup_zero_refused`: `|K| = T` is refused at configuration time.
+//! - `prove_counted_counts_attempts`: `Prepared::prove_counted` returns
+//!   the restart loop's attempts (with OS entropy, and through its
+//!   test twin with fixed entropy): three forced restarts (`ζ` forced into
+//!   `H′` or the LDE coset) give 4, none gives 1; the proof and the count
+//!   are those of `prove_with_hooks`, and the proof verifies.
 //! - `prove_trace_mutated_rejected`: proving a given
 //!   trace (the A/B cross-check's entry point) without the prover's own
 //!   check: the honest trace's proof verifies, and for traces with one cell
@@ -39,7 +44,7 @@ use pq_air::AirSuite;
 use pq_circuit::{Circuit, CircuitBuilder};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
-use pq_prover_b::stark::{Prepared, ProveError, VerifyError};
+use pq_prover_b::stark::{Hooks, Prepared, ProveError, VerifyError};
 use pq_prover_b::{Batching, ConfigError};
 
 const BATCHINGS: [Batching; 2] = [Batching::Powers, Batching::Independent];
@@ -421,6 +426,34 @@ where
     assert!(rejected > 0, "{}: no mutation rejected", S::NAME);
 }
 
+fn prove_counted<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = gate::<S>(3);
+    let prepared = prepare::<S, EF>(&inst, Batching::Powers);
+    let (proof, attempts) = prepared
+        .prove_counted(&inst.publics, &inst.witness, &[])
+        .expect("prove");
+    assert!((1..=8).contains(&attempts));
+    prepared.verify(&inst.publics, &[], &proof).expect("verify");
+    for restarts in [0, 3] {
+        let hooks = Hooks {
+            bad_zeta: restarts,
+            ..Hooks::default()
+        };
+        let (proof, attempts) = prepared
+            .prove_counted_with_hooks(&inst.publics, &inst.witness, &[], entropy(9), &hooks)
+            .expect("prove");
+        assert_eq!(attempts, restarts + 1, "{}", S::NAME);
+        let (same, record) = prepared
+            .prove_with_hooks(&inst.publics, &inst.witness, &[], entropy(9), &hooks)
+            .expect("prove");
+        assert_eq!((proof.clone(), attempts), (same, record.attempts));
+        prepared.verify(&inst.publics, &[], &proof).expect("verify");
+    }
+}
+
 macro_rules! suite {
     ($m:ident, $s:ty, $ef:ty, $ef2:ty, $pin:expr, $cap:expr) => {
         mod $m {
@@ -480,6 +513,11 @@ macro_rules! suite {
             #[test]
             fn log_blowup_zero_refused() {
                 no_blowup::<$s, $ef>();
+            }
+
+            #[test]
+            fn prove_counted_counts_attempts() {
+                prove_counted::<$s, $ef>();
             }
 
             #[test]

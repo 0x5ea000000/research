@@ -490,11 +490,11 @@ further child, a hedge generator, at `merkle-tree/src/hiding_mmcs.rs:99-106` or
 is thus its own stream (the root's `len` differs from the children's hedge inputs, and
 the children's 32-byte seeds, hence their keys, are distinct except with probability
 `≈ 2^{-247}`). Every root element is used once, as a fork seed; a fork's hedge stream
-only for its key; and every bulk-stream element once, either as a fork seed (item 3) or
-a ChaCha12 key or as one random value: an opened salt reveals salts only, never a seed,
-a key or the root. The verifying key's preprocessed commitment is not part of an
-attempt: it is built with public salts, so that a verifier rebuilds the key, which hide nothing
-(the preprocessed columns hold no secret). Its configuration takes hedge generators, no
+is used only for its key; and every bulk-stream element is used once, either as a fork
+seed (item 3) or a ChaCha12 key or as one random value: an opened salt reveals salts
+only, never a seed, a key or the root. The verifying key's preprocessed commitment is
+not part of an attempt: it is built with public salts (so that a verifier rebuilds the
+key), which hide nothing (the preprocessed columns hold no secret). Its configuration takes hedge generators, no
 bulk generator, as items 2–4 do (`from_rng`, the FRI MMCS's forked by Plonky3's clone),
 from a *public root*: the hedge stream of `[|id|] ‖ bytes_to_elems(id) ‖ [|suite|] ‖
 bytes_to_elems(suite)`, the statement ID and the suite name encoded as in items 1–2 of
@@ -2359,16 +2359,16 @@ security). *One target*: the cost of linking one given output. *T targets*: the 
 linking some output of `T`, where one guess can be tested against all `T` (§5.2: `pk`,
 `stake_pk` and `zk_id` are one pool), `SE · log2 p − log2 T`: 172 / 165.9 at
 `T = 2^20`, at least 128 for `log2 T < 63.999999999` (Goldilocks) and `< 57.9`
-(KoalaBear). Review rows: the internal security review of the statement layer, §3.
+(KoalaBear).
 
-| Claim | Rests on | One target | T targets | Conditions | Review |
-|---|---|---|---|---|---|
-| Output commitments hide their notes (value, keys) | `nonce_randomness` | `SE · log2 p`, claimed 128 (the PRF bound of §1.4) | no amortization: the seed hashes the transfer's input nullifiers, which no other transfer shares (§6.5 Precondition, at least one active input), so a guess of `nonce_randomness` tests one transfer | R1, R2 | 22, 46 |
-| The reward commitment hides `reward_public_key` | `reward_randomness`: uniform, or derived from `staking_sk` (R3) | `SE · log2 p` (derived: the truncated output, about 0.83 bit less, as `nf_key`, §5.2), claimed 128; the slot is in the reward nonce, so a guess tests one slot | derived: through `staking_sk`, the bound of §5.2; uniform and fresh: no amortization | R3 | 24 |
-| A nullifier is unlinkable to its commitment, and the spent note stays hidden | `nf_key` | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `nf_key` secret; the cold-staking node links (§11.4) | 26, 27, 46 |
-| PoL: the note, its set, value and keys stay hidden; entropy contributions are unlinkable across slots and to the note | `staking_sk` (the entropy contribution; no other output depends on the note) | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `staking_sk` secret; the cold-staking node links (§11.4) | 48 |
-| PoQ Core and Leader: the key nullifier is unlinkable to the key; the role and `index` stay hidden | `core_sk` (Core), `staking_sk` (Leader) | `SE · log2 p`, claimed 128 | Core: against the `M` registered keys (the `zk_id` under `core_root` are public), `SE · log2 p − log2 M`, 172 / 165.9 at `M = 2^20`. Leader: against the `stake_pk` pool, the bound of §5.2; a guess tested against `T` observed key nullifiers directly needs their `index` and `pol_sl` too, so it costs no less | R4 | 50 |
-| PoQ Pow: the same | `pow_nonce` | `SE · log2 p`, claimed 128 | against `N` Pow-role nodes: `SE · log2 p − log2 N` | R4, R5; without R5 the entropy of `pow_nonce` is unspecified | 51 |
+| Claim | Rests on | One target | T targets | Conditions |
+|---|---|---|---|---|
+| Output commitments hide their notes (value, keys) | `nonce_randomness` | `SE · log2 p`, claimed 128 (the PRF bound of §1.4) | no amortization: the seed hashes the transfer's input nullifiers, which no other transfer shares (§6.5 Precondition, at least one active input), so a guess of `nonce_randomness` tests one transfer | R1, R2 |
+| The reward commitment hides `reward_public_key` | `reward_randomness`: uniform, or derived from `staking_sk` (R3) | `SE · log2 p` (derived: the truncated output, about 0.83 bit less, as `nf_key`, §5.2), claimed 128; the slot is in the reward nonce, so a guess tests one slot | derived: through `staking_sk`, the bound of §5.2; uniform and fresh: no amortization | R3 |
+| A nullifier is unlinkable to its commitment, and the spent note stays hidden | `nf_key` | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `nf_key` secret; the cold-staking node links (§11.4) |
+| PoL: the note, its set, value and keys stay hidden; entropy contributions are unlinkable across slots and to the note | `staking_sk` (the entropy contribution; no other output depends on the note) | `SE · log2 p`, claimed 128 | `SE · log2 p − log2 T` (§5.2) | `staking_sk` secret; the cold-staking node links (§11.4) |
+| PoQ Core and Leader: the key nullifier is unlinkable to the key; the role and `index` stay hidden | `core_sk` (Core), `staking_sk` (Leader) | `SE · log2 p`, claimed 128 | Core: against the `M` registered keys (the `zk_id` under `core_root` are public), `SE · log2 p − log2 M`, 172 / 165.9 at `M = 2^20`. Leader: against the `stake_pk` pool, the bound of §5.2; a guess tested against `T` observed key nullifiers directly needs their `index` and `pol_sl` too, so it costs no less | R4 |
+| PoQ Pow: the same | `pow_nonce` | `SE · log2 p`, claimed 128 | against `N` Pow-role nodes: `SE · log2 p − log2 N` | R4, R5; without R5 the entropy of `pow_nonce` is unspecified |
 
 The role is never hashed (§8.4): a key nullifier reveals its role only to a holder of
 its key. The figures are those of a generic search; algebraic (CICO) attacks work one
@@ -2493,8 +2493,8 @@ duplex), the salts, the RNG hedge and the bulk-generator construction are those 
 which generators an attempt forks, and from what, is B's own (§12.5), not §1.5's list
 for A. Several
 candidate protocols share §12.2–§12.6 and differ in the low-degree test (the IOPP); each
-candidate has its own subsection (§12.7 FRI). The statement IDs are those of §2.6 O6: an
-A proof and a B proof of one statement prove the same relation under the same ID, and
+candidate has its own subsection (§12.7 FRI, §12.8 STIR). The statement IDs are those of
+§2.6 O6: an A proof and a B proof of one statement prove the same relation under the same ID, and
 their transcripts part at the first element after item 2 (§12.2).
 
 ### 12.2 Binding
@@ -2508,15 +2508,15 @@ element count, then its elements), with two changes:
   string, an ASCII byte string `b = "logos-pq/prover-b/<candidate>/v1"`, as
   `[|b|] ‖ bytes_to_elems(b)`: `"logos-pq/prover-b/fri/v1"` (24 bytes),
   `"logos-pq/prover-b/stir/v1"` and `"logos-pq/prover-b/whir/v1"` (25 bytes each; the
-  last two reserved). They are `PROVER_B_PROTOCOLS` of `pq-primitives`.
+  last reserved). They are `PROVER_B_PROTOCOLS` of `pq-primitives`.
 - **Configuration.** Item 3 is B's list, an integer below `p` as one element each, in
   this order, prefixed by its element count `13 + n_iopp`:
 
   `[protocol, k, log_blowup, num_queries, pow_lookup, pow_ood, pow_batch, pow_commit,
   pow_query, batching, salt_elems, cap_height, n_iopp, iopp_params…]`
 
-  - `protocol`: the candidate, `1` = FRI, `2` = STIR, `3` = WHIR (`2` and `3`
-    reserved); it names the candidate of the protocol string;
+  - `protocol`: the candidate, `1` = FRI, `2` = STIR, `3` = WHIR (`3` reserved); it
+    names the candidate of the protocol string;
   - `k`: the extension degree; `log_blowup`: `log2` of the blowup; `num_queries`: the
     number of queries;
   - `pow_lookup`, …, `pow_query`: the proof-of-work bits of each grinding site, in
@@ -2529,12 +2529,14 @@ element count, then its elements), with two changes:
     (§12.3); `cap_height`: the Merkle cap height `c` (§12.3);
   - `n_iopp`, then `iopp_params`: the candidate's own parameter list and its length
     (FRI: `[log_arity, log_final_len, input_coset_leaves]`, `n_iopp = 3`, §12.7;
-    `input_coset_leaves` is `0` or `1`, §12.3).
+    `input_coset_leaves` is `0` or `1`, §12.3. STIR: `[log_first_folding, log_folding,
+    log_final_len, ood_samples, t_1, …, t_M]`, `n_iopp = 4 + M` with `M ≥ 1` its round
+    count, §12.8).
 
   The order `salt_elems, cap_height` is the reverse of A's (`cap_height, SALT_ELEMS`,
   O6 item 3). This is harmless: the two lists are never read as one another, since the
-  protocol string precedes B's list only, and for FRI their lengths differ as well (13
-  in A, `13 + n_iopp = 16` in B).
+  protocol string precedes B's list only, and their lengths differ as well (13 in A,
+  `13 + n_iopp` in B, 16 for FRI and at least 18 for STIR).
 
 Items 4 and 5 are O6's: B's circuit digest is A's for the same statement and suite (the
 same AIR), and the verifier rejects a byte input of another length before absorbing
@@ -2565,21 +2567,24 @@ The *input trees* are the trees whose columns enter the DEEP batch, which the IO
 queries open at its input (§12.6): the preprocessed tree (public, from the verifying key)
 and the attempt's private trees, i.e. round 1 (the main trace and the randomizer
 polynomial's `k` base columns, one tree), the LogUp trace (if the AIR has bus
-interactions) and the quotient chunks. The IOPP's own trees (§12.7) are not input trees.
+interactions) and the quotient chunks. The IOPP's own trees (§12.7, §12.8) are not input
+trees.
 
 - **Leaves.** Leaf `i` (`0 ≤ i < N`) is the proof-leaf sponge of §1.5 (capacity
   `[len, tag(PROOF_LEAF_V1)]`) over the concatenation, in the round's matrix order, of
   each matrix's row `i`, followed by the leaf's `SALT_ELEMS` salt elements (§12.5). A
   public tree (the preprocessed columns) has no salt: its leaf is the rows alone.
-- **Coset leaves.** `input_coset_leaves` (a FRI parameter, §12.2, §12.7) is `0` or
-  `1`. At `0` every leaf is one row, as above. At `1`, with `a = 2^{log_arity}` FRI's
-  fold arity, every input tree has `N/a` leaves: leaf `j`
-  (`0 ≤ j < N/a`) holds the `a` rows `j, j + N/a, …, j + (a − 1)·N/a`, whose points are
-  the first FRI fold coset of row `j`'s point (they have the same `a`-th power), in
-  bit-reversed order: position `u` holds row `j + rev(u)·N/a`, `rev` the reversal of
-  `log2 a` bits, so positions `2v` and `2v + 1` are a pair `±x`. The leaf is the sponge
-  over the `a` row concatenations in position order, then one salt of `SALT_ELEMS`
-  elements (none in a public tree).
+- **Coset leaves.** Every leaf of an input tree has `a` rows, `a` the IOPP's input
+  leaf arity (§12.6): for FRI `2^{log_arity}` with `input_coset_leaves = 1` and `1`
+  with `input_coset_leaves = 0` (§12.2, §12.7); for STIR `k_0`, its first fold's arity
+  (§12.8). At `a = 1` every leaf is one row, as above. At `a > 1` every input tree has
+  `N/a` leaves: leaf `j` (`0 ≤ j < N/a`) holds the `a` rows `j, j + N/a, …, j + (a −
+  1)·N/a`, whose points are the first fold coset of row `j`'s point (they have the same
+  `a`-th power), in bit-reversed order: position `u` holds row `j + rev(u)·N/a`, `rev`
+  the reversal of `log2 a` bits, so positions `2v` and `2v + 1` are a pair `±x`. The
+  leaf is the sponge over the `a` row concatenations in position order, then one salt
+  of `SALT_ELEMS` elements (none in a public tree). The IOPP's own trees have leaves of
+  this form too, of their own arity (§12.7, §12.8).
 - **Nodes.** A tree of `L` leaves (a power of two) has levels `0, …, log2 L`: level `0`
   is the leaf digests, and node `m` of level `ℓ + 1` is `compress(n_ℓ(2m),
   n_ℓ(2m + 1))`, the node compression of §1.5 (Jive_2 with lane `2D` set to `1`).
@@ -2617,7 +2622,8 @@ follows.
   decoder rejects a non-minimal one (a last byte `0x00` after another byte) and one
   whose value does not fit 64 bits. A length that the statement and the configuration
   fix (row widths, from the AIR; `SALT_ELEMS`; the number of grinding witnesses; the
-  IOPP's layer and final-polynomial sizes) is not encoded. The lengths
+  IOPP's layer, round, out-of-domain reply and final-polynomial counts) is not
+  encoded. The lengths
   that depend on the query positions (the number of opened leaves and of sibling
   digests of each multi-opening) are encoded, each just before the list it counts: a
   multi-opening is `[#leaves] ‖ (contents ‖ salt)* ‖ [#siblings] ‖ siblings`, the
@@ -2627,7 +2633,8 @@ follows.
   that many.
 - **Rejections.** The decoder rejects trailing bytes and any length that disagrees with
   the configuration (more opened leaves than `num_queries`, more siblings than
-  `num_queries · (log2 L − c')`). A verifier decodes the whole proof before absorbing
+  `num_queries · (log2 L − c')`; an IOPP tree opened at another number of indices has
+  its own bound, §12.8). A verifier decodes the whole proof before absorbing
   anything. Once it has sampled the query positions, it rejects unless each encoded
   count *equals* the count those positions give: the number of distinct opened leaves,
   and the number of nodes the sibling rule of §12.3 selects.
@@ -2672,16 +2679,16 @@ adding zero-knowledge to STARK", ePrint 2024/1037 (revision of February 20, 2025
 below), with HAK's four measures: trace polynomials randomized over the base field,
 the masked quotient decomposition, a randomizer polynomial in the DEEP batch, and
 salted trees. Every candidate shares this subsection; the low-degree test of the DEEP
-polynomial is the candidate's IOPP (§12.7).
+polynomial is the candidate's IOPP (§12.7 FRI, §12.8 STIR).
 
 **Notation.** `F` is the base field, `EF` the extension of degree `k` (§12.2), and `H =
 ⟨g⟩` the trace domain of `|H|` rows (`g` of order `|H|`). The *tested degree* is `T =
 2·|H|` (`log_degree = log2 |H| + 1`), and `H′ = ⟨ω_T⟩ ⊇ H`. Every committed matrix is
 evaluated on the *LDE coset* `K = s·⟨ω_K⟩` of `|K| = T · 2^{log_blowup}` points, `s` the
 multiplicative generator of `F` (`F::GENERATOR`; `K ∩ H′ = ∅`), with the row order and
-leaves of §12.3; `a ≥ 1` is the IOPP's input leaf arity (`2^{log_arity}` with FRI's
-`input_coset_leaves = 1`, else `1`). `D` is the largest constraint degree, the AIR's and
-LogUp's, counted with a trace cell, a periodic column and the selectors `L_0`,
+leaves of §12.3; `a ≥ 1` is the IOPP's input leaf arity (§12.7: `2^{log_arity}` with
+`input_coset_leaves = 1`, else `1`; §12.8: `k_0`). `D` is the largest constraint degree,
+the AIR's and LogUp's, counted with a trace cell, a periodic column and the selectors `L_0`,
 `L_{|H|−1}` and `X − g^{−1}` each of degree 1 (in units of `|H|`). `Z_H = X^{|H|} − 1`.
 
 #### The construction, step by step against HAK
@@ -2692,10 +2699,10 @@ LogUp's, counted with a trace cell, a periodic column and the selectors `L_0`,
 | Trace mask degree `2·(k + n_D) ≤ h_w ≤ |H|` | §4.1, eq. (10), with `e = k`, `n_F = 1`; Lemma 4 | `zk/mod.rs` (`Masks`) |
 | Quotient split `q = Σ X^{i·k̂} q_i`, masked by `t_i ←$ EF[X]_{<h_q}` | §4.1, eqs. (7)–(8) (canonical decomposition); Theorem 7 | `zk/masks.rs` (`split_quotient`) |
 | Quotient mask degree `h_q ≥ 1 + n_D` | §4.1, eq. (9) | `zk/mod.rs` (`Masks`) |
-| Randomizer `R_EF ←$ EF[X]_{<T}` added to the DEEP batch | §2, Protocol 2, step 1 and eq. (2); Lemma 2, Remark 3 | `zk/randomizer.rs`, `stark.rs` (`deep`) |
+| Randomizer `R_EF ←$ EF[X]_{<T}` added to the DEEP batch | §2, Protocol 2, step 1 and eq. (2); Lemma 2, Remark 3 | `zk/randomizer.rs`, `stark/deep.rs` (`deep`) |
 | `ζ ∉ H′ ∪ K`, else a restart | Protocol 1, step 2 (`z ∉ D ∪ H`); Theorem 7's simulator | `zk/retry.rs` (`zeta_ok`) |
 | The query bound `n_D` | Lemma 1 (`Q_D`), Remark 2 (zero knowledge against query bound `n_D`) | `iopp/mod.rs` (`revealed_functionals`) |
-| LogUp's zero fingerprint: a restart, a statistical term | Appendix A (incompleteness of the permutation argument) | `stark.rs` (`attempt`), `arith/logup.rs` |
+| LogUp's zero fingerprint: a restart, a statistical term | Appendix A (incompleteness of the permutation argument) | `stark/prove.rs` (`attempt`), `arith/logup.rs` |
 | Salted trees | none: HAK is stated for oracles; salts make the compiled commitments hiding (§1.5, D4) | `merkle.rs` |
 
 HAK's §3 decomposes the quotient FFT-style (eq. (5)), which cannot be masked; B uses
@@ -2709,9 +2716,9 @@ HAK's lemmas apply to them unchanged.
 
 #### Masks and the leakage budget (normative)
 
-Let `n_D` be the IOPP's `revealed_functionals` (§12.7): an upper bound on the number of
-distinct points of `K` at which its queries open the input trees (FRI:
-`num_queries · a`). B's masks cover exactly these functionals:
+Let `n_D` be the IOPP's `revealed_functionals` (§12.7, §12.8): an upper bound on the
+number of distinct points of `K` at which its queries open the input trees (FRI:
+`num_queries · a`; STIR: `t_0 · k_0`). B's masks cover exactly these functionals:
 
 - **Trace masks** (every column of the main trace, and every base coordinate of every
   LogUp column), degree `h_w = 2·(k + n_D)`. They cover the Galois closure of `ζ` and
@@ -2730,7 +2737,8 @@ time:
 
 - **Salts (D4).** `⌊SALT_ELEMS · log2 p⌋ ≥ 128 + log2 L`, `L` every leaf of every
   private tree of one proof: round 1, the LogUp trace and the quotient chunks (`|K|/a`
-  leaves each) and every leaf of the IOPP's own trees (FRI's layers included).
+  leaves each) and every leaf of the IOPP's own trees (FRI's layers, STIR's round
+  trees).
 - **Proof of work.** Every site's bits `g` satisfy `⌊(p − 1)/2^g⌋ + 1
   ≥ 89`, so that a grind has a witness except with probability below `2^{−128}`: at most
   24 bits on KoalaBear and 57 on Goldilocks.
@@ -2816,7 +2824,7 @@ from the openings, the public values, the periodic columns and the selectors at 
     `batching = 1`.
 12. The DEEP polynomial `f = Σ_j γ_j·(c_j − v_j)/(X − z_j) + R_EF`, `c_j` the opened
     polynomial, `v_j` its value at `z_j ∈ {ζ, ζ·g}`; `f ∈ EF[X]_{<T}`.
-13. The IOPP on `f` over `K` with degree bound `T` (§12.7); it returns the query
+13. The IOPP on `f` over `K` with degree bound `T` (§12.7, §12.8); it returns the query
     positions, leaf indices of the input trees (leaves of `a` rows, §12.3).
 14. The multi-openings of every input tree at those positions (sorted, deduplicated):
     the preprocessed tree (unsalted), round 1, the LogUp trace, the quotient chunks.
@@ -2866,12 +2874,12 @@ The generators of §12.5 draw, each element the next of its stream:
    point, each point the `k` columns in order (uniform values on `H′` are a uniform
    polynomial of degree `< T`);
 4. the input salts: round 1, the LogUp trace, the quotient chunks (§12.5);
-5. the IOPP's salts, as §12.7 draws them.
+5. the IOPP's salts, as the candidate draws them (§12.7, §12.8).
 
 #### The IOPP contract
 
-A candidate (§12.7) defines its protocol string and parameter list (§12.2), its input
-leaf arity `a`, `revealed_functionals` (`n_D` above, an upper bound on the distinct input
+A candidate (§12.7, §12.8) defines its protocol string and parameter list (§12.2), its
+input leaf arity `a`, `revealed_functionals` (`n_D` above, an upper bound on the distinct input
 points its queries open), the leaf counts of its own salted trees (for D4), its own
 configuration checks, its prover (given `f` on `K`, it returns its proof and the query
 positions) and its verifier (given a callback that returns `f` at the points of the
@@ -2990,3 +2998,232 @@ through the reduction of `iopp_params` modulo `p`, §12.2); `log_final_len < log
 log_final_len ≥ log_arity`. The proof-of-work cap, the salt rule, the blowup and the
 domains are §12.6's. `pq_prover_b::iopp::fri::check` makes these checks; the
 calculator calls it, so it refuses exactly the configurations FRI refuses.
+
+### 12.8 Candidate 2: STIR
+
+The second candidate's IOPP is STIR (Arnon, Chiesa, Fenzi, Yogev, "STIR: Reed–Solomon
+Proximity Testing with Fewer Queries", ePrint 2024/390, revision of January 27, 2025;
+*STIR* below), Construction 5.2 with the disjoint domains of Remark 5.3, on the DEEP
+polynomial `f` of §12.6, with protocol string `"logos-pq/prover-b/stir/v1"` and protocol
+element `2` (§12.2). The STARK layer hands it `f` on `K` (stored order) and the degree
+bound `T = 2^{log_degree}`. STIR's field is `EF`; its verifier's random points are
+transcript samples.
+
+#### STIR step by step against the paper
+
+| STIR (ePrint 2024/390) | B (this subsection) | Code |
+|---|---|---|
+| Construction 5.2, initial function `f_0 : L_0 → F`, `f̂_0 ∈ F_{<d_0}[X]` | `f` on `L_0 = K`, `d_0 = T` (*Rounds*, *Domains*) | `iopp/stir/mod.rs` (`rounds`, `domain`) |
+| Initial folding: `r_0^fold`; `Fold(f, k, α)` (Def 4.8), which keeps the distance (Lemma 4.9) | *Transcript* 1; §12.7's coset fold | `iopp/fold.rs` (`fold_coset`, `fold_word`) |
+| Round `i`, step 1: `g_i` on `L_i`, `ĝ_i = PolyFold(f̂_{i−1}, k_{i−1}, r_{i−1}^fold)` (Def 4.7) | *Prover*; *Commitments* | `iopp/stir/poly.rs` (`poly_fold`), `iopp/stir/prove.rs` |
+| Steps 2–3: out-of-domain samples `r_{i,1..s}^out ← F \ L_i` and replies `β_{i,j} = ĝ_i(r_{i,j}^out)` (Lemma 4.5) | *Transcript* 2 | `iopp/stir/ood.rs` |
+| Step 4, the round message: `r_i^fold`, `r_i^comb` and `r_{i,1..t_{i−1}}^shift ← L_{i−1}^{k_{i−1}}` | *Transcript* 2 | `iopp/stir/prove.rs`, `iopp/stir/verify.rs` |
+| Step 5 and verifier step 1b: `G_i`, `Ans_i`, `Quotient` and `PolyQuotient` (Defs 4.2–4.3); quotienting by a wrong value is far (Lemma 4.4) | *Prover*; *Verifier* | `iopp/stir/poly.rs` |
+| The degree correction `DegCor(d_i, r_i^comb, ·, d_i − \|G_i\|)` (Def 4.12, Lemma 4.13) | *Prover*; *Verifier* (the virtual value) | `iopp/stir/poly.rs` |
+| Final round: `p̂ = Fold(f̂_M, k_M, r_M^fold)`; verifier step 2, the final queries `r_{1..t_M}^fin ← L_M^{k_M}` | *Rounds*; *Transcript* 3; *Verifier* | `iopp/stir/prove.rs`, `iopp/stir/verify.rs` |
+| Remark 5.3: with `L_{i−1}^{k_{i−1}} ∩ L_i = ∅`, no `Fill_i` oracle and no consistency check with `Ans_i` (verifier step 3) | *Domains* | `iopp/stir/mod.rs` (`domain`) |
+| The proof strings (§5.1, *Complexity parameters*) | *Openings and proof* | `iopp/stir/proof.rs` |
+
+Where the paper leaves a choice open or states two bounds, B fixes it as follows; each
+choice is restated in its paragraph below.
+
+- **The final polynomial** has `d_M/k_M` coefficients. Construction 5.2's final round
+  says "`d_M` coefficients", but `p̂ = Fold(f̂_M, k_M, r_M^fold)` has degree `< d_M/k_M`
+  (Def 4.7), which is what §5.1's proof length and Remark 5.3 count (`d/∏_{i≤M} k_i`).
+- **The folds.** The first fold has its own arity `k_0 = 2^{log_first_folding}`; the
+  later ones follow §12.7's schedule: full folds of `k = 2^{log_folding}`, the last
+  possibly partial. Construction 5.2 takes independent folding parameters `k_0, …, k_M`
+  (powers of two), and Lemma 5.4 bounds the soundness error for any of them; §5.3 takes
+  one `k` and `M = ⌊log_k(d/d_stop)⌋`.
+- **The folding factor** of the later folds is at least 4, as in Theorem 5.1 and §5.3,
+  ingredient (e); the first fold may be any power of two from 2 on, and the last,
+  partial fold may be binary, which Construction 5.2 and Lemma 5.4 allow.
+- **At least one round** (`M ≥ 1`): with `M = 0`, STIR is one FRI fold and a final
+  polynomial.
+- **The domains** are cosets, since `L_0 = K` is one: §5.3, setting (d) takes `L_i =
+  ω·⟨ω²⟩` for subgroups, and B shifts each `L_i` alike (*Domains*), keeping Remark 5.3's
+  disjointness.
+- **`G_i` is a set.** Out-of-domain samples that collide with a domain point, with the
+  folded previous domain or with each other are drawn again, and repeated shift indices
+  count once (*Transcript*); the paper is silent on collisions.
+- **`|G_i| < d_i`**, as Lemma 4.4 needs. Construction 5.2's `t_{i−1} + 1 ≤ d_i` allows
+  `|G_i| = d_i` at `s = 1`; B refuses it (*Configuration checks*).
+- **Input leaves** are fold cosets of `k_0` rows: the verifier reads `f` on whole cosets
+  (verifier step 1a), which §5.1 groups into one symbol.
+
+**Parameters** (`iopp_params`, §12.2, in this order):
+
+- `log_first_folding ≥ 1`: the first fold has arity `k_0 = 2^{log_first_folding}`;
+- `log_folding ≥ 2`: the later full folds have arity `k = 2^{log_folding}`;
+- `log_final_len`: the final polynomial has `2^{log_final_len}` coefficients;
+- `ood_samples = s ≥ 0`: the out-of-domain samples of each round;
+- `t_1, …, t_M`, each `≥ 1`: `t_i` (`i < M`) is the number of shift queries of round
+  `i + 1`, `t_M` the number of final queries. `t_0`, round 1's shift queries (the
+  queries to the input), is `num_queries` (§12.2).
+
+`n_iopp = 4 + M`. The round count `M` follows from `log_degree`, `log_first_folding`,
+`log_folding` and `log_final_len` (*Rounds*), so the list's length is fixed by the
+configuration.
+
+**Rounds.** The first fold is `r_0 = min(log_first_folding, log_degree −
+log_final_len)`, which is `log_first_folding` in every configuration STIR accepts
+(*Configuration checks*). The folds `r_1, …, r_M` are §12.7's fold schedule of the
+remaining degree `2^{log_degree − r_0}` down to `2^{log_final_len}` coefficients with
+`log_arity = log_folding`: all full (`r_i = log_folding`) except possibly the last.
+That is `M + 1` folds and `M` rounds. Fold `i` (`0 ≤ i ≤ M`) tests the degree `d_i =
+2^{log_degree − Σ_{j<i} r_j}` (`d_0 = T`) and folds by `k_i = 2^{r_i}`, so `d_{i+1} =
+d_i/k_i`, and the final polynomial has `d_M/k_M = 2^{log_final_len}` coefficients. With
+`log_first_folding = log_folding` the folds are §12.7's schedule of `T` itself.
+Examples:
+
+| `log_degree` | `log_first_folding` | `log_folding` | `log_final_len` | `r_0, …, r_M` | `M` | `log2 d_1, …, log2 d_M` |
+|---|---|---|---|---|---|---|
+| 14 | 4 | 4 | 6 | 4, 4 | 1 | 10 |
+| 17 | 4 | 4 | 6 | 4, 4, 3 | 2 | 13, 9 |
+| 17 | 4 | 4 | 0 | 4, 4, 4, 4, 1 | 4 | 13, 9, 5, 1 |
+| 17 | 3 | 3 | 6 | 3, 3, 3, 2 | 3 | 14, 11, 8 |
+| 12 | 2 | 2 | 4 | 2, 2, 2, 2 | 3 | 10, 8, 6 |
+| 14 | 1 | 4 | 6 | 1, 4, 3 | 2 | 13, 9 |
+| 14 | 2 | 4 | 6 | 2, 4, 2 | 2 | 12, 8 |
+| 17 | 1 | 4 | 6 | 1, 4, 4, 2 | 3 | 16, 12, 8 |
+| 17 | 2 | 4 | 6 | 2, 4, 4, 1 | 3 | 15, 11, 7 |
+| 10 | 4 | 4 | 6 | 4 | 0 | none (refused: no round) |
+| 10 | 1 | 1 | 0 | none | none | none (refused: `log_folding < 2`) |
+
+`pq_prover_b::iopp::stir::rounds` computes them from `pq_prover_b::iopp::fri::fold_schedule`;
+the calculator uses that function, not a copy.
+
+**Domains.** `L_0 = K = s_0·⟨ω_{N_0}⟩`, `N_0 = |K|`, `s_0 = s` (§12.6). For `i ≥ 1`,
+`L_i = s_i·⟨ω_{N_i}⟩` with `N_i = N_{i−1}/2`, `ω_{N_i} = ω_{N_{i−1}}²` and
+`s_i = s_{i−1}^{k_{i−1}}·ω_{N_{i−1}}`, so `|L_i| = |K|/2^i`; point `j` of `L_i` is
+`s_i·ω_{N_i}^j` (natural order, §12.3). `L_{i−1}^{k_{i−1}} =
+s_{i−1}^{k_{i−1}}·⟨ω_{N_{i−1}}^{k_{i−1}}⟩`, and the quotient of a point of `L_i` by a point of `L_{i−1}^{k_{i−1}}` is
+`ω_{N_{i−1}}^{1 + 2u − k_{i−1}·v}`, an odd power of `ω_{N_{i−1}}` (every `k_{i−1} ≥ 2`
+is even, whichever fold it is), never `1` since `ω_{N_{i−1}}` has even order: `L_i ∩
+L_{i−1}^{k_{i−1}} = ∅`. The argument uses only that `k_{i−1}` is even, so it holds for a
+first fold other than the later ones. Every shift point therefore lies outside `L_i`, so
+B has no `Fill_i` oracle and no consistency check with `Ans_i` (Remark 5.3). No `L_i`
+contains `0`, and `|L_i|/d_i = 2^{log_blowup + Σ_{j<i} r_j − i} ≥ 2^{log_blowup}` (every
+`r_j ≥ 1`), so every round's rate is at most §12.6's and `|L_i| > d_i` (Construction
+5.2); a first fold of 2 keeps round 1's rate at `ρ_0`. `pq_prover_b::iopp::stir::domain`
+gives `L_i`.
+
+**Commitments.** For `i = 1, …, M`, `g_i` on `L_i` is one `EF` column (its `k`
+coordinates, §12.3), in a tree of `|L_i|/k_i` coset leaves of `k_i` rows: leaf `j` holds
+`g_i` on the `k_i` points of `L_i` whose `k_i`-th power is point `j` of `L_i^{k_i}`, in
+§12.3's position order. Each tree is salted (`SALT_ELEMS` elements per leaf) with cap
+height `c'_i = min(c, log2(|L_i|/k_i))`. The salts come from the IOPP's generator (§12.5,
+item 5), tree by tree in round order, leaf by leaf in index order. The input trees'
+leaves are `K`'s fold cosets of `a = k_0` rows (§12.3): the verifier reads `f` on whole
+cosets from the input openings, and `f` has no tree of its own.
+
+**Transcript** (§12.6, step 13), in this order:
+
+1. Commit grinding (`pow_commit`), then `r_0^fold` (one `EF` sample).
+2. For each round `i = 1, …, M`:
+   1. absorb `g_i`'s cap;
+   2. draw the out-of-domain points `r_{i,1}^out, …, r_{i,s}^out`, each one `EF` sample.
+      A sample in `L_i` (`(x/s_i)^{|L_i|} = 1`), in `L_{i−1}^{k_{i−1}}`
+      (`(x/s_{i−1}^{k_{i−1}})^{|L_{i−1}|/k_{i−1}} = 1`) or equal to an earlier point of
+      the round is discarded and the next sample drawn in its place, by the prover and
+      the verifier alike;
+   3. absorb the replies `β_{i,1}, …, β_{i,s}`, one `EF` element each;
+   4. commit grinding (`pow_commit`), then `r_i^fold` and `r_i^comb` (one `EF` sample
+      each, in this order);
+   5. `t_{i−1}` shift indices, each `sample_index(log2(|L_{i−1}|/k_{i−1}))` (§1.5):
+      index `j` names the shift point `y_j`, point `j` of `L_{i−1}^{k_{i−1}}`, and leaf
+      `j` of `g_{i−1}`'s tree (of the input trees at `i = 1`).
+3. Absorb the final polynomial: `p̂`'s `2^{log_final_len}` coefficients, ascending, each
+   one `EF` element. Then query grinding (`pow_query`) and `t_M` final indices, each
+   `sample_index(log2(|L_M|/k_M))`: index `j` names point `j` of `L_M^{k_M}` and leaf `j`
+   of `g_M`'s tree.
+
+Round 1's shift indices, in draw order (a repeated index is a repeated query), are the
+positions STIR returns to the STARK layer. Commit grinding precedes `r_0^fold` and each
+round message, query grinding the final indices; the out-of-domain samples have no
+grinding site of their own (§12.2 has five).
+
+**Prover** (honest; it fixes the values the verifier checks). `f̂_0` is `f`'s polynomial.
+For `i = 1, …, M`:
+
+- `ĝ_i = PolyFold(f̂_{i−1}, k_{i−1}, r_{i−1}^fold)`: writing `f̂_{i−1}(X) = Σ_{e<k_{i−1}}
+  X^e·f̂_{i−1,e}(X^{k_{i−1}})`, `ĝ_i = Σ_e (r_{i−1}^fold)^e·f̂_{i−1,e}`, §12.7's fold;
+  `g_i` is `ĝ_i` on `L_i`, and `β_{i,j} = ĝ_i(r_{i,j}^out)`;
+- `G_i` is the set of the `s` out-of-domain points and the shift points `y_j` of the
+  distinct shift indices, so `|G_i| ≤ s + t_{i−1}`;
+- `f̂_i = DegCor(d_i, r_i^comb, PolyQuotient(ĝ_i, G_i), d_i − |G_i|) = PolyQuotient(ĝ_i,
+  G_i)·Σ_{ℓ=0}^{|G_i|}(r_i^comb·X)^ℓ`, of degree `< d_i`; `PolyQuotient(ĝ, G) = (ĝ −
+  Âns)/V̂_G`, `Âns` the polynomial of degree `< |G|` that equals `ĝ` on `G`, `V̂_G =
+  Π_{x∈G}(X − x)`.
+
+The final polynomial is `p̂ = PolyFold(f̂_M, k_M, r_M^fold)`.
+
+**Openings and proof.** Round `i`'s tree (`i < M`) is opened at round `i + 1`'s shift
+indices, round `M`'s at the final indices, each tree once at the sorted, deduplicated
+leaves (§12.3). The proof (§12.4, inside B's proof after the batch witness) is: the first
+commit witness; for each round `i = 1, …, M`, `g_i`'s cap, the replies `β_{i,1..s}` and
+the round's commit witness; the final polynomial's coefficients; the query witness; then
+the multi-openings of `g_1`'s, …, `g_M`'s trees, in round order. The counts of rounds,
+caps, replies, witnesses and coefficients follow from the configuration and are not
+encoded. Round `i`'s multi-opening has at most `t_i` leaves and `t_i·(log2(|L_i|/k_i) −
+c'_i)` siblings (`t_M` for round `M`'s): these bounds replace §12.4's `num_queries` bound
+for STIR's trees, and the counts must then equal those the indices give (§12.4).
+
+**Verifier.** It replays the transcript, checks each grinding witness, receives `f` at
+round 1's shift positions from the STARK layer (§12.6, step 14; `k_0` values per
+position, in leaf order) and checks each round tree's multi-opening against its cap.
+For `i ≥ 1`, the *virtual value* `f_i(x)` at a point `x ∈ L_i` is computed from `g_i(x)`
+(an opened row): with `e = |G_i|`, `r = r_i^comb`, `Âns_i` the polynomial of degree
+`< e` that equals `Ans_i` on `G_i` (`Ans_i(r_{i,j}^out) = β_{i,j}`, `Ans_i(y_j)` below)
+and `q = (g_i(x) − Âns_i(x))/V̂_{G_i}(x)`,
+
+`f_i(x) = q·(1 − (x·r)^{e+1})/(1 − x·r)` if `x·r ≠ 1`, and `f_i(x) = q·(e + 1)` if
+`x·r = 1`
+
+(Defs 4.2 and 4.12; `V̂_{G_i}(x) ≠ 0`, since `x ∈ L_i` is neither an out-of-domain point
+(*Transcript*) nor a shift point (*Domains*)). Then:
+
+1. for each round `i = 1, …, M` and each distinct shift index `j`: the `k_{i−1}` values
+   of `f_{i−1}` on the fold coset of `y_j` (at `i = 1` the input values of position `j`;
+   at `i > 1` the virtual values of `f_{i−1}` at the rows of the opened leaf `j` of
+   `g_{i−1}`'s tree), folded at `r_{i−1}^fold` by §12.7's coset fold, give `Ans_i(y_j)`;
+2. for each distinct final index `j`: the virtual values of `f_M` at the rows of the
+   opened leaf `j` of `g_M`'s tree, folded at `r_M^fold`, must equal `p̂` at point `j` of
+   `L_M^{k_M}`, `s_M^{k_M}·ω_{N_M}^{k_M·j}`.
+
+Any failed witness, rejected multi-opening or unequal value rejects.
+
+**The IOPP contract** (§12.6). The input leaf arity is `a = k_0 = 2^{log_first_folding}`.
+`revealed_functionals = t_0·k_0`: round 1's `t_0` shift queries each open the input trees
+at the `k_0` points of one leaf, and no other query reaches them. The leaf counts of
+STIR's own trees (D4) are `|L_i|/k_i`, `i = 1, …, M`. **Zero knowledge.** `R_EF` (§12.6)
+is the random masking codeword of Aurora (Ben-Sasson, Chiesa, Riabzev, Spooner, Virza,
+Ward, "Aurora: Transparent Succinct Arguments for R1CS", ePrint 2018/828, Protocol 8.6,
+step 1, by which Theorem 8.5 admits any low-degree test, zero knowledge or not), as in
+HAK's Protocol 2 (step 1). STIR's whole transcript, its round trees and out-of-domain
+replies included, is a function of `f`, the public challenges and generator 5's salts,
+and only its input points count against the masks (`n_D`). That this combination, STIR
+with HAK's masking and Aurora's masking codeword, is zero knowledge is this
+specification's claim: no published work proves it, and its proof is owed.
+
+**Configuration checks** (STIR's own, at configuration time):
+
+- `log_first_folding ≥ 1` (Construction 5.2 takes any power of two as `k_0`, and Lemma
+  5.4 is stated for it);
+- `log_folding ≥ 2` (Theorem 5.1 and §5.3, ingredient (e) take `k ≥ 4`); the last
+  fold may be binary;
+- `log_folding ≤ log_degree`, which keeps every parameter far below `p`, so that no two
+  configurations share a binding (§12.2; `log_first_folding` is bounded by the next
+  check);
+- `log_final_len < log_degree`, and `log_first_folding + log_final_len < log_degree`:
+  at least one later fold, so `r_0 = log_first_folding` and `M ≥ 1` (at least one round);
+- the list holds `M` queries `t_1, …, t_M`;
+- every `t_i` (`0 ≤ i ≤ M`) is at least 1 and at most `2^24`, far below `p` (§12.2);
+- for every round `i = 1, …, M`, `t_{i−1} + s < d_i` (computed without overflow; `d_1 =
+  d_0/k_0`): then `|G_i| < d_i`, as Lemma 4.4 needs;
+- `|K| = 2^{log_blowup}·T` and `|K| > T` (§12.6's LDE coset and blowup, repeated so
+  that the checks stand alone).
+
+The proof-of-work cap, the salt rule, the leakage budget and the domains are §12.6's.
+`pq_prover_b::iopp::stir::check` makes these checks; the calculator calls it, so it
+refuses exactly the configurations STIR refuses.

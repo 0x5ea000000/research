@@ -10,34 +10,47 @@
 //! digest rebuilt (the "fresh key"). The setup time is the statement's
 //! preparation (the program, the configuration checks, the preprocessed
 //! tree). The instance is the test vector of seed
-//! [`pq_statements::vectors::SEED`] of the statement. B's restarts are not
-//! visible from its public prove path: every proof counts one attempt.
+//! [`pq_statements::vectors::SEED`] of the statement. A proof is the
+//! statement's prove path (its native check, then B's prover) through
+//! `Prepared::prove_counted`, which also returns the attempts the restart
+//! loop took (the CSV's `retries` are those beyond the first).
 //!
-//! The byte breakdown decodes the proof (spec §12.4, §12.6, §12.7) into A's
-//! parts ([`Breakdown`]): the input caps (`commitments`); the openings at `ζ`
-//! and `ζ·g` per matrix (`ood`; B opens no randomizer value there); the
-//! opened input leaves per matrix (`query_values`, the randomizer's columns
-//! of round 1 under `RANDOM`), their salts and sibling digests; FRI's layer
-//! caps, opened leaves (`fri_siblings`), salts and siblings; the final
-//! polynomial; every proof-of-work witness; and, in `other`, the
-//! multi-openings' LEB128 counts.
+//! The byte breakdown decodes the proof (spec §12.4, §12.6, §12.7, §12.8)
+//! into A's parts ([`Breakdown`]): the input caps (`commitments`); the
+//! openings at `ζ` and `ζ·g` per matrix (`ood`; B opens no randomizer value
+//! there); the opened input leaves per matrix (`query_values`, the
+//! randomizer's columns of round 1 under `RANDOM`), their salts and sibling
+//! digests; the IOPP's: FRI's layer caps, opened leaves (`fri_siblings`),
+//! salts and siblings ([`breakdown`]), or STIR's round trees' caps, opened
+//! leaves, salts and siblings in the same fields and its out-of-domain
+//! replies in `iopp_ood` ([`breakdown_stir`]); the final polynomial; every
+//! proof-of-work witness; and, in `other`, the multi-openings' LEB128
+//! counts.
+//!
+//! The row's IOPP (`BRow::iopp`) chooses the candidate: the statements are
+//! prepared with FRI or STIR, and decoded accordingly.
 //!
 //! A panic or an error of B's configuration, prover or verifier is returned
 //! as an `Err` (the row is then unbuildable), never propagated.
 
+use core::convert::Infallible;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 use p3_field::{BasedVectorSpace, TwoAdicField};
 use pq_air::AirSuite;
+use pq_circuit::statements::encoding::{pol_witness, poq_witness, transfer_witness};
+use pq_circuit::statements::pol::pol_instance;
+use pq_circuit::statements::poq::poq_instance;
+use pq_circuit::statements::transfer::transfer_instance;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::BulkRng;
 use pq_prover_b::encode::{Reader, elem_bytes};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
-use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::merkle::MultiOpening;
 use pq_prover_b::stark::BParams;
-use pq_prover_b::{BPol, BPoq, BTransfer, Fri, Iopp, Prepared};
+use pq_prover_b::{BPol, BPoq, BTransfer, Fri, Iopp, Prepared, Stir};
+use pq_security::prover_b::IoppChoice;
 use pq_statements::vectors::{PolCase, PoqCase, SEED, TransferCase, generate};
 
 use crate::measure::{Breakdown, MAIN, Measured, PERM, PREP, ProofStats, QUOTIENT, RANDOM};
@@ -76,6 +89,26 @@ fn opening_bytes<S: pq_primitives::Suite>(
     )
 }
 
+fn err(e: pq_prover_b::encode::DecodeError) -> String {
+    format!("decode: {e:?}")
+}
+
+/// Adds the bytes of an IOPP's multi-openings to `b`'s `fri_*` fields.
+fn iopp_openings<S: pq_primitives::Suite>(
+    b: &mut Breakdown,
+    openings: &[MultiOpening<S>],
+    e: f64,
+    digest: f64,
+) {
+    for o in openings {
+        let (values, salts, merkle, siblings) = opening_bytes(o, e, digest);
+        b.fri_siblings += values;
+        b.fri_salts += salts;
+        b.fri_merkle += merkle;
+        b.fri_digests += siblings;
+    }
+}
+
 /// Where the bytes of `proof` go (module documentation): `proof` decoded
 /// with `p`'s configuration.
 ///
@@ -88,7 +121,65 @@ where
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
 {
-    let err = |e: pq_prover_b::encode::DecodeError| format!("decode: {e:?}");
+    breakdown_with(p, proof, |r, b, e, ee, digest| {
+        let fri = <Fri as Iopp<S, EF>>::decode(p.params(), p.iopp_params(), p.dims().log_t, r)
+            .map_err(err)?;
+        for round in &fri.rounds {
+            b.fri_commits += round.cap.as_ref().map_or(0, Vec::len) as f64 * digest;
+            b.pow += e;
+        }
+        b.final_poly = fri.final_coeffs.len() as f64 * ee;
+        b.pow += e;
+        iopp_openings(b, &fri.openings, e, digest);
+        Ok(())
+    })
+}
+
+/// Where the bytes of a STIR proof go (module documentation): the round
+/// trees' caps in `fri_commits`, their opened leaves, salts and siblings in
+/// `fri_siblings`, `fri_salts`, `fri_merkle`, the out-of-domain replies in
+/// `iopp_ood`, the first fold's, every round's and the query witness in
+/// `pow`.
+///
+/// # Errors
+///
+/// A proof that does not decode.
+pub fn breakdown_stir<S, EF>(p: &Prepared<S, EF, Stir>, proof: &[u8]) -> Result<Breakdown, String>
+where
+    S: AirSuite,
+    S::F: TwoAdicField + Ord,
+    EF: BExt<S::F>,
+{
+    breakdown_with(p, proof, |r, b, e, ee, digest| {
+        let stir = <Stir as Iopp<S, EF>>::decode(p.params(), p.iopp_params(), p.dims().log_t, r)
+            .map_err(err)?;
+        b.pow += e;
+        for round in &stir.rounds {
+            b.fri_commits += round.cap.len() as f64 * digest;
+            b.iopp_ood += round.ood_answers.len() as f64 * ee;
+            b.pow += e;
+        }
+        b.final_poly = stir.final_poly.len() as f64 * ee;
+        b.pow += e;
+        iopp_openings(b, &stir.openings, e, digest);
+        Ok(())
+    })
+}
+
+/// The STARK layer's parts of `proof` around the IOPP's, which `iopp` reads
+/// from the reader at its place into the breakdown (with the base element,
+/// extension element and digest bytes).
+fn breakdown_with<S, EF, I>(
+    p: &Prepared<S, EF, I>,
+    proof: &[u8],
+    iopp: impl FnOnce(&mut Reader<'_, S>, &mut Breakdown, f64, f64, f64) -> Result<(), String>,
+) -> Result<Breakdown, String>
+where
+    S: AirSuite,
+    S::F: TwoAdicField + Ord,
+    EF: BExt<S::F>,
+    I: Iopp<S, EF>,
+{
     let d = p.dims();
     let params = p.params();
     let e = elem_bytes::<S::F>() as f64;
@@ -139,21 +230,7 @@ where
     r.elem().map_err(err)?;
     // Lookup, ood and batch witnesses.
     b.pow = 3.0 * e;
-    let fri =
-        <Fri as Iopp<S, EF>>::decode(params, p.iopp_params(), d.log_t, &mut r).map_err(err)?;
-    for round in &fri.rounds {
-        b.fri_commits += round.cap.as_ref().map_or(0, Vec::len) as f64 * digest;
-        b.pow += e;
-    }
-    b.final_poly = fri.final_coeffs.len() as f64 * ee;
-    b.pow += e;
-    for o in &fri.openings {
-        let (values, salts, merkle, siblings) = opening_bytes(o, e, digest);
-        b.fri_siblings += values;
-        b.fri_salts += salts;
-        b.fri_merkle += merkle;
-        b.fri_digests += siblings;
-    }
+    iopp(&mut r, &mut b, e, ee, digest)?;
     let max_leaves = params.num_queries;
     let max_siblings = max_leaves * (d.log_leaves() - d.cap_height);
     let salt = params.salt_elems;
@@ -192,31 +269,38 @@ where
 
 /// A statement with its test vector: its prove and verify, for the
 /// measurement.
-trait Proves<S: AirSuite, EF: BExt<S::F>>
+trait Proves<S: AirSuite, EF: BExt<S::F>, I: Iopp<S, EF>>
 where
     S::F: TwoAdicField + Ord,
 {
-    fn prepared(&self) -> &Prepared<S, EF, Fri>;
-    fn prove_one(&self) -> Result<Vec<u8>, String>;
+    fn prepared(&self) -> &Prepared<S, EF, I>;
+    /// A proof and the attempts it took.
+    fn prove_one(&self) -> Result<(Vec<u8>, usize), String>;
     fn verify_one(&self, proof: &[u8]) -> Result<(), String>;
 }
 
 macro_rules! proves {
-    ($ty:ident, $case:ident) => {
-        impl<S, EF> Proves<S, EF> for ($ty<S, EF>, $case<S::F>)
+    ($ty:ident, $case:ident, $instance:ident, $witness:ident, |$p:ident| $bytes:expr) => {
+        impl<S, EF, I> Proves<S, EF, I> for ($ty<S, EF, I>, $case<S::F>)
         where
             S: AirSuite,
             S::F: TwoAdicField + Ord,
             EF: BExt<S::F>,
+            I: Iopp<S, EF>,
         {
-            fn prepared(&self) -> &Prepared<S, EF, Fri> {
+            fn prepared(&self) -> &Prepared<S, EF, I> {
                 self.0.prepared()
             }
 
-            fn prove_one(&self) -> Result<Vec<u8>, String> {
+            /// The statement wrapper's prove path (its native
+            /// check, then B's prover), counting the attempts.
+            fn prove_one(&self) -> Result<(Vec<u8>, usize), String> {
+                let $p = &self.1.public;
+                let (publics, _) = $instance::<S, Infallible>($p, &self.1.witness)
+                    .map_err(|e| format!("prove: {e:?}"))?;
                 self.0
-                    .prove(&self.1.public, &self.1.witness)
-                    .map(|(proof, _)| proof)
+                    .prepared()
+                    .prove_counted(&publics, &$witness::<S>(&self.1.witness), &$bytes)
                     .map_err(|e| format!("prove: {e}"))
             }
 
@@ -229,13 +313,25 @@ macro_rules! proves {
     };
 }
 
-proves!(BTransfer, TransferCase);
-proves!(BPol, PolCase);
-proves!(BPoq, PoqCase);
+proves!(
+    BTransfer,
+    TransferCase,
+    transfer_instance,
+    transfer_witness,
+    |p| [p.msg.as_slice()]
+);
+proves!(BPol, PolCase, pol_instance, pol_witness, |p| [p
+    .msg
+    .as_slice()]);
+proves!(BPoq, PoqCase, poq_instance, poq_witness, |p| [
+    p.k_part_one.as_slice(),
+    p.k_part_two.as_slice()
+]);
 
 /// Proves and measures with `make` building the statement (`bulk` set by
-/// the caller), `fresh` building it afresh for the fresh-key check.
-fn run<S, EF, T>(
+/// the caller), `fresh` building it afresh for the fresh-key check, each
+/// proof's bytes broken down by the candidate's decoder.
+fn run<S, EF, I, T>(
     make: impl Fn() -> Result<T, String>,
     fresh: impl Fn() -> Result<T, String>,
     reps: usize,
@@ -244,7 +340,8 @@ where
     S: AirSuite,
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
-    T: Proves<S, EF>,
+    I: Decoded<S, EF>,
+    T: Proves<S, EF, I>,
 {
     let t = Instant::now();
     let statement = caught("setup", &make)??;
@@ -257,7 +354,7 @@ where
     }
     for rep in 0..reps {
         let t = Instant::now();
-        let proof = caught("prove", || statement.prove_one())??;
+        let (proof, attempts) = caught("prove", || statement.prove_one())??;
         let prove_ms = ms(t);
         let t = Instant::now();
         caught("verify", || statement.verify_one(&proof))??;
@@ -268,11 +365,11 @@ where
                 .map_err(|e| format!("with a fresh key: {e}"))?;
             out.fresh_key_ok = true;
         }
-        let breakdown = breakdown(statement.prepared(), &proof)?;
+        let breakdown = I::breakdown(statement.prepared(), &proof)?;
         out.proofs.push(ProofStats {
             bytes: proof.len(),
             prove_ms,
-            attempts: 1,
+            attempts,
             breakdown,
         });
     }
@@ -280,10 +377,36 @@ where
     Ok(out)
 }
 
-fn measure_typed<S, EF>(
+/// The bytes of a proof of candidate `I` ([`breakdown`], [`breakdown_stir`]).
+trait Decoded<S: AirSuite, EF: BExt<S::F>>: Iopp<S, EF> + Sized
+where
+    S::F: TwoAdicField + Ord,
+{
+    fn breakdown(p: &Prepared<S, EF, Self>, proof: &[u8]) -> Result<Breakdown, String>;
+}
+
+impl<S: AirSuite, EF: BExt<S::F>> Decoded<S, EF> for Fri
+where
+    S::F: TwoAdicField + Ord,
+{
+    fn breakdown(p: &Prepared<S, EF, Self>, proof: &[u8]) -> Result<Breakdown, String> {
+        breakdown(p, proof)
+    }
+}
+
+impl<S: AirSuite, EF: BExt<S::F>> Decoded<S, EF> for Stir
+where
+    S::F: TwoAdicField + Ord,
+{
+    fn breakdown(p: &Prepared<S, EF, Self>, proof: &[u8]) -> Result<Breakdown, String> {
+        breakdown_stir(p, proof)
+    }
+}
+
+fn measure_typed<S, EF, I>(
     statement: Statement,
     params: &BParams,
-    fri: FriParams,
+    iopp: &I::Params,
     reps: usize,
     bulk: BulkRng,
 ) -> Result<Measured, String>
@@ -291,20 +414,21 @@ where
     S: AirSuite,
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
+    I: Decoded<S, EF>,
 {
     let v = generate::<S>(SEED);
     let cfg = |e: pq_prover_b::ConfigError| format!("configuration: {e}");
     match statement.circuit() {
         CircuitKind::Transfer => {
             let c = || v.transfer.clone();
-            run::<S, EF, _>(
+            run::<S, EF, I, _>(
                 || {
-                    BTransfer::<S, EF>::new(params.clone(), fri)
+                    BTransfer::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s.with_bulk_rng(bulk), c()))
                         .map_err(cfg)
                 },
                 || {
-                    BTransfer::<S, EF>::new(params.clone(), fri)
+                    BTransfer::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s, c()))
                         .map_err(cfg)
                 },
@@ -313,14 +437,14 @@ where
         }
         CircuitKind::Pol => {
             let c = || v.pol.clone();
-            run::<S, EF, _>(
+            run::<S, EF, I, _>(
                 || {
-                    BPol::<S, EF>::new(params.clone(), fri)
+                    BPol::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s.with_bulk_rng(bulk), c()))
                         .map_err(cfg)
                 },
                 || {
-                    BPol::<S, EF>::new(params.clone(), fri)
+                    BPol::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s, c()))
                         .map_err(cfg)
                 },
@@ -330,14 +454,14 @@ where
         CircuitKind::Poq => {
             let i = statement.poq_index().expect("a PoQ role");
             let c = || v.poq[i].clone();
-            run::<S, EF, _>(
+            run::<S, EF, I, _>(
                 || {
-                    BPoq::<S, EF>::new(params.clone(), fri)
+                    BPoq::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s.with_bulk_rng(bulk), c()))
                         .map_err(cfg)
                 },
                 || {
-                    BPoq::<S, EF>::new(params.clone(), fri)
+                    BPoq::<S, EF, I>::new(params.clone(), iopp.clone())
                         .map(|s| (s, c()))
                         .map_err(cfg)
                 },
@@ -352,18 +476,28 @@ where
 /// configuration, and for any failure of B's configuration, prover or
 /// verifiers (the row is then unbuildable).
 pub fn measure(row: &BRow, reps: usize, bulk: BulkRng) -> Result<Measured, String> {
-    let (Some(params), Some(fri)) = (&row.params, row.fri) else {
+    let (Some(params), Some(iopp)) = (&row.params, &row.iopp) else {
         return Err("no configuration to prove".into());
     };
     let st = row.spec.statement;
+    macro_rules! typed {
+        ($s:ty, $ef:ty) => {
+            match iopp {
+                IoppChoice::Fri(fri) => measure_typed::<$s, $ef, Fri>(st, params, fri, reps, bulk),
+                IoppChoice::Stir(stir) => {
+                    measure_typed::<$s, $ef, Stir>(st, params, stir, reps, bulk)
+                }
+            }
+        };
+    }
     match row.spec.suite_ext {
-        SuiteExt::GlP2Gl3 => measure_typed::<GlP2, Gl3>(st, params, fri, reps, bulk),
-        SuiteExt::GlP2Gl5 => measure_typed::<GlP2, Gl5>(st, params, fri, reps, bulk),
-        SuiteExt::GlRpoGl3 => measure_typed::<GlRpo, Gl3>(st, params, fri, reps, bulk),
-        SuiteExt::GlRpoGl5 => measure_typed::<GlRpo, Gl5>(st, params, fri, reps, bulk),
-        SuiteExt::KbP2Kb5 => measure_typed::<KbP2, Kb5>(st, params, fri, reps, bulk),
-        SuiteExt::KbP2Kb8 => measure_typed::<KbP2, Kb8>(st, params, fri, reps, bulk),
-        SuiteExt::KbRpoKb5 => measure_typed::<KbRpo, Kb5>(st, params, fri, reps, bulk),
-        SuiteExt::KbRpoKb8 => measure_typed::<KbRpo, Kb8>(st, params, fri, reps, bulk),
+        SuiteExt::GlP2Gl3 => typed!(GlP2, Gl3),
+        SuiteExt::GlP2Gl5 => typed!(GlP2, Gl5),
+        SuiteExt::GlRpoGl3 => typed!(GlRpo, Gl3),
+        SuiteExt::GlRpoGl5 => typed!(GlRpo, Gl5),
+        SuiteExt::KbP2Kb5 => typed!(KbP2, Kb5),
+        SuiteExt::KbP2Kb8 => typed!(KbP2, Kb8),
+        SuiteExt::KbRpoKb5 => typed!(KbRpo, Kb5),
+        SuiteExt::KbRpoKb8 => typed!(KbRpo, Kb8),
     }
 }

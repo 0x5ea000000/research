@@ -52,7 +52,8 @@ pub enum DecodeError {
     NonMinimal,
     /// A LEB128 length does not fit 64 bits.
     Overflow,
-    /// A count exceeds the configuration's bound.
+    /// A count exceeds the configuration's bound, or a multi-opening's leaf
+    /// (its elements and salt) is too long to be counted in bytes.
     TooLong,
     /// Bytes remain after the last item.
     TrailingBytes,
@@ -301,7 +302,8 @@ impl<'a, S: Suite> Reader<'a, S> {
     ///
     /// # Errors
     ///
-    /// As [`Self::elem`] and [`Self::count`].
+    /// As [`Self::elem`] and [`Self::count`]; [`DecodeError::TooLong`] if a
+    /// leaf's byte size overflows.
     pub fn opening(
         &mut self,
         leaf_len: usize,
@@ -314,7 +316,7 @@ impl<'a, S: Suite> Reader<'a, S> {
         let per_leaf = leaf_len
             .checked_add(salt_elems)
             .and_then(|n| n.checked_mul(width))
-            .ok_or(DecodeError::Eof)?;
+            .ok_or(DecodeError::TooLong)?;
         self.room(leaves, per_leaf)?;
         let mut rows = Vec::with_capacity(leaves);
         let mut salts = Vec::with_capacity(if salt_elems > 0 { leaves } else { 0 });
