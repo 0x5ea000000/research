@@ -547,8 +547,9 @@ impl Ctx {
     /// The agreement `1 − δ_0` of one query to the IOPP's input codeword in
     /// `regime` (at multiplicity `m` in proven-JB), FRI's: `(1 + ρ⁺)/2`
     /// (UDR), `(1 + 1/2m)·√ρ` (proven-JB), the random-words `ρ + η`
-    /// (conjectured, `η = ρ·log2(e/ρ)/log2|F|`, DG25 §1.5); `None` where
-    /// FRI's terms are 0 (the low-degree test's precondition fails).
+    /// (conjectured, `η = ρ·log2(e/ρ)/log2|F|`, DG25, ePrint 2025/2010,
+    /// §1.5); `None` where FRI's terms are 0 (the low-degree test's
+    /// precondition fails).
     pub(crate) fn input_alpha(&self, regime: Regime, m: Option<usize>) -> Option<f64> {
         let lt = self.shape.log_trace_length;
         let lb = self.fri.log_blowup;
@@ -622,7 +623,7 @@ impl Ctx {
 
 /// The random-words agreement of one query to a code of rate
 /// `2^{−log_inv_rate}` over a field of `modulus_bits` bits, `ρ + η` with
-/// `η = ρ·log2(e/ρ)/log2|F|` (DG25 §1.5), as `p3-security`'s
+/// `η = ρ·log2(e/ρ)/log2|F|` (DG25, ePrint 2025/2010, §1.5), as `p3-security`'s
 /// `conjectured_error` charges each query.
 pub(crate) fn random_words_alpha(log_inv_rate: usize, modulus_bits: usize) -> f64 {
     let rho = (-(log_inv_rate as f64)).exp2();

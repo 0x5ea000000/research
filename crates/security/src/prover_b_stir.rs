@@ -76,9 +76,9 @@
 //!   admit. Here the list size is 1 (`ε_out_i = 0`), the fold and
 //!   combination terms take the unique-decoding counts, and each query, shift
 //!   or final, takes the random-words error `ρ′ + ρ′·log2(e/ρ′)/log2|F|`
-//!   (DG25 §1.5), `ρ′` the rate of the code it queries: `ρ_{i−1}` for round
-//!   `i`'s shift queries (round 1's is FRI's conjectured query term), `ρ_M`
-//!   for the final ones. The report carries the conjectured label.
+//!   (DG25, ePrint 2025/2010, §1.5), `ρ′` the rate of the code it queries:
+//!   `ρ_{i−1}` for round `i`'s shift queries (round 1's is FRI's conjectured
+//!   query term), `ρ_M` for the final ones. The report carries the conjectured label.
 //!
 //! **Parameter search** ([`tune_stir`]). The out-of-domain samples `s` are
 //! the smallest that make every round pass: `s = 0, 1, 2, …`, and for each a

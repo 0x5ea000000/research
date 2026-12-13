@@ -66,7 +66,7 @@
 //!   committed height) is 0.
 //! - **Query** (site `query`): `α^q`, `α = (1 + ρ⁺)/2` (UDR),
 //!   `(1 + 1/2m)·√ρ` (proven-JB), the random-words `ρ + η` (conjectured,
-//!   DG25 §1.5).
+//!   DG25, ePrint 2025/2010, §1.5).
 //! - **LogUp** (site `lookup`): `L·N_I·(W + 2)/|EF|` (Haböck 2022/1530;
 //!   `p3-security`'s `fingerprint_error`), `N_I = (I − I₀)·|H| + I₀`, `W` the
 //!   widest tuple: B's fingerprint `α_L − (b_i + Σ_j β_L^j·f_{i,j})` is monic

@@ -428,7 +428,8 @@ pub enum Regime {
     /// Proven, Johnson bound at multiplicity `m`, on the field's
     /// [`JbBound`].
     ProvenJb,
-    /// The random-words heuristic (DG25 §1.5): a heuristic, not a proof.
+    /// The random-words heuristic (DG25, ePrint 2025/2010, §1.5): a
+    /// heuristic, not a proof.
     Conjectured,
 }
 
@@ -439,8 +440,8 @@ const JB_GOLDILOCKS_LABEL: &str =
 const JB_KOALABEAR_LABEL: &str = "proven-JB (DKT26 line count, ePrint 2026/2056 preprint, \
      extended to powers-batching curves by a derivation in p3-security, unreviewed; DEEP \
      charged L²)";
-const CONJECTURED_LABEL: &str =
-    "conjectured (random-words heuristic, DG25 §1.5; no known attack, not a proof)";
+const CONJECTURED_LABEL: &str = "conjectured (random-words heuristic, DG25, ePrint 2025/2010, \
+                                  §1.5; no known attack, not a proof)";
 
 impl Regime {
     /// The three regimes, in report order.
