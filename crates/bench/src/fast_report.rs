@@ -50,7 +50,7 @@ pub fn smallest<'a>(
 
 /// The grinding of `r` other than the query proof of work, by site, and
 /// the query proof of work if it is not 16.
-fn grinding_words(r: &Record) -> String {
+pub fn grinding_words(r: &Record) -> String {
     let sites: Vec<(&str, String)> = [
         ("lookup", "g_lookup"),
         ("ood", "g_ood"),

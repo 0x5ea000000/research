@@ -1,23 +1,24 @@
 //! The benchmark matrix of prover A in zero knowledge, and with
-//! `--prover b-fri` that of prover B with FRI: sizes every row with
-//! `pq-security`, proves and measures the feasible ones with both bulk
-//! generators, and appends each to `<out>/<csv>.csv` as it is done (a run
-//! resumes: rows already in the CSV are skipped). The CSV is
-//! `2026-12-10-prover-a-fast` (prover B: `pq_bench::rows_b::CSV_STEM`)
+//! `--prover b-fri` (`--prover b-stir`) that of prover B with FRI (with
+//! STIR): sizes every row with `pq-security`, proves and measures the
+//! feasible ones with both bulk generators, and appends each to
+//! `<out>/<csv>.csv` as it is done (a run resumes: rows already in the CSV
+//! are skipped). The CSV is `2026-12-10-prover-a-fast` (B-FRI:
+//! `pq_bench::rows_b::CSV_STEM`; B-STIR: `pq_bench::rows_stir::STIR_CSV_STEM`)
 //! unless `--csv` names another; the dated earlier CSVs are never written.
 //!
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|b-fri] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
-//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt] \
+//!     [--prover a|b-fri|b-stir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
+//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended] \
 //!     [--keys <row key>,… [--phase <name>]] [--pool-cpus 0-15|all] [--one-cpus 0-15|all] [--pool-only] \
 //!     [--child-timeout 1800] [--dry-run]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|b-fri] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3]
+//!     [--prover a|b-fri|b-stir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     --repin <csv> [--dry-run]
-//! cargo run --release -p pq-bench --bin matrix -- --markdown [--csv <stem>] [--before <csv>] \
-//!     [--out docs/benchmarks]
+//! cargo run --release -p pq-bench --bin matrix -- [--prover a|b-fri|b-stir] --markdown [--csv <stem>] \
+//!     [--before <csv>] [--fri-recheck <csv>] [--out docs/benchmarks]
 //! ```
 //!
 //! - Every proven row is measured with each bulk generator of prover A
@@ -114,6 +115,21 @@
 //!   `--keys` or `--wallet` its pass CSV is `target/pq-bench/b-fri-<phase>.csv`,
 //!   and `--markdown` prints its document's tables (`pq_bench::report_b`),
 //!   next to prover A's committed CSV. `--repin` is prover A's only.
+//! - `--prover b-stir` runs prover B's sections with STIR
+//!   (`pq_bench::spec::Section::STIR`: main, PoQ, baseline and grinding by
+//!   `pq_bench::rows_b` at STIR's main shape; the STIR shape sweep, the model
+//!   check, the extended sweep and its frontier by `pq_bench::rows_stir`)
+//!   into its own CSV, each phase tagged `b-stir <section>`; with `--keys`
+//!   or `--wallet` its pass CSV is `target/pq-bench/b-stir-<phase>.csv`.
+//!   `--dry-run` prints the rows per section and the calibration's row keys
+//!   (`rows_stir::calibration_keys`), for `--keys <those> --phase
+//!   calibration`. `--markdown` prints its document's tables
+//!   (`pq_bench::report_stir`) next to prover A's and B-FRI's committed CSVs;
+//!   `--fri-recheck <csv>` (a re-measurement of B-FRI's headline rows by
+//!   `--prover b-fri --keys …`) gives B-FRI's prove times in the headline
+//!   tables, and the document says so.
+//! - `--dry-run` (every prover) also prints, per phase, the rows the run
+//!   builds: proven (feasible or baseline) and not.
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -125,9 +141,10 @@ use std::process::Command;
 
 use pq_bench::cpus::{cpus_string, parse_cpus, performance_cores, pin_to};
 use pq_bench::fast_report;
-use pq_bench::progress::{Done, Progress};
+use pq_bench::progress::{Done, Progress, phase_label};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_b::{self, BInstances, BRow};
+use pq_bench::rows_stir;
 use pq_bench::spec::Prover;
 use pq_bench::table::{self, GeneratorRun, Record};
 use pq_bench::{Instances, MatrixRow, Measured, Row, Section, Spec, measure};
@@ -141,7 +158,8 @@ const AIR_OPT_STEM: &str = "2026-12-09-prover-a-air-opt";
 const FAST_STEM: &str = "2026-12-10-prover-a-fast";
 
 struct Args {
-    /// `--prover`: A (default) or B with FRI (`b-fri`).
+    /// `--prover`: A (default), B with FRI (`b-fri`) or B with STIR
+    /// (`b-stir`).
     prover: Prover,
     out: PathBuf,
     csv: String,
@@ -169,6 +187,9 @@ struct Args {
     repin: Option<PathBuf>,
     /// `--before <csv>`: the CSV before the re-pin, for `--markdown`.
     before: Option<PathBuf>,
+    /// `--fri-recheck <csv>`: B-FRI's headline rows measured again, for
+    /// B-STIR's `--markdown`.
+    fri_recheck: Option<PathBuf>,
     child: Option<String>,
     rng: BulkRng,
     pin: Option<Vec<usize>>,
@@ -199,6 +220,7 @@ fn args() -> Args {
         markdown: false,
         repin: None,
         before: None,
+        fri_recheck: None,
         child: None,
         rng: BulkRng::CounterPoseidon2,
         pin: None,
@@ -257,6 +279,7 @@ fn args() -> Args {
             "--markdown" => a.markdown = true,
             "--repin" => a.repin = Some(PathBuf::from(value())),
             "--before" => a.before = Some(PathBuf::from(value())),
+            "--fri-recheck" => a.fri_recheck = Some(PathBuf::from(value())),
             "--child" => a.child = Some(value()),
             "--rng" => {
                 let v = value();
@@ -270,18 +293,29 @@ fn args() -> Args {
             _ => panic!(
                 "unknown flag {flag} (--prover, --out, --csv, --query-pow, --max-grinding, --reps, \
                  --sections, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
-                 --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, --repin, \
-                 --progress)"
+                 --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, \
+                 --fri-recheck, --repin, --progress)"
             ),
         }
     }
-    if a.prover == Prover::BFri {
-        if !a.csv_set {
-            a.csv = rows_b::CSV_STEM.to_string();
+    match a.prover {
+        Prover::BFri => {
+            if !a.csv_set {
+                a.csv = rows_b::CSV_STEM.to_string();
+            }
+            if !a.sections_set {
+                a.sections = B_SECTIONS.into_iter().collect();
+            }
         }
-        if !a.sections_set {
-            a.sections = B_SECTIONS.into_iter().collect();
+        Prover::BStir => {
+            if !a.csv_set {
+                a.csv = rows_stir::STIR_CSV_STEM.to_string();
+            }
+            if !a.sections_set {
+                a.sections = Section::STIR.into_iter().collect();
+            }
         }
+        Prover::A => {}
     }
     a
 }
@@ -295,16 +329,6 @@ const B_SECTIONS: [Section; 6] = [
     Section::FriShape,
     Section::FriExtended,
 ];
-
-/// The progress log's name of phase `phase` of `prover`'s run: prover B's
-/// phases are tagged `b-fri <phase>`.
-fn phase_name(prover: Prover, phase: &str) -> String {
-    match prover {
-        Prover::A => phase.to_string(),
-        Prover::BFri if phase.starts_with("b-fri") => phase.to_string(),
-        Prover::BFri => format!("b-fri {phase}"),
-    }
-}
 
 fn main() {
     let mut a = args();
@@ -346,7 +370,7 @@ fn main() {
     let csv = if a.wallet || (!a.keys.is_empty() && !a.csv_set) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../target/pq-bench/{}.csv",
-            phase_name(a.prover, &a.phase).replace(' ', "-")
+            phase_label(a.prover, &a.phase).replace(' ', "-")
         ))
     } else {
         a.out.join(format!("{}.csv", a.csv))
@@ -387,14 +411,15 @@ fn main() {
                 .map_or("pool".to_string(), |c| format!("{}t", c.len())),
         );
     }
-    if a.prover == Prover::BFri {
+    if a.prover.is_b() {
         let instances = BInstances::build();
         let eval = |spec: &Spec| -> BRow {
             assert_eq!(
                 spec.prover,
-                Prover::BFri,
-                "{}: not a prover-B key",
-                spec.key()
+                a.prover,
+                "{}: not a key of {}",
+                spec.key(),
+                a.prover.name()
             );
             rows_b::evaluate(spec, instances.get(spec.suite_ext, spec.statement))
         };
@@ -404,7 +429,20 @@ fn main() {
             keys(&a, &mut run, &eval);
         } else {
             assert!(a.repin.is_none(), "--repin re-pins prover A's CSV only");
-            run_sets(&mut run, row_sets_b(&a, &instances));
+            let sets = row_sets_b(&a, &instances);
+            if run.dry_run && a.prover == Prover::BStir {
+                let built: Vec<&BRow> = sets
+                    .iter()
+                    .flat_map(|(_, set)| built_rows(set, &run.records))
+                    .collect();
+                let keys = rows_stir::calibration_keys(&built);
+                println!(
+                    "calibration ({} rows): --keys {} --phase calibration",
+                    keys.len(),
+                    keys.join(",")
+                );
+            }
+            run_sets(&mut run, sets);
         }
         return;
     }
@@ -437,12 +475,32 @@ fn keys<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
         .map(|key| eval(&Spec::from_key(key).unwrap_or_else(|| panic!("a row key: {key}"))))
         .collect();
     run.progress.run_total(rows.len());
-    run.all(&phase_name(a.prover, &a.phase), &rows);
+    run.all(&phase_label(a.prover, &a.phase), &rows);
     eprintln!("done: {}", run.csv.display());
 }
 
-/// Every phase of `sets`, in order.
+/// Every phase of `sets`, in order; a dry run first prints each phase's
+/// rows (those the run builds: the proven ones, feasible or baseline, and
+/// the others).
 fn run_sets<R: MatrixRow>(run: &mut Runner, sets: Vec<(String, Set<R>)>) {
+    if run.dry_run {
+        println!("| phase | rows | proven | not proven |");
+        println!("|---|---:|---:|---:|");
+        let mut total = [0; 3];
+        for (phase, set) in &sets {
+            let rows = built_rows(set, &run.records);
+            let proven = rows.iter().filter(|r| r.status().is_proven()).count();
+            let counts = [rows.len(), proven, rows.len() - proven];
+            println!(
+                "| {phase} | {} | {} | {} |",
+                counts[0], counts[1], counts[2]
+            );
+            for (t, c) in total.iter_mut().zip(counts) {
+                *t += c;
+            }
+        }
+        println!("| total | {} | {} | {} |", total[0], total[1], total[2]);
+    }
     let total = sets.iter().map(|(_, set)| set.len()).sum();
     run.progress.run_total(total);
     let pending: usize = sets
@@ -459,23 +517,20 @@ fn run_sets<R: MatrixRow>(run: &mut Runner, sets: Vec<(String, Set<R>)>) {
     eprintln!("done: {}", run.csv.display());
 }
 
-/// Prover B's phases, in order, for the sections of `a` (`rows_b`), each
-/// tagged `b-fri <section>`.
+/// Prover B's phases, in order, for the candidate and the sections of `a`
+/// (`rows_b`, and STIR's own sweeps `rows_stir`), each tagged by the
+/// candidate (`b-fri main`, `b-stir main`).
 fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
+    let prover = a.prover;
     let has = |s: Section| a.sections.contains(&s);
-    let main = rows_b::main_rows(instances, a.query_pow, a.max_grinding);
+    let main = rows_b::main_rows(instances, prover, a.query_pow, a.max_grinding);
     // The other sections are built on the main table's budgets, as A's.
     let main16 = if (a.query_pow, a.max_grinding) == (QUERY_POW, MAX_GRINDING) {
         main.clone()
     } else {
-        rows_b::main_rows(instances, QUERY_POW, MAX_GRINDING)
+        rows_b::main_rows(instances, prover, QUERY_POW, MAX_GRINDING)
     };
-    let cells = if has(Section::FriShape) || has(Section::FriExtended) {
-        rows_b::fri_cells(instances, &main16)
-    } else {
-        Vec::new()
-    };
-    let tag = |s: Section| phase_name(Prover::BFri, s.name());
+    let tag = |s: Section| phase_label(prover, s.name());
     let ranked = |cells: &[rows_b::BFriCell]| -> Vec<Vec<BRow>> {
         cells.iter().map(|c| c.ranked.clone()).collect()
     };
@@ -484,12 +539,15 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
         sets.push((tag(Section::Main), Set::All(main.clone())));
     }
     if has(Section::Poq) {
-        sets.push((tag(Section::Poq), Set::All(rows_b::poq_rows(instances))));
+        sets.push((
+            tag(Section::Poq),
+            Set::All(rows_b::poq_rows(instances, prover)),
+        ));
     }
     if has(Section::Baseline) {
         sets.push((
             tag(Section::Baseline),
-            Set::All(rows_b::baseline_rows(instances)),
+            Set::All(rows_b::baseline_rows(instances, prover)),
         ));
     }
     if has(Section::Grinding) {
@@ -498,6 +556,36 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
             Set::All(rows_b::grinding_rows(instances, &main16)),
         ));
     }
+    if prover == Prover::BStir {
+        let cells = if has(Section::StirShape) || has(Section::StirExtended) {
+            rows_stir::stir_cells(instances, &main16)
+        } else {
+            Vec::new()
+        };
+        if has(Section::StirShape) {
+            sets.push((tag(Section::StirShape), Set::Top(ranked(&cells))));
+        }
+        if has(Section::ModelCheck) {
+            sets.push((
+                tag(Section::ModelCheck),
+                Set::All(rows_stir::model_check_rows(instances)),
+            ));
+        }
+        if has(Section::StirExtended) {
+            let extended = rows_stir::stir_extended_cells(instances, &main16, &cells);
+            sets.push((tag(Section::StirExtended), Set::Top(ranked(&extended))));
+            // The frontier within A's search range (rows of the extended
+            // section; a shape already among a cell's top ones is resumed).
+            let frontier: Vec<BRow> = extended.iter().flat_map(|c| c.frontier.clone()).collect();
+            sets.push((phase_label(prover, "frontier"), Set::All(frontier)));
+        }
+        return sets;
+    }
+    let cells = if has(Section::FriShape) || has(Section::FriExtended) {
+        rows_b::fri_cells(instances, &main16)
+    } else {
+        Vec::new()
+    };
     if has(Section::FriShape) {
         sets.push((tag(Section::FriShape), Set::Top(ranked(&cells))));
     }
@@ -507,7 +595,7 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
         // The frontier within A's search range (rows of the extended
         // section; a shape already among a cell's top ones is resumed).
         let frontier: Vec<BRow> = extended.iter().flat_map(|c| c.frontier.clone()).collect();
-        sets.push((phase_name(Prover::BFri, "frontier"), Set::All(frontier)));
+        sets.push((phase_label(prover, "frontier"), Set::All(frontier)));
     }
     sets
 }
@@ -897,7 +985,7 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
     run.progress.run_total(rows.len());
     run.progress
         .run_pending(pending_rows(&Set::All(rows.clone()), &run.records));
-    run.all(&phase_name(a.prover, &a.phase), &rows);
+    run.all(&phase_label(a.prover, &a.phase), &rows);
     let pass = table::read(&run.csv).expect("read the pass's CSV");
     let merged = table::merge_wallet(&mut records, &pass, a.skip_over_budget);
     table::write(&main_csv, &records).expect("rewrite the CSV");
@@ -909,17 +997,41 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
 
 /// The tables of the document of `--csv` (module documentation): the
 /// 2026-12-10 document's by default, the AIR-version-1 document's with
-/// `--csv 2026-12-09-prover-a-matrix`.
+/// `--csv 2026-12-09-prover-a-matrix`, B-FRI's and B-STIR's with their
+/// `--prover`.
 fn markdown(a: &Args) {
+    let committed = |stem: &str| {
+        table::read(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../docs/benchmarks/{stem}.csv")),
+        )
+        .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
+    };
+    if a.prover == Prover::BStir {
+        let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
+        // Prover A's and B-FRI's committed CSVs, whatever `--out` is.
+        let recheck = a
+            .fri_recheck
+            .as_ref()
+            .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
+        print!(
+            "{}",
+            pq_bench::report_stir::markdown_with(
+                &records,
+                &committed(FAST_STEM),
+                &committed(rows_b::CSV_STEM),
+                recheck.as_deref(),
+            )
+        );
+        return;
+    }
     if a.prover == Prover::BFri {
         let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
         // Prover A's committed CSV, whatever `--out` is.
-        let a_records = table::read(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("../../docs/benchmarks/{FAST_STEM}.csv")),
-        )
-        .expect("read prover A's CSV");
-        print!("{}", pq_bench::report_b::markdown(&records, &a_records));
+        print!(
+            "{}",
+            pq_bench::report_b::markdown(&records, &committed(FAST_STEM))
+        );
         return;
     }
     if a.csv == MATRIX_STEM {
@@ -1297,7 +1409,7 @@ fn output_within(
 /// generator `bulk`; prints the result as one JSON line.
 fn child(key: &str, reps: usize, bulk: BulkRng) {
     let spec = Spec::from_key(key).unwrap_or_else(|| panic!("a row key: {key}"));
-    if spec.prover == Prover::BFri {
+    if spec.prover.is_b() {
         let instance = rows_b::instance_of(spec.suite_ext, spec.statement);
         let row = rows_b::evaluate(&spec, &instance);
         let result = if row.status.is_proven() {

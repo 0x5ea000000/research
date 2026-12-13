@@ -73,16 +73,21 @@ pub struct Breakdown {
     pub input_merkle: f64,
     /// Digests in those multi-proofs.
     pub input_digests: f64,
-    /// The FRI layer commitments.
+    /// The FRI layer commitments (prover B with STIR: its round trees'
+    /// caps).
     pub fri_commits: f64,
-    /// The FRI sibling values, every query and layer.
+    /// The FRI sibling values, every query and layer (STIR: the opened
+    /// round-tree leaves).
     pub fri_siblings: f64,
-    /// The FRI layers' salts.
+    /// The FRI layers' salts (STIR: the round trees').
     pub fri_salts: f64,
-    /// The FRI layers' pruned Merkle multi-proofs.
+    /// The FRI layers' pruned Merkle multi-proofs (STIR: the round trees').
     pub fri_merkle: f64,
     /// Digests in those multi-proofs.
     pub fri_digests: f64,
+    /// STIR's out-of-domain replies, every round (0 for A and FRI).
+    #[serde(default)]
+    pub iopp_ood: f64,
     /// The final polynomial.
     pub final_poly: f64,
     /// The proof-of-work witnesses.
@@ -105,6 +110,7 @@ impl Breakdown {
             + self.fri_siblings
             + self.fri_salts
             + self.fri_merkle
+            + self.iopp_ood
             + self.final_poly
             + self.pow
     }
@@ -127,6 +133,7 @@ impl Breakdown {
             m.fri_salts += p.fri_salts / n;
             m.fri_merkle += p.fri_merkle / n;
             m.fri_digests += p.fri_digests / n;
+            m.iopp_ood += p.iopp_ood / n;
             m.final_poly += p.final_poly / n;
             m.pow += p.pow / n;
             m.other += p.other / n;

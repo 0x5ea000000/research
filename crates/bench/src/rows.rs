@@ -446,6 +446,7 @@ pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
                         prover: Prover::A,
                         batching: Batching::Powers,
                         coset_leaves: false,
+                        log_first_folding: 0,
                     });
                 }
             }
@@ -531,6 +532,7 @@ pub fn baseline_rows(instances: &Instances) -> Vec<Row> {
                 prover: Prover::A,
                 batching: Batching::Powers,
                 coset_leaves: false,
+                log_first_folding: 0,
             });
         }
     }
@@ -601,6 +603,7 @@ pub fn model_check_rows(instances: &Instances) -> Vec<Row> {
                 prover: Prover::A,
                 batching: Batching::Powers,
                 coset_leaves: false,
+                log_first_folding: 0,
             });
         }
     }
@@ -720,6 +723,7 @@ pub fn fri_extended_cells(instances: &Instances, main: &[Row], cells: &[FriCell]
                     prover: Prover::A,
                     batching: Batching::Powers,
                     coset_leaves: false,
+                    log_first_folding: 0,
                 };
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
@@ -817,6 +821,7 @@ pub fn air_opt_rows(instances: &Instances, v1: &[crate::table::Record]) -> Vec<R
             prover: Prover::A,
             batching: Batching::Powers,
             coset_leaves: false,
+            log_first_folding: 0,
         });
     }
     specs.sort();

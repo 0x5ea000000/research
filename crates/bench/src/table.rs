@@ -141,11 +141,48 @@ pub static B_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLo
     cols
 });
 
-/// The columns of a record of `key`: [`B_COLUMNS`] for prover B's keys,
-/// [`COLUMNS`] otherwise.
+/// The byte-breakdown parts of an IOPP: prover A's and B-FRI's CSVs name
+/// them `b_fri_<part>`, B-STIR's `b_iopp_<part>`; [`Record::get`] reads a
+/// `b_iopp_<part>` absent from a record as its `b_fri_<part>`, so B-FRI's
+/// CSV is read by the new names and never rewritten.
+pub const IOPP_PARTS: [&str; 5] = ["commits", "siblings", "salts", "merkle", "digests"];
+
+/// Prover B's columns with STIR: [`B_COLUMNS`] with STIR's first fold after
+/// `log_arity` (STIR's later folds), its out-of-domain samples `s`, its
+/// query counts `t_1/…/t_M` (`queries` is `t_0`) and its proven-JB round
+/// multiplicities `m_1/…/m_M` after `queries`, the IOPP's breakdown columns
+/// named `b_iopp_<part>` ([`IOPP_PARTS`]), and the out-of-domain replies'
+/// bytes (`b_iopp_ood`).
+pub static STIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let mut cols: Vec<&'static str> = B_COLUMNS
+        .iter()
+        .map(|c| match *c {
+            "b_fri_commits" => "b_iopp_commits",
+            "b_fri_siblings" => "b_iopp_siblings",
+            "b_fri_salts" => "b_iopp_salts",
+            "b_fri_merkle" => "b_iopp_merkle",
+            "b_fri_digests" => "b_iopp_digests",
+            c => c,
+        })
+        .collect();
+    let after =
+        |cols: &Vec<&str>, c: &str| cols.iter().position(|x| *x == c).expect("a column") + 1;
+    let at = after(&cols, "log_arity");
+    cols.insert(at, "log_first_folding");
+    let at = after(&cols, "queries");
+    cols.splice(at..at, ["ood_samples", "round_queries", "round_m"]);
+    let at = after(&cols, "b_iopp_digests");
+    cols.insert(at, "b_iopp_ood");
+    cols
+});
+
+/// The columns of a record of `key`: [`B_COLUMNS`] for B-FRI's keys,
+/// [`STIR_COLUMNS`] for B-STIR's, [`COLUMNS`] otherwise.
 pub fn columns_for(key: &str) -> &'static [&'static str] {
     if key.starts_with("b-fri|") {
         &B_COLUMNS
+    } else if key.starts_with("b-stir|") {
+        &STIR_COLUMNS
     } else {
         COLUMNS
     }
@@ -182,12 +219,23 @@ pub fn jb_bound_name(bound: JbBound) -> &'static str {
 pub struct Record(Vec<(String, String)>);
 
 impl Record {
-    /// The value of `column` (empty if absent).
+    /// The value of `column` (empty if absent). A `b_iopp_<part>` column
+    /// absent from the record is read as its `b_fri_<part>` ([`IOPP_PARTS`]).
     pub fn get(&self, column: &str) -> String {
-        self.0
-            .iter()
-            .find(|(c, _)| c == column)
-            .map(|(_, v)| v.clone())
+        let find = |column: &str| {
+            self.0
+                .iter()
+                .find(|(c, _)| c == column)
+                .map(|(_, v)| v.clone())
+        };
+        find(column)
+            .or_else(|| {
+                let part = column.strip_prefix("b_iopp_")?;
+                IOPP_PARTS
+                    .contains(&part)
+                    .then(|| find(&format!("b_fri_{part}")))
+                    .flatten()
+            })
             .unwrap_or_default()
     }
 
@@ -282,6 +330,9 @@ pub struct RowView<'a> {
     pub reports: &'a [pq_security::Report],
     /// The size model's expected bytes and sibling digests.
     pub model: Option<(f64, f64)>,
+    /// The IOPP's own calculator columns (STIR's `ood_samples`,
+    /// `round_queries`, `round_m`), by name; empty for A and FRI.
+    pub iopp: Vec<(&'static str, String)>,
 }
 
 /// The record of `row`, measured by a one-thread child (`one`) and a
@@ -295,6 +346,7 @@ pub fn record(row: &Row, one: Option<&Measured>, pool: Option<&Measured>) -> Rec
             figures: row.figures(),
             reports: &row.reports,
             model: row.model.map(|m| (m.total(), m.merkle_digests)),
+            iopp: Vec::new(),
         },
         one,
         pool,
@@ -302,7 +354,8 @@ pub fn record(row: &Row, one: Option<&Measured>, pool: Option<&Measured>) -> Rec
 }
 
 /// The record of a row read through `v` ([`record`]); prover B's rows also
-/// get their batching and input coset leaves.
+/// get their batching and input coset leaves, STIR's its first fold and its
+/// own columns ([`RowView::iopp`]).
 pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured>) -> Record {
     let s = v.spec;
     let mut r = Record::default();
@@ -318,9 +371,12 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
     r.set("cap", s.cap.to_string());
     r.set("query_pow_budget", s.query_pow.to_string());
     r.set("max_grinding", s.max_grinding.to_string());
-    if s.prover == crate::spec::Prover::BFri {
+    if s.prover.is_b() {
         r.set("batching", crate::spec::batching_name(s.batching));
         r.set("coset_leaves", s.coset_leaves.to_string());
+    }
+    if s.prover == crate::spec::Prover::BStir {
+        r.set("log_first_folding", s.log_first_folding.to_string());
     }
     r.set("status", v.status.name());
     r.set("reason", v.status.reason());
@@ -346,6 +402,9 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         r.set("log2_leaves", f2(f.log2_leaves));
         r.set("salts_ok", f.salts_ok.to_string());
         r.set("budget_ok", f.budget_ok.to_string());
+    }
+    for (c, value) in &v.iopp {
+        r.set(c, value.clone());
     }
     r.set("calculator", CALCULATOR);
     if v.reports.len() == 3 {
@@ -426,7 +485,7 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         // Prover B's restarts are not visible from its public prove path.
         r.set(
             "retries",
-            if s.prover == crate::spec::Prover::BFri {
+            if s.prover.is_b() {
                 String::new()
             } else {
                 proofs
@@ -441,7 +500,7 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
             measured.iter().all(|m| m.fresh_key_ok).to_string(),
         );
         let b = Breakdown::mean(&proofs.iter().map(|p| p.breakdown).collect::<Vec<_>>());
-        set_breakdown(&mut r, &b);
+        set_breakdown(&mut r, &b, s.prover == crate::spec::Prover::BStir);
     }
     r
 }
@@ -498,7 +557,9 @@ pub fn record_generators<R: crate::MatrixRow>(row: &R, runs: &[GeneratorRun]) ->
     r
 }
 
-fn set_breakdown(r: &mut Record, b: &Breakdown) {
+/// Sets the breakdown columns of `b`; the IOPP's as `b_iopp_<part>` with the
+/// out-of-domain replies when `stir`, as `b_fri_<part>` otherwise.
+fn set_breakdown(r: &mut Record, b: &Breakdown, stir: bool) {
     let f0 = |x: f64| format!("{x:.0}");
     r.set("b_commitments", f0(b.commitments));
     for (i, name) in [
@@ -514,11 +575,15 @@ fn set_breakdown(r: &mut Record, b: &Breakdown) {
     r.set("b_input_salts", f0(b.input_salts));
     r.set("b_input_merkle", f0(b.input_merkle));
     r.set("b_input_digests", format!("{:.1}", b.input_digests));
-    r.set("b_fri_commits", f0(b.fri_commits));
-    r.set("b_fri_siblings", f0(b.fri_siblings));
-    r.set("b_fri_salts", f0(b.fri_salts));
-    r.set("b_fri_merkle", f0(b.fri_merkle));
-    r.set("b_fri_digests", format!("{:.1}", b.fri_digests));
+    let iopp = if stir { "b_iopp" } else { "b_fri" };
+    r.set(&format!("{iopp}_commits"), f0(b.fri_commits));
+    r.set(&format!("{iopp}_siblings"), f0(b.fri_siblings));
+    r.set(&format!("{iopp}_salts"), f0(b.fri_salts));
+    r.set(&format!("{iopp}_merkle"), f0(b.fri_merkle));
+    r.set(&format!("{iopp}_digests"), format!("{:.1}", b.fri_digests));
+    if stir {
+        r.set("b_iopp_ood", f0(b.iopp_ood));
+    }
     r.set("b_final_poly", f0(b.final_poly));
     r.set("b_pow", f0(b.pow));
     r.set("b_other", f0(b.other));
@@ -695,11 +760,12 @@ pub fn keys(records: &[Record]) -> BTreeSet<String> {
 /// Copies the measurement of `from` (the same statement, suite, extension
 /// and parameters, measured under another key) into `to`.
 pub fn copy_measurement(to: &mut Record, from: &Record) {
-    let first = COLUMNS
+    let columns = columns_for(&to.get("key"));
+    let first = columns
         .iter()
         .position(|c| *c == FIRST_MEASURED)
         .expect("a measurement column");
-    for c in &COLUMNS[first..] {
+    for c in &columns[first..] {
         to.set(c, from.get(c));
     }
     if let (Some(model), Some(mean)) = (to.num("model_bytes"), to.num("bytes_mean")) {

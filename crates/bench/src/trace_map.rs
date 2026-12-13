@@ -162,6 +162,7 @@ pub fn smallest_bytes(
                 prover: Prover::A,
                 batching: Batching::Powers,
                 coset_leaves: false,
+                log_first_folding: 0,
             };
             let row = evaluate(&spec, instance);
             let (Status::Feasible, Some(model), Some(fri)) = (&row.status, row.model, row.fri)

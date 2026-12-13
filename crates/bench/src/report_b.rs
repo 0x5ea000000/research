@@ -26,22 +26,22 @@ const SUITES: [(&str, &str); 8] = [
     ("kb-rpo", "KB8"),
 ];
 
-fn measured(r: &Record) -> bool {
+pub(crate) fn measured(r: &Record) -> bool {
     r.get("status") == "feasible" && !r.get("bytes_mean").is_empty()
 }
 
-fn bytes(r: &Record) -> f64 {
+pub(crate) fn bytes(r: &Record) -> f64 {
     r.num("bytes_mean").unwrap_or(f64::NAN)
 }
 
-fn pow2(r: &Record, c: &str) -> String {
+pub(crate) fn pow2(r: &Record, c: &str) -> String {
     r.get(c)
         .parse::<u32>()
         .map_or("?".into(), |x| (1u64 << x).to_string())
 }
 
 /// A Markdown table; the columns of `numeric` right-aligned.
-fn md(head: &[&str], numeric: &[usize], rows: &[Vec<String>]) -> String {
+pub(crate) fn md(head: &[&str], numeric: &[usize], rows: &[Vec<String>]) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "| {} |", head.join(" | "));
     let _ = writeln!(
@@ -90,7 +90,7 @@ fn short(r: &Record) -> String {
 }
 
 /// `b / a` as a ratio with two decimals.
-fn ratio(b: f64, a: f64) -> String {
+pub(crate) fn ratio(b: f64, a: f64) -> String {
     if b.is_finite() && a.is_finite() && a > 0.0 {
         format!("{:.2}", b / a)
     } else {
@@ -98,17 +98,17 @@ fn ratio(b: f64, a: f64) -> String {
     }
 }
 
-fn within(r: &Record) -> bool {
+pub(crate) fn within(r: &Record) -> bool {
     r.get("within_budget") == "true"
 }
 
-fn any(_: &Record) -> bool {
+pub(crate) fn any(_: &Record) -> bool {
     true
 }
 
 /// Within prover A's search range: blowup and final length at most 128
 /// (A's extended sweep's edge).
-fn in_a_range(r: &Record) -> bool {
+pub(crate) fn in_a_range(r: &Record) -> bool {
     r.num("log_blowup").is_some_and(|x| x <= 7.0) && r.num("log_final").is_some_and(|x| x <= 7.0)
 }
 
@@ -253,18 +253,18 @@ pub fn per_cell(b: &[Record], a: &[Record]) -> String {
 }
 
 /// The records of `section`.
-fn section<'a>(records: &'a [Record], name: &str) -> Vec<&'a Record> {
+pub(crate) fn section<'a>(records: &'a [Record], name: &str) -> Vec<&'a Record> {
     records
         .iter()
         .filter(|r| r.get("section") == name)
         .collect()
 }
 
-fn ms(r: &Record, c: &str) -> String {
+pub(crate) fn ms(r: &Record, c: &str) -> String {
     r.num(c).map_or("—".into(), group)
 }
 
-fn grinding(r: &Record) -> String {
+pub(crate) fn grinding(r: &Record) -> String {
     format!(
         "{}/{}/{}/{}/{}",
         r.get("g_lookup"),
@@ -275,7 +275,7 @@ fn grinding(r: &Record) -> String {
     )
 }
 
-fn budget(r: &Record) -> String {
+pub(crate) fn budget(r: &Record) -> String {
     match r.get("within_budget").as_str() {
         "true" => "yes".into(),
         "false" => "no".into(),

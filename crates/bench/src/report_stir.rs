@@ -1,0 +1,634 @@
+//! Prover B's STIR document tables (`matrix --prover b-stir --markdown`),
+//! from its CSV and the committed CSVs of prover A
+//! (`2026-12-10-prover-a-fast.csv`) and of prover B with FRI
+//! (`2026-12-11-prover-b-fri.csv`), read, never re-run.
+//!
+//! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
+//! of a CSV, feasible and measured rows only, as prover B's FRI document
+//! ([`crate::report_b`]). Every headline row shows the three provers' cells
+//! side by side with STIR's bytes over A's and over B-FRI's. The tables
+//! state figures; none ranks the candidates.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use crate::fast_report::{configuration, grinding_words, smallest, times};
+use crate::report::{ext_label, group};
+use crate::report_b::{
+    any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
+    section, within,
+};
+use crate::table::{self, Record};
+
+const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
+const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
+const SUITES: [(&str, &str); 8] = [
+    ("gl-p2", "GL3"),
+    ("gl-p2", "GL5"),
+    ("gl-rpo", "GL3"),
+    ("gl-rpo", "GL5"),
+    ("kb-p2", "KB5"),
+    ("kb-p2", "KB8"),
+    ("kb-rpo", "KB5"),
+    ("kb-rpo", "KB8"),
+];
+
+/// The prove-time columns a B-FRI re-measurement overrides
+/// ([`apply_fri_recheck`]).
+const RECHECK_POOL: [&str; 7] = [
+    "prove_ms_1t",
+    "prove_ms_pool",
+    "fast_rng",
+    "prove_ms_1t_ctr",
+    "prove_ms_pool_ctr",
+    "prove_ms_1t_chacha",
+    "prove_ms_pool_chacha",
+];
+
+/// The four-thread columns it overrides when it has four-thread times.
+const RECHECK_4T: [&str; 5] = [
+    "prove_ms_4t",
+    "prove_ms_4t_ctr",
+    "prove_ms_4t_chacha",
+    "fast_rng_4t",
+    "within_budget",
+];
+
+/// B-FRI's records with the prove times of a re-measurement of some of
+/// them (`recheck`, matched by key; `matrix --prover b-fri --keys …`): its
+/// one-thread and pool times and generators, and, where it has four-thread
+/// times, those and their budget verdict. Bytes and every calculator column
+/// stay the committed CSV's. The records and how many were overridden.
+pub fn apply_fri_recheck(fri: &[Record], recheck: &[Record]) -> (Vec<Record>, usize) {
+    let mut n = 0;
+    let out = fri
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            let again = recheck
+                .iter()
+                .find(|x| x.get("key") == r.get("key") && !x.get("prove_ms_pool").is_empty());
+            if let Some(again) = again {
+                n += 1;
+                for c in RECHECK_POOL {
+                    r.set(c, again.get(c));
+                }
+                if !again.get("prove_ms_4t").is_empty() {
+                    for c in RECHECK_4T {
+                        r.set(c, again.get(c));
+                    }
+                }
+            }
+            r
+        })
+        .collect();
+    (out, n)
+}
+
+/// `t_0/t_1/…/t_M` of a STIR record.
+fn queries(r: &Record) -> String {
+    match r.get("round_queries") {
+        t if t.is_empty() => r.get("queries"),
+        t => format!("{}/{t}", r.get("queries")),
+    }
+}
+
+/// A STIR configuration in words: suite and extension, rate, first and
+/// later folds, final polynomial, cap, the query counts `t_0/…/t_M`, the
+/// out-of-domain samples, grinding (the commit site grinds once per fold);
+/// with the BCIKS20 level next to a KoalaBear proven-JB row and the
+/// batching when it is the powers of one challenge.
+pub fn stir_configuration(r: &Record) -> String {
+    let mut s = format!(
+        "{} {}, ρ = 1/{}, folds {} then {}, final {}, cap {}, queries {}, s = {}{}",
+        r.get("suite"),
+        ext_label(&r.get("ext")),
+        pow2(r, "log_blowup"),
+        pow2(r, "log_first_folding"),
+        pow2(r, "log_arity"),
+        pow2(r, "log_final"),
+        r.get("cap"),
+        queries(r),
+        r.get("ood_samples"),
+        grinding_words(r).replace("per round", "per fold"),
+    );
+    if !r.get("bciks20_bits").is_empty() && r.get("regime") == "proven-JB" {
+        let _ = write!(s, " (BCIKS20: {} bits)", r.get("bciks20_bits"));
+    }
+    if r.get("batching") == "powers" {
+        s += "; powers batching";
+    }
+    s
+}
+
+/// A compact STIR configuration: `ρ`, folds, final, cap, queries, `s`.
+fn short(r: &Record) -> String {
+    format!(
+        "ρ 1/{}, k {}/{} f{} c{}, t {}, s {}",
+        pow2(r, "log_blowup"),
+        pow2(r, "log_first_folding"),
+        pow2(r, "log_arity"),
+        pow2(r, "log_final"),
+        r.get("cap"),
+        queries(r),
+        r.get("ood_samples"),
+    )
+}
+
+/// The header: the zero-knowledge basis, the soundness accounting, the
+/// conjectured regime's derivation, the machine, the budget and the sources
+/// of A's and B-FRI's figures (`rechecked`: B-FRI's rows whose prove times
+/// come from a re-measurement).
+pub fn header(rechecked: Option<usize>) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "- **Zero knowledge.** Every proof is a zero-knowledge proof of prover B with STIR (ePrint 2024/390) as its low-degree test: zero knowledge by our own combination (HAK, ePrint 2024/1037, with Aurora's masking codeword, ePrint 2018/828), proof owed. Every leaf of every private tree is salted, STIR's round trees included."
+    );
+    let _ = writeln!(
+        s,
+        "- **Soundness.** Every row is sized to 128 classical bits by prover B's calculator: calculator v2's composed levels (the algebraic terms with the additive hash term, capped at 128, never rounded up), STIR's terms round by round (ePrint 2024/390, Lemma 5.4), each proof-of-work site credited exactly. Proven-UDR and proven-JB are proven bounds; the conjectured regime is not."
+    );
+    let _ = writeln!(
+        s,
+        "- **Conjectured regime.** STIR's own conjectured setting rests on its Conjecture 5.6, a capacity-type list and proximity conjecture this calculator does not admit. The conjectured rows take instead a random-words analogue of Lemma 5.4, derived by us and not STIR's: the list size is 1, so the out-of-domain term vanishes; the fold and combination terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (DG25 §1.5), ρ′ the rate of the code it queries (the previous fold's for a round's shift queries, the last fold's for the final queries). It is a heuristic, not a proof; no attack is known."
+    );
+    let _ = writeln!(
+        s,
+        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
+    );
+    let _ = writeln!(
+        s,
+        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
+    );
+    let _ = writeln!(
+        s,
+        "- **Sources.** Prover A's figures are those of its committed CSV (`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`), each from its own run on the same machine and setting, not from this run.{}",
+        match rechecked {
+            Some(n) => format!(
+                " B-FRI's prove times (and, where it has four-thread times, its budget verdicts) are those of a re-measurement of its headline rows in this run: {n} rows."
+            ),
+            None => String::new(),
+        }
+    );
+    s
+}
+
+/// A titled filter of records, and whether the table adds the like-for-like
+/// ratios (STIR's smallest that also lies within A's search range, against
+/// the same A and B-FRI cells) and marks a STIR choice beyond that range.
+type Keep = (&'static str, fn(&Record) -> bool, bool);
+
+/// The three headline tables: per statement and regime, the smallest proof
+/// of each prover within A's search range (like for like), within the
+/// wallet budget (with the like-for-like ratios), and overall, each row
+/// B-STIR | B-FRI | A with STIR / A and STIR / FRI.
+pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
+    let mut out = String::new();
+    let keeps: [Keep; 3] = [
+        (
+            "Smallest within prover A's search range (blowup and final length at most 128): like for like",
+            in_a_range,
+            false,
+        ),
+        ("Smallest within the wallet budget", within, true),
+        (
+            "Smallest overall: B searched up to blowup and final length 1024, A up to 128",
+            any,
+            false,
+        ),
+    ];
+    for (title, keep, like_for_like) in keeps {
+        let _ = writeln!(out, "**{title}.**\n");
+        let mut rows = Vec::new();
+        for statement in STATEMENTS {
+            for regime in REGIMES {
+                let rs = smallest(stir, statement, regime, keep);
+                let rf = smallest(fri, statement, regime, keep);
+                let ra = smallest(a, statement, regime, keep);
+                let cell = |r: Option<&Record>, describe: fn(&Record) -> String| -> [String; 3] {
+                    match r {
+                        Some(r) => [describe(r), format!("**{}**", group(bytes(r))), times(r)],
+                        None => ["none".into(), "—".into(), "—".into()],
+                    }
+                };
+                let mut row = vec![statement.to_string(), regime.to_string()];
+                let mut s_cell = cell(rs, stir_configuration);
+                if like_for_like && rs.is_some_and(|r| !in_a_range(r)) {
+                    s_cell[0] += " (beyond A's range)";
+                }
+                row.extend(s_cell);
+                row.extend(cell(rf, b_configuration));
+                row.extend(cell(ra, configuration));
+                let v = |r: Option<&Record>| r.map_or(f64::NAN, bytes);
+                row.push(ratio(v(rs), v(ra)));
+                row.push(ratio(v(rs), v(rf)));
+                if like_for_like {
+                    let rsr = smallest(stir, statement, regime, |r| keep(r) && in_a_range(r));
+                    row.push(ratio(v(rsr), v(ra)));
+                    row.push(ratio(v(rsr), v(rf)));
+                }
+                rows.push(row);
+            }
+        }
+        let mut head = vec![
+            "statement",
+            "regime",
+            "B-STIR",
+            "bytes",
+            "ms, 4 / 16 / 1 thr",
+            "B-FRI",
+            "bytes",
+            "ms, 4 / 16 / 1 thr",
+            "prover A",
+            "bytes",
+            "ms, 4 / 16 / 1 thr",
+            "STIR / A",
+            "STIR / FRI",
+        ];
+        if like_for_like {
+            head.push("STIR / A, STIR within A's range");
+            head.push("STIR / FRI, STIR within A's range");
+        }
+        let numeric: Vec<usize> = [3, 4, 6, 7, 9, 10]
+            .into_iter()
+            .chain(11..head.len())
+            .collect();
+        out += &md(&head, &numeric, &rows);
+        out.push('\n');
+    }
+    out
+}
+
+/// Per statement, suite and extension, and regime: STIR's smallest proof,
+/// overall and within A's search range, next to B-FRI's and A's within that
+/// range, and the three within the budget, with STIR's ratios.
+pub fn per_cell(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
+    let mut rows = Vec::new();
+    for statement in STATEMENTS {
+        for (suite, ext) in SUITES {
+            for regime in REGIMES {
+                let of = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
+                let ranged = |r: &Record| of(r) && in_a_range(r);
+                let fits = |r: &Record| of(r) && within(r);
+                let v = |r: Option<&Record>| r.map_or(f64::NAN, bytes);
+                let rs = smallest(stir, statement, regime, of);
+                let (sr, fr, ar) = (
+                    v(smallest(stir, statement, regime, ranged)),
+                    v(smallest(fri, statement, regime, ranged)),
+                    v(smallest(a, statement, regime, of)),
+                );
+                let (sw, fw, aw) = (
+                    v(smallest(stir, statement, regime, fits)),
+                    v(smallest(fri, statement, regime, fits)),
+                    v(smallest(a, statement, regime, fits)),
+                );
+                rows.push(vec![
+                    statement.to_string(),
+                    format!("{suite} {}", ext_label(ext)),
+                    regime.to_string(),
+                    rs.map_or("—".into(), short),
+                    group(v(rs)),
+                    group(sr),
+                    group(fr),
+                    group(ar),
+                    ratio(sr, ar),
+                    ratio(sr, fr),
+                    group(sw),
+                    group(fw),
+                    group(aw),
+                    ratio(sw, aw),
+                    ratio(sw, fw),
+                ]);
+            }
+        }
+    }
+    md(
+        &[
+            "statement",
+            "suite",
+            "regime",
+            "STIR's smallest",
+            "STIR bytes",
+            "STIR, ≤ 128",
+            "FRI, ≤ 128",
+            "A bytes",
+            "STIR / A, ≤ 128",
+            "STIR / FRI, ≤ 128",
+            "STIR within budget",
+            "FRI within budget",
+            "A within budget",
+            "STIR / A",
+            "STIR / FRI",
+        ],
+        &(4..15).collect::<Vec<_>>(),
+        &rows,
+    )
+}
+
+/// One row of a STIR full table.
+fn full_row(r: &Record) -> Vec<String> {
+    let mut row = vec![
+        r.get("statement"),
+        format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
+        r.get("regime"),
+        pow2(r, "log_blowup"),
+        format!(
+            "{}/{} f{} c{}{}",
+            pow2(r, "log_first_folding"),
+            pow2(r, "log_arity"),
+            pow2(r, "log_final"),
+            r.get("cap"),
+            if r.get("batching") == "powers" {
+                ", powers"
+            } else {
+                ""
+            }
+        ),
+    ];
+    if r.get("status") != "feasible" && r.get("status") != "baseline" {
+        row.push(format!("{}: {}", r.get("status"), r.get("reason")));
+        row.extend((0..8).map(|_| "—".to_string()));
+        return row;
+    }
+    row.extend([
+        format!("t {}, s {}", queries(r), r.get("ood_samples")),
+        grinding(r),
+        if r.get("composed_bits").is_empty() {
+            "—".into()
+        } else {
+            r.get("composed_bits")
+        },
+        group(r.num("model_bytes").unwrap_or(f64::NAN)),
+        group(bytes(r)),
+        ms(r, "prove_ms_4t"),
+        ms(r, "prove_ms_pool"),
+        ms(r, "prove_ms_1t"),
+        budget(r),
+    ]);
+    row
+}
+
+const FULL_HEAD: [&str; 14] = [
+    "statement",
+    "suite",
+    "regime",
+    "blowup",
+    "folds k₀/k, final, cap",
+    "queries t₀/…/t_M, samples s",
+    "grinding l/o/b/c/q",
+    "bits",
+    "model B",
+    "bytes",
+    "4 thr ms",
+    "16 thr ms",
+    "1 thr ms",
+    "within budget",
+];
+
+/// Every STIR record of section `name`, one row each (in the shape sweeps
+/// and the model check, the measured ones).
+pub fn full_table(stir: &[Record], name: &str) -> String {
+    let shapes = matches!(name, "stir-shape" | "stir-extended" | "model-check");
+    let rows: Vec<Vec<String>> = section(stir, name)
+        .into_iter()
+        .filter(|r| !shapes || measured(r))
+        .map(full_row)
+        .collect();
+    md(&FULL_HEAD, &[3, 8, 9, 10, 11, 12], &rows)
+}
+
+/// The byte-breakdown columns of a STIR proof, grouped into the parts of
+/// the table.
+const PARTS: [(&str, &[&str]); 11] = [
+    ("input caps", &["b_commitments"]),
+    (
+        "openings at ζ, ζ·g",
+        &[
+            "b_ood_main",
+            "b_ood_prep",
+            "b_ood_perm",
+            "b_ood_quotient",
+            "b_ood_random",
+        ],
+    ),
+    (
+        "input leaves",
+        &[
+            "b_q_main",
+            "b_q_prep",
+            "b_q_perm",
+            "b_q_quotient",
+            "b_q_random",
+        ],
+    ),
+    ("input salts", &["b_input_salts"]),
+    ("input siblings", &["b_input_merkle"]),
+    ("STIR caps", &["b_iopp_commits"]),
+    ("STIR replies", &["b_iopp_ood"]),
+    ("round leaves", &["b_iopp_siblings"]),
+    ("round salts", &["b_iopp_salts"]),
+    ("round siblings", &["b_iopp_merkle"]),
+    ("final, PoW, lengths", &["b_final_poly", "b_pow", "b_other"]),
+];
+
+/// Where the bytes go: the breakdown of STIR's smallest proof per statement
+/// and regime, in bytes and share of the proof: the input trees' caps,
+/// leaves, salts and siblings, STIR's round caps, out-of-domain replies,
+/// round leaves, salts and siblings.
+pub fn where_bytes_go(stir: &[Record]) -> String {
+    let mut rows = Vec::new();
+    for statement in STATEMENTS {
+        for regime in REGIMES {
+            let Some(r) = smallest(stir, statement, regime, any) else {
+                continue;
+            };
+            let part = |cs: &[&str]| cs.iter().map(|c| r.num(c).unwrap_or(0.0)).sum::<f64>();
+            let total: f64 = PARTS.iter().map(|(_, cs)| part(cs)).sum();
+            let mut row = vec![statement.to_string(), regime.to_string(), short(r)];
+            for (_, cs) in &PARTS {
+                let v = part(cs);
+                row.push(if total > 0.0 {
+                    format!("{} ({:.0} %)", group(v), 100.0 * v / total)
+                } else {
+                    "—".into()
+                });
+            }
+            row.push(group(total));
+            rows.push(row);
+        }
+    }
+    let mut head = vec!["statement", "regime", "configuration"];
+    head.extend(PARTS.iter().map(|(n, _)| *n));
+    head.push("total");
+    md(&head, &(3..head.len()).collect::<Vec<_>>(), &rows)
+}
+
+/// The `n` largest model errors of the STIR CSV, with their rows.
+pub fn worst_model_errors(stir: &[Record], n: usize) -> String {
+    let mut errs: Vec<&Record> = stir
+        .iter()
+        .filter(|r| r.get("measured_as").is_empty() && r.num("model_err_pct").is_some())
+        .collect();
+    let e = |r: &Record| r.num("model_err_pct").unwrap_or(0.0).abs();
+    errs.sort_by(|x, y| e(y).total_cmp(&e(x)));
+    let rows: Vec<Vec<String>> = errs
+        .into_iter()
+        .take(n)
+        .map(|r| {
+            vec![
+                r.get("section"),
+                r.get("statement"),
+                format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
+                r.get("regime"),
+                short(r),
+                r.get("proofs"),
+                group(r.num("model_bytes").unwrap_or(f64::NAN)),
+                group(bytes(r)),
+                format!("{} %", r.get("model_err_pct")),
+            ]
+        })
+        .collect();
+    md(
+        &[
+            "section",
+            "statement",
+            "suite",
+            "regime",
+            "configuration",
+            "proofs",
+            "model B",
+            "mean B",
+            "error",
+        ],
+        &[5, 6, 7, 8],
+        &rows,
+    )
+}
+
+/// `min–max (median, n rows)` of the ratios `v`.
+fn range(v: &[f64]) -> String {
+    if v.is_empty() {
+        return "no row".into();
+    }
+    let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let med = table::median(v.to_vec()).unwrap_or(f64::NAN);
+    format!("{lo:.2}–{hi:.2} (median {med:.2}, {} rows)", v.len())
+}
+
+/// The measured main-matrix record of `other` at `r`'s cell (statement,
+/// suite, extension, regime, blowup).
+fn same_cell<'o>(other: &'o [Record], r: &Record) -> Option<&'o Record> {
+    other.iter().find(|o| {
+        o.get("section") == "main"
+            && measured(o)
+            && ["statement", "suite", "ext", "regime", "log_blowup"]
+                .iter()
+                .all(|c| o.get(c) == r.get(c))
+    })
+}
+
+/// The summary: B-FRI's counts and medians ([`crate::report_b::summary`])
+/// for STIR's CSV; STIR's bytes and prove times over A's and B-FRI's at the
+/// same main-matrix cell; the infeasible rows' reasons, with their sections.
+pub fn summary(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
+    let mut s = crate::report_b::summary(stir);
+    let main: Vec<&Record> = section(stir, "main")
+        .into_iter()
+        .filter(|r| measured(r))
+        .collect();
+    for (name, other) in [("A", a), ("B-FRI", fri)] {
+        let pairs: Vec<(&Record, &Record)> = main
+            .iter()
+            .filter_map(|r| Some((*r, same_cell(other, r)?)))
+            .collect();
+        let ratios = |c: &str| -> Vec<f64> {
+            pairs
+                .iter()
+                .filter_map(|(r, o)| Some(r.num(c)? / o.num(c)?))
+                .collect()
+        };
+        let _ = writeln!(
+            s,
+            "- At the same main-matrix cell (statement, suite, extension, regime, blowup), STIR over {name}: bytes {}; prove time on four threads {}, on 16 threads {}, on one thread {}.",
+            range(&ratios("bytes_mean")),
+            range(&ratios("prove_ms_4t")),
+            range(&ratios("prove_ms_pool")),
+            range(&ratios("prove_ms_1t")),
+        );
+    }
+    let mut reasons: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
+    for r in stir.iter().filter(|r| r.get("status") == "infeasible") {
+        let e = reasons.entry(r.get("reason")).or_default();
+        e.0 += 1;
+        *e.1.entry(r.get("section")).or_default() += 1;
+    }
+    if reasons.is_empty() {
+        let _ = writeln!(s, "- No infeasible row.");
+    }
+    for (reason, (n, sections)) in reasons {
+        let _ = writeln!(
+            s,
+            "- Infeasible, {n} rows ({}): {reason}.",
+            sections
+                .iter()
+                .map(|(sec, k)| format!("{sec} {k}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    s
+}
+
+/// Every table of the STIR document, B-FRI's figures from its committed CSV.
+pub fn markdown(stir: &[Record], a: &[Record], fri: &[Record]) -> String {
+    markdown_with(stir, a, fri, None)
+}
+
+/// [`markdown`], B-FRI's prove times overridden by `fri_recheck` where given
+/// ([`apply_fri_recheck`]), and the header says so.
+pub fn markdown_with(
+    stir: &[Record],
+    a: &[Record],
+    fri: &[Record],
+    fri_recheck: Option<&[Record]>,
+) -> String {
+    let (fri, rechecked) = match fri_recheck {
+        Some(recheck) => {
+            let (f, n) = apply_fri_recheck(fri, recheck);
+            (f, Some(n))
+        }
+        None => (fri.to_vec(), None),
+    };
+    let mut s = String::new();
+    let _ = writeln!(s, "## Basis\n");
+    s += &header(rechecked);
+    let _ = writeln!(s, "\n## Headline: B-STIR next to B-FRI and prover A\n");
+    s += &headline(stir, &fri, a);
+    let _ = writeln!(s, "### Per suite and extension\n");
+    s += &per_cell(stir, &fri, a);
+    let _ = writeln!(s, "\n## Summary\n");
+    s += &summary(stir, &fri, a);
+    let _ = writeln!(s, "\n## Where the bytes go\n");
+    s += &where_bytes_go(stir);
+    let _ = writeln!(s, "\n## Grinding trade-off\n");
+    s += &crate::report_b::grinding_tables(stir);
+    let _ = writeln!(s, "## STIR shape sweep\n");
+    s += &full_table(stir, "stir-shape");
+    let _ = writeln!(s, "\n## Extended sweep and frontier\n");
+    s += &full_table(stir, "stir-extended");
+    let _ = writeln!(s, "\n## Model check\n");
+    s += &full_table(stir, "model-check");
+    let _ = writeln!(s, "\n## Model accuracy\n");
+    s += &crate::report_b::model_accuracy(stir);
+    s.push('\n');
+    s += &worst_model_errors(stir, 10);
+    let _ = writeln!(s, "\n## Main matrix\n");
+    s += &full_table(stir, "main");
+    let _ = writeln!(s, "\n## PoQ\n");
+    s += &full_table(stir, "poq");
+    let _ = writeln!(s, "\n## Baseline\n");
+    s += &full_table(stir, "baseline");
+    s
+}

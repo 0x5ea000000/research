@@ -11,6 +11,8 @@ pub enum Prover {
     A,
     /// Prover B with its FRI candidate (`pq-prover-b`).
     BFri,
+    /// Prover B with its STIR candidate (`pq-prover-b`).
+    BStir,
 }
 
 impl Prover {
@@ -19,12 +21,20 @@ impl Prover {
         match self {
             Self::A => "a",
             Self::BFri => "b-fri",
+            Self::BStir => "b-stir",
         }
     }
 
     /// The prover named `name`.
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::A, Self::BFri].into_iter().find(|p| p.name() == name)
+        [Self::A, Self::BFri, Self::BStir]
+            .into_iter()
+            .find(|p| p.name() == name)
+    }
+
+    /// Whether it is prover B (either candidate).
+    pub const fn is_b(self) -> bool {
+        matches!(self, Self::BFri | Self::BStir)
     }
 }
 
@@ -253,6 +263,13 @@ pub enum Section {
     /// kb-rpo KB⁵ in proven-JB at the JB winners' FRI shape, on the
     /// optimized AIR. Not in [`Section::ALL`]: run on its own.
     AirOpt,
+    /// Prover B's STIR shape sweep: first fold, later folds, final
+    /// polynomial, cap height, batching (`crate::rows_stir`). Not in
+    /// [`Section::ALL`]: prover B with STIR only ([`Section::STIR`]).
+    StirShape,
+    /// STIR's shape sweep beyond the matrix's edge, with its frontier
+    /// (`crate::rows_stir`). Not in [`Section::ALL`].
+    StirExtended,
 }
 
 impl Section {
@@ -267,6 +284,17 @@ impl Section {
         Self::FriExtended,
     ];
 
+    /// Prover B's sections with STIR, in table order.
+    pub const STIR: [Self; 7] = [
+        Self::Main,
+        Self::Poq,
+        Self::Baseline,
+        Self::Grinding,
+        Self::StirShape,
+        Self::ModelCheck,
+        Self::StirExtended,
+    ];
+
     /// The name in the CSV.
     pub const fn name(self) -> &'static str {
         match self {
@@ -278,6 +306,8 @@ impl Section {
             Self::ModelCheck => "model-check",
             Self::FriExtended => "fri-extended",
             Self::AirOpt => "air-opt",
+            Self::StirShape => "stir-shape",
+            Self::StirExtended => "stir-extended",
         }
     }
 
@@ -285,7 +315,7 @@ impl Section {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .chain([Self::AirOpt])
+            .chain([Self::AirOpt, Self::StirShape, Self::StirExtended])
             .find(|s| s.name() == name)
     }
 }
@@ -318,7 +348,7 @@ pub struct Spec {
     pub regime: Option<Regime>,
     /// `log2` of the blowup.
     pub log_blowup: usize,
-    /// `log2` of the folding arity.
+    /// `log2` of the folding arity (STIR: of the later folds, `log_folding`).
     pub log_arity: usize,
     /// `log2` of the final polynomial's length.
     pub log_final: usize,
@@ -335,8 +365,11 @@ pub struct Spec {
     /// prover B either.
     pub batching: Batching,
     /// Whether the input trees' leaves are the first fold's cosets (prover
-    /// B's FRI; always `false` for A).
+    /// B's FRI; always `false` for A, always `true` for STIR, whose input
+    /// leaves are the first fold's cosets by construction).
     pub coset_leaves: bool,
+    /// `log2` of STIR's first fold (`log_first_folding`); 0 for A and FRI.
+    pub log_first_folding: usize,
 }
 
 impl Spec {
@@ -350,7 +383,7 @@ impl Spec {
         Statement,
         SuiteExt,
         Option<usize>,
-        [usize; 8],
+        [usize; 9],
     ) {
         (
             self.prover,
@@ -368,12 +401,14 @@ impl Spec {
                 self.max_grinding,
                 self.batching.value(),
                 usize::from(self.coset_leaves),
+                self.log_first_folding,
             ],
         )
     }
 
     /// The row's identifier in the CSV: prover A's as before; prover B's
-    /// prefixed by `b-fri|`, with its batching and input coset leaves after.
+    /// prefixed by its candidate (`b-fri|`, `b-stir|`), with its batching
+    /// and input coset leaves after, and STIR's first fold last (`ff1`).
     pub fn key(&self) -> String {
         let a = format!(
             "{}|{}|{}|{}|{}|lb{}|a{}|f{}|c{}|qp{}|mg{}",
@@ -389,32 +424,41 @@ impl Spec {
             self.query_pow,
             self.max_grinding,
         );
-        match self.prover {
-            Prover::A => a,
-            Prover::BFri => format!(
+        let b = |prover: Prover| {
+            format!(
                 "{}|{a}|{}|cl{}",
-                Prover::BFri.name(),
+                prover.name(),
                 batching_name(self.batching),
                 u8::from(self.coset_leaves)
-            ),
+            )
+        };
+        match self.prover {
+            Prover::A => a,
+            Prover::BFri => b(Prover::BFri),
+            Prover::BStir => format!("{}|ff{}", b(Prover::BStir), self.log_first_folding),
         }
     }
 
     /// The spec of identifier `key` ([`Self::key`]).
     pub fn from_key(key: &str) -> Option<Self> {
         let parts: Vec<&str> = key.split('|').collect();
-        let (prover, a, batching, coset_leaves) = match parts[..] {
-            [b, ref a @ .., batching, cl] if b == Prover::BFri.name() => (
-                Prover::BFri,
+        let cl = |cl: &str| match cl {
+            "cl0" => Some(false),
+            "cl1" => Some(true),
+            _ => None,
+        };
+        let (prover, a, batching, coset_leaves, log_first_folding) = match parts[..] {
+            [b, ref a @ .., batching, c] if b == Prover::BFri.name() => {
+                (Prover::BFri, a, batching_from_name(batching)?, cl(c)?, 0)
+            }
+            [b, ref a @ .., batching, c, ff] if b == Prover::BStir.name() => (
+                Prover::BStir,
                 a,
                 batching_from_name(batching)?,
-                match cl {
-                    "cl0" => false,
-                    "cl1" => true,
-                    _ => return None,
-                },
+                cl(c)?,
+                ff.strip_prefix("ff")?.parse().ok()?,
             ),
-            ref a => (Prover::A, a, Batching::Powers, false),
+            ref a => (Prover::A, a, Batching::Powers, false, 0),
         };
         let [section, statement, suite, ext, regime, lb, a, f, c, qp, mg] = a[..] else {
             return None;
@@ -438,6 +482,7 @@ impl Spec {
             prover,
             batching,
             coset_leaves,
+            log_first_folding,
         })
     }
 }

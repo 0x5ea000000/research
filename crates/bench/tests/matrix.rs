@@ -37,6 +37,7 @@ fn main_spec(st: Statement, se: SuiteExt, regime: Regime, log_blowup: usize) -> 
         prover: Prover::A,
         batching: Batching::Powers,
         coset_leaves: false,
+        log_first_folding: 0,
     }
 }
 
@@ -1495,7 +1496,7 @@ fn check_b_row(row: &BRow) {
         Status::Feasible => {
             let regime = spec.regime.expect("a regime");
             let params = row.params.as_ref().expect("a configuration");
-            let fri = row.fri.expect("FRI's parameters");
+            let fri = row.fri().expect("FRI's parameters");
             let report = &row.reports[Regime::ALL.iter().position(|r| *r == regime).unwrap()];
             assert!(report.passes_128, "{spec:?}");
             assert!(
@@ -1552,7 +1553,7 @@ fn check_b_row(row: &BRow) {
 #[test]
 fn b_main_row_set_is_the_matrix() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -1604,7 +1605,7 @@ fn b_main_row_set_is_the_matrix() {
 fn b_main_rows_take_query_pow() {
     let instances = BInstances::build();
     for (query_pow, max_grinding) in [(20, 8), (12, 0)] {
-        let main = rows_b::main_rows(&instances, query_pow, max_grinding);
+        let main = rows_b::main_rows(&instances, Prover::BFri, query_pow, max_grinding);
         assert_eq!(main.len(), 240);
         let mut tuned = 0;
         for row in &main {
@@ -1638,8 +1639,8 @@ fn b_main_rows_take_query_pow() {
 )]
 fn b_sections_counts() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
-    let poq = rows_b::poq_rows(&instances);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BFri);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
         let of: Vec<&BRow> = poq
@@ -1656,7 +1657,7 @@ fn b_sections_counts() {
         assert_eq!(shapes.len(), 1, "one configuration per regime");
     }
     poq.iter().for_each(check_b_row);
-    let baseline = rows_b::baseline_rows(&instances);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BFri);
     assert_eq!(baseline.len(), 5 * 8);
     for row in &baseline {
         assert_eq!(row.status, Status::Baseline, "{:?}", row.spec);
@@ -1790,9 +1791,9 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
 #[test]
 fn every_b_figure_comes_from_pq_security() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
-    all.extend(rows_b::baseline_rows(&instances));
+    all.extend(rows_b::baseline_rows(&instances, Prover::BFri));
     let mut fresh = std::collections::HashMap::new();
     let mut checked = 0;
     for row in &all {
@@ -1805,7 +1806,7 @@ fn every_b_figure_comes_from_pq_security() {
             pq_bench::spec::batching_name(row.spec.batching)
         );
         assert_eq!(rec.get("coset_leaves"), row.spec.coset_leaves.to_string());
-        let (Some(params), Some(fri)) = (&row.params, row.fri) else {
+        let (Some(params), Some(fri)) = (&row.params, row.fri()) else {
             assert_eq!(rec.get("queries"), "");
             continue;
         };
@@ -1885,7 +1886,7 @@ fn every_b_figure_comes_from_pq_security() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_b_rows_verify_with_a_fresh_key() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -2030,7 +2031,7 @@ fn b_csv_matches_the_calculator() {
             None => assert_eq!(within, "", "{key}"),
         }
     }
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
     let grinding = rows_b::grinding_rows(&instances, &main).len();
     for (s, n) in [
         ("main", 240),
@@ -2068,7 +2069,7 @@ fn b_csv_sweeps_are_the_binarys() {
             .collect()
     };
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
     let cells = rows_b::fri_cells(&instances, &main);
     let top = |cells: &[rows_b::BFriCell]| -> BTreeSet<String> {
         cells
@@ -2087,4 +2088,835 @@ fn b_csv_sweeps_are_the_binarys() {
             .map(|r| r.spec.key()),
     );
     assert_eq!(keys("fri-extended"), built);
+}
+
+// ---------------------------------------------------------------------------
+// Prover B with STIR (`--prover b-stir`, `pq_bench::rows_stir`).
+
+use pq_bench::rows_stir;
+use pq_prover_b::iopp::stir::{self as stir_iopp, StirParams};
+use pq_security::prover_b_stir as calc_stir;
+
+fn stir_main_spec(st: Statement, se: SuiteExt, regime: Regime, log_blowup: usize) -> Spec {
+    Spec {
+        prover: Prover::BStir,
+        batching: Batching::Independent,
+        log_arity: 4,
+        log_final: 6,
+        coset_leaves: true,
+        log_first_folding: 1,
+        ..main_spec(st, se, regime, log_blowup)
+    }
+}
+
+/// The checks every STIR row must pass whatever its section.
+fn check_stir_row(row: &BRow) {
+    let spec = &row.spec;
+    assert_eq!(spec.prover, Prover::BStir);
+    assert!(
+        spec.coset_leaves,
+        "STIR's input leaves are cosets: {spec:?}"
+    );
+    assert!(spec.log_first_folding >= 1, "{spec:?}");
+    assert!(row.fri().is_none(), "{spec:?}");
+    match &row.status {
+        Status::Feasible => {
+            let regime = spec.regime.expect("a regime");
+            let params = row.params.as_ref().expect("a configuration");
+            let s = row.stir().expect("STIR's parameters");
+            let report = &row.reports[Regime::ALL.iter().position(|r| *r == regime).unwrap()];
+            assert!(report.passes_128, "{spec:?}");
+            assert!(report.composed_bits >= 128.0, "{spec:?}");
+            assert!(
+                report.zk.passes_128 && report.zk.salts_ok && report.zk.budget_ok,
+                "{spec:?}"
+            );
+            assert_eq!(params.pow.query, spec.query_pow, "{spec:?}");
+            let p = params.pow;
+            assert!(
+                [p.lookup, p.ood, p.batch, p.commit]
+                    .iter()
+                    .all(|&g| g <= spec.max_grinding),
+                "{spec:?}"
+            );
+            assert_eq!(params.batching, spec.batching);
+            assert_eq!(params.log_blowup, spec.log_blowup);
+            assert_eq!(params.cap_height, spec.cap);
+            assert_eq!(
+                (s.log_first_folding, s.log_folding, s.log_final_len),
+                (spec.log_first_folding, spec.log_arity, spec.log_final)
+            );
+            assert_eq!(s.round_queries.len() + 1, row.fold_rounds, "{spec:?}");
+            if regime == Regime::ProvenJb {
+                assert!(report.m.is_some(), "proven-JB carries its m");
+                assert_eq!(report.round_m.len(), s.round_queries.len(), "{spec:?}");
+            }
+            assert!(row.model.is_some());
+        }
+        Status::Baseline => {
+            assert!(spec.regime.is_none());
+            assert!(row.stir().is_some());
+        }
+        Status::Infeasible(reason) => assert!(!reason.is_empty(), "{spec:?}"),
+        Status::Unbuildable(_) => panic!("the calculator never marks a row unbuildable"),
+    }
+}
+
+/// STIR's main matrix: {ZKTransfer, PoL} × the eight suites and extensions
+/// × the three regimes × blowups 2 to 32 at STIR's main shape (first fold
+/// by 2, later folds by 16, final polynomial 64, the root as the cap,
+/// independent batching, query proof of work 16, every other site at most
+/// 16), keyed `b-stir|main|…`.
+#[test]
+fn stir_main_row_set_is_the_matrix() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let mut expected = BTreeSet::new();
+    for st in [Statement::ZkTransfer, Statement::Pol] {
+        for se in SuiteExt::ALL {
+            for regime in Regime::ALL {
+                for lb in [1, 2, 3, 4, 5] {
+                    expected.insert(stir_main_spec(st, se, regime, lb));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (rows_stir::STIR_FIRST_MAIN, rows_stir::STIR_MAIN),
+        (1, (4, 6))
+    );
+    let got: BTreeSet<Spec> = main.iter().map(|r| r.spec).collect();
+    assert_eq!(got.len(), main.len(), "no duplicate row");
+    assert_eq!(got, expected);
+    assert_eq!(main.len(), 240);
+    assert_eq!(
+        rows_stir::stir_main_specs()
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    for row in &main {
+        check_stir_row(row);
+        let key = row.spec.key();
+        assert!(key.starts_with("b-stir|main|"), "{key}");
+        assert!(key.ends_with("|independent|cl1|ff1"), "{key}");
+        assert_eq!(Spec::from_key(&key), Some(row.spec));
+    }
+    // B-FRI's keys are unchanged.
+    let fri = b_main_spec(Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured, 3);
+    assert_eq!(
+        fri.key(),
+        "b-fri|main|PoL|kb-p2|KB5|conjectured|lb3|a1|f0|c0|qp16|mg16|independent|cl0"
+    );
+    let feasible = main.iter().filter(|r| r.status == Status::Feasible).count();
+    assert!(feasible >= 200, "{feasible} feasible main rows");
+}
+
+/// STIR's other sections: PoQ's three roles at one configuration per
+/// regime; the baseline of every statement; the grinding trade-off; the
+/// STIR shape sweep (first fold × later folds × final length × cap ×
+/// batching, 840 shapes per cell, ranked by the size model); the extended
+/// sweep (every first and later fold, widened while its smallest shape sits
+/// at the edge) with its frontier; the model check (later folds by 4, final
+/// lengths 2 to 16, caps 3 and 4, every first fold); and the calibration's
+/// 24 rows spread over them.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: thousands of calls of tune_stir"
+)]
+fn stir_sections_counts() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BStir);
+    assert_eq!(poq.len(), 9);
+    for regime in Regime::ALL {
+        let of: Vec<&BRow> = poq
+            .iter()
+            .filter(|r| r.spec.regime == Some(regime))
+            .collect();
+        assert_eq!(of.len(), 3, "{regime:?}");
+        let roles: BTreeSet<Statement> = of.iter().map(|r| r.spec.statement).collect();
+        assert_eq!(roles, Statement::POQ.into_iter().collect());
+        let shapes: BTreeSet<(SuiteExt, usize)> = of
+            .iter()
+            .map(|r| (r.spec.suite_ext, r.spec.log_blowup))
+            .collect();
+        assert_eq!(shapes.len(), 1, "one configuration per regime");
+    }
+    poq.iter().for_each(check_stir_row);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BStir);
+    assert_eq!(baseline.len(), 5 * 8);
+    baseline.iter().for_each(check_stir_row);
+    let grinding = rows_b::grinding_rows(&instances, &main);
+    assert!(grinding.len() == 6 * 36 || grinding.len() == 7 * 36);
+    let budgets: BTreeSet<(usize, usize)> = grinding
+        .iter()
+        .map(|r| (r.spec.query_pow, r.spec.max_grinding))
+        .collect();
+    assert_eq!(budgets.len(), 36);
+    grinding.iter().for_each(check_stir_row);
+
+    let cells = rows_stir::stir_cells(&instances, &main);
+    let with_main: BTreeSet<String> = main
+        .iter()
+        .filter(|r| r.status == Status::Feasible)
+        .map(|r| format!("{:?}", (r.spec.statement, r.spec.suite_ext, r.spec.regime)))
+        .collect();
+    assert_eq!(cells.len(), with_main.len());
+    assert_eq!(rows_stir::STIR_SHAPES, 4 * 3 * 7 * 5 * 2);
+    for cell in &cells {
+        assert_eq!(cell.evaluated, rows_stir::STIR_SHAPES, "{:?}", cell.base);
+        assert!(!cell.ranked.is_empty(), "{:?}", cell.base);
+        for pair in cell.ranked.windows(2) {
+            assert!(pair[0].model_bytes() <= pair[1].model_bytes());
+        }
+        for row in &cell.ranked {
+            assert_eq!(row.status, Status::Feasible);
+            assert_eq!(row.spec.section, Section::StirShape);
+            assert_eq!(row.spec.log_blowup, cell.base.log_blowup);
+            assert!(rows_stir::STIR_LOG_FIRST_FOLDINGS.contains(&row.spec.log_first_folding));
+            assert!(rows_stir::STIR_LOG_FOLDINGS.contains(&row.spec.log_arity));
+            assert!(rows_stir::STIR_LOG_FINALS.contains(&row.spec.log_final));
+            check_stir_row(row);
+        }
+    }
+    let extended = rows_stir::stir_extended_cells(&instances, &main, &cells);
+    assert!(
+        (6..=12).contains(&extended.len()),
+        "{} extended cells",
+        extended.len()
+    );
+    for cell in &extended {
+        assert!(cell.evaluated >= 7 * 8 * 12 * 5, "{:?}", cell.base);
+        let best = cell.ranked.first().expect("a feasible extended shape");
+        for pair in cell.ranked.windows(2) {
+            assert!(pair[0].model_bytes() <= pair[1].model_bytes());
+        }
+        assert!(cell.max_log_blowup >= 7 && cell.max_log_final >= 7);
+        assert!(
+            best.spec.log_blowup < cell.max_log_blowup
+                || cell.max_log_blowup >= rows_b::EXTENDED_LOG_BLOWUP_LIMIT,
+            "{:?}: smallest at the blowup edge",
+            best.spec
+        );
+        assert!(
+            best.spec.log_final < cell.max_log_final
+                || cell.max_log_final >= rows_b::EXTENDED_LOG_FINAL_LIMIT,
+            "{:?}: smallest at the final-length edge",
+            best.spec
+        );
+        for row in &cell.ranked {
+            assert_eq!(row.spec.section, Section::StirExtended);
+            check_stir_row(row);
+        }
+        assert_eq!(
+            cell.frontier.iter().map(|r| r.spec).collect::<Vec<_>>(),
+            rows_b::frontier(&cell.ranked)
+                .iter()
+                .map(|r| r.spec)
+                .collect::<Vec<_>>()
+        );
+        assert!(!cell.frontier.is_empty(), "{:?}", cell.base);
+    }
+    let check = rows_stir::model_check_rows(&instances);
+    let first_folds: BTreeSet<usize> = check
+        .iter()
+        .filter(|r| r.status == Status::Feasible)
+        .map(|r| r.spec.log_first_folding)
+        .collect();
+    assert_eq!(
+        first_folds,
+        rows_stir::STIR_LOG_FIRST_FOLDINGS.collect(),
+        "a feasible model-check row per first fold"
+    );
+    for row in &check {
+        assert_eq!(row.spec.section, Section::ModelCheck);
+        assert_eq!(row.spec.log_arity, 2);
+        assert!((1..=4).contains(&row.spec.log_final));
+        assert!((3..=4).contains(&row.spec.cap));
+        check_stir_row(row);
+    }
+
+    // The calibration: 24 proven rows over the sections, both statements,
+    // both fields, low and high blowups.
+    let top = |cells: &[rows_b::BFriCell]| -> Vec<BRow> {
+        cells
+            .iter()
+            .flat_map(|c| c.ranked.iter().take(rows::TOP).cloned())
+            .collect()
+    };
+    let mut all: Vec<BRow> = main.clone();
+    all.extend(poq);
+    all.extend(baseline);
+    all.extend(grinding);
+    all.extend(top(&cells));
+    all.extend(check);
+    all.extend(top(&extended));
+    all.extend(extended.iter().flat_map(|c| c.frontier.clone()));
+    let refs: Vec<&BRow> = all.iter().collect();
+    let keys = rows_stir::calibration_keys(&refs);
+    assert_eq!(keys.len(), rows_stir::CALIBRATION_ROWS);
+    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
+    let specs: Vec<Spec> = keys
+        .iter()
+        .map(|k| Spec::from_key(k).expect("a key"))
+        .collect();
+    for spec in &specs {
+        let row = all.iter().find(|r| r.spec == *spec).expect("a built row");
+        assert!(row.status.is_proven(), "{spec:?}");
+    }
+    let sections: BTreeSet<Section> = specs.iter().map(|s| s.section).collect();
+    assert_eq!(sections, Section::STIR.into_iter().collect());
+    let statements: BTreeSet<Statement> = specs.iter().map(|s| s.statement).collect();
+    assert!(statements.contains(&Statement::ZkTransfer) && statements.contains(&Statement::Pol));
+    for field in [BaseField::Goldilocks, BaseField::KoalaBear] {
+        assert!(
+            specs.iter().any(|s| s.suite_ext.ext().field == field),
+            "{field:?}"
+        );
+    }
+    assert!(specs.iter().any(|s| s.log_blowup <= 2));
+    assert!(specs.iter().any(|s| s.log_blowup >= 5));
+}
+
+/// Every figure of a STIR record is `pq-security`'s: compared with a fresh
+/// `assess_stir` and `size_stir` of its configuration, on an instance
+/// rebuilt from the prover; STIR's own columns (first fold, `s`, `t_1/…/t_M`,
+/// the proven-JB round multiplicities) are its parameters and report's.
+#[test]
+fn every_stir_figure_comes_from_pq_security() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let mut all = main.clone();
+    all.extend(rows_b::baseline_rows(&instances, Prover::BStir));
+    let mut fresh = std::collections::HashMap::new();
+    let join = |v: &[usize]| {
+        v.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut checked = 0;
+    for row in &all {
+        let rec: Record = row.record(None, None);
+        assert_eq!(rec.get("key"), row.spec.key());
+        assert_eq!(Spec::from_key(&rec.get("key")), Some(row.spec));
+        assert_eq!(rec.get("status"), row.status.name());
+        assert_eq!(rec.get("batching"), "independent");
+        assert_eq!(rec.get("coset_leaves"), "true");
+        assert_eq!(rec.get("log_first_folding"), "1");
+        let (Some(params), Some(s)) = (&row.params, row.stir()) else {
+            assert_eq!(rec.get("queries"), "");
+            assert_eq!(rec.get("round_queries"), "");
+            continue;
+        };
+        let se = row.spec.suite_ext;
+        let inst = fresh
+            .entry((se, row.spec.statement.circuit()))
+            .or_insert_with(|| fresh_b_instance(se, row.spec.statement))
+            .clone();
+        assert_eq!(&inst, instances.get(se, row.spec.statement));
+        let ext = se.ext();
+        let hash = fresh_hash(se);
+        let reports = calc_stir::assess_stir(&inst, params, s, ext, &hash).expect("assess_stir");
+        let model = prover_b_size::size_stir(&inst, params, s, ext, &hash).expect("size_stir");
+        for (i, name) in ["udr", "jb", "conj"].iter().enumerate() {
+            assert_eq!(
+                rec.get(&format!("{name}_bits")),
+                f2(reports[i].composed_bits)
+            );
+            assert_eq!(rec.get(&format!("{name}_binding")), reports[i].binding_term);
+        }
+        if let Some(regime) = row.spec.regime {
+            let r = reports.iter().find(|r| r.regime == regime).unwrap();
+            assert_eq!(rec.get("composed_bits"), f2(r.composed_bits));
+            assert_eq!(rec.get("algebraic_bits"), f2(r.algebraic_bits));
+        } else {
+            assert_eq!(rec.get("composed_bits"), "");
+        }
+        assert_eq!(
+            rec.get("jb_m"),
+            reports[1].m.map_or(String::new(), |m| m.to_string())
+        );
+        assert_eq!(rec.get("round_m"), join(&reports[1].round_m));
+        assert_eq!(rec.get("ood_samples"), s.ood_samples.to_string());
+        assert_eq!(rec.get("round_queries"), join(&s.round_queries));
+        let p = params.pow;
+        for (col, v) in [
+            ("queries", params.num_queries),
+            ("g_lookup", p.lookup),
+            ("g_ood", p.ood),
+            ("g_batch", p.batch),
+            ("g_commit", p.commit),
+            ("g_query", p.query),
+        ] {
+            assert_eq!(rec.get(col), v.to_string(), "{col}");
+        }
+        let zkt = &reports[0].zk;
+        assert_eq!(rec.get("zk_total"), f2(zkt.total));
+        assert_eq!(rec.get("log2_leaves"), f2(zkt.log2_leaves));
+        assert_eq!(rec.get("salts_ok"), zkt.salts_ok.to_string());
+        assert_eq!(rec.get("budget_ok"), zkt.budget_ok.to_string());
+        assert_eq!(rec.get("model_bytes"), format!("{:.0}", model.total()));
+        // STIR folds M + 1 times, each ground at the commit site.
+        let folds =
+            stir_iopp::rounds(inst.log_degree() + params.log_blowup, inst.log_degree(), s).len();
+        assert_eq!(folds, s.round_queries.len() + 1);
+        assert_eq!(rec.get("fold_rounds"), folds.to_string());
+        assert_eq!(
+            rec.get("expected_hashes"),
+            format!(
+                "{:.0}",
+                calc_b::grinding(&p).work(folds, inst.logup.is_some())
+            )
+        );
+        checked += 1;
+    }
+    assert!(checked > 240, "{checked} rows with a configuration");
+}
+
+/// One STIR row per suite, extension and regime (the first feasible main
+/// row from blowup 8 up), ZKTransfer and PoL in turn, both bulk generators
+/// in turn, proven and verified with a key rebuilt from the circuit by a
+/// statement prepared afresh (inside `measure_b::measure`); the decoded
+/// byte breakdown accounts for the proof (its out-of-domain replies `s`
+/// per round), and the size model is within 5 % of it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
+fn sampled_stir_rows_verify_with_a_fresh_key() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let mut proven = 0;
+    for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
+        for (j, regime) in Regime::ALL.into_iter().enumerate() {
+            let st = if (i + j) % 2 == 0 {
+                Statement::ZkTransfer
+            } else {
+                Statement::Pol
+            };
+            let row = (3..=5)
+                .find_map(|lb| {
+                    main.iter().find(|r| {
+                        r.spec == stir_main_spec(st, se, regime, lb) && r.status == Status::Feasible
+                    })
+                })
+                .unwrap_or_else(|| panic!("a feasible {st:?} {se:?} {regime:?} row"));
+            let s = row.stir().expect("STIR's parameters");
+            let bulk = BulkRng::ALL[(i + j) % 2];
+            let m = pq_bench::measure_b::measure(row, 1, bulk)
+                .unwrap_or_else(|e| panic!("{:?}: {e}", row.spec));
+            assert!(m.fresh_key_ok, "{:?}", row.spec);
+            assert_eq!(m.proofs.len(), 1);
+            let b = &m.proofs[0].breakdown;
+            assert!(
+                b.other >= 0.0 && b.other < 0.01 * b.total,
+                "{:?}: other {}",
+                row.spec,
+                b.other
+            );
+            assert_eq!(
+                b.iopp_ood,
+                (s.ood_samples * s.round_queries.len() * se.ext().element_bytes()) as f64,
+                "{:?}",
+                row.spec
+            );
+            assert!(b.fri_commits > 0.0 && b.fri_siblings > 0.0 && b.fri_salts > 0.0);
+            let model = row.model_bytes();
+            let err = (model - b.total) / b.total;
+            assert!(
+                err.abs() < 0.05,
+                "{:?}: model {model}, measured {}",
+                row.spec,
+                b.total
+            );
+            // The record names the IOPP's parts `b_iopp_*`.
+            let rec = row.record(Some(&m), None);
+            assert_eq!(rec.get("b_iopp_ood"), format!("{:.0}", b.iopp_ood));
+            assert_eq!(rec.get("b_iopp_commits"), format!("{:.0}", b.fri_commits));
+            assert_eq!(
+                rec.get("b_fri_commits"),
+                "",
+                "STIR's record names them b_iopp_*"
+            );
+            assert!(rec.line().split(',').count() == table::columns_for("b-stir|").len());
+            proven += 1;
+        }
+    }
+    assert_eq!(proven, 24);
+}
+
+/// STIR's baseline: every statement, suite and extension at `ρ = 1/8`,
+/// every query count A's 38 (`t_0 = … = t_M`), one out-of-domain sample,
+/// STIR's main shape, 16 bits at the commit and query sites and none
+/// elsewhere, independent batching, no level claimed.
+#[test]
+fn stir_baseline_has_38_queries_per_round() {
+    let instances = BInstances::build();
+    let baseline = rows_b::baseline_rows(&instances, Prover::BStir);
+    assert_eq!(baseline.len(), 5 * 8);
+    let mut specs = BTreeSet::new();
+    for row in &baseline {
+        let spec = row.spec;
+        specs.insert((spec.statement, spec.suite_ext));
+        assert_eq!(row.status, Status::Baseline, "{spec:?}");
+        assert_eq!(spec.section, Section::Baseline);
+        assert_eq!(spec.regime, None);
+        assert_eq!(
+            (
+                spec.log_blowup,
+                spec.log_first_folding,
+                spec.log_arity,
+                spec.log_final,
+                spec.cap
+            ),
+            (3, 1, 4, 6, 0),
+            "{spec:?}"
+        );
+        assert_eq!((spec.query_pow, spec.max_grinding), (16, 16));
+        assert!(spec.key().starts_with("b-stir|baseline|"));
+        let params = row.params.as_ref().expect("parameters");
+        let s = row.stir().expect("STIR's parameters");
+        let a = ZkParams::baseline(spec.suite_ext.ext().degree);
+        assert_eq!(a.num_queries, 38);
+        assert_eq!(params.log_blowup, 3);
+        assert_eq!(params.num_queries, 38);
+        assert!(!s.round_queries.is_empty());
+        assert!(s.round_queries.iter().all(|&t| t == 38), "{s:?}");
+        assert_eq!(s.ood_samples, 1);
+        assert_eq!(
+            (s.log_first_folding, s.log_folding, s.log_final_len),
+            (1, 4, 6)
+        );
+        let p = params.pow;
+        assert_eq!((p.commit, p.query), (16, 16));
+        assert_eq!([p.lookup, p.ood, p.batch], [0; 3]);
+        assert_eq!(params.batching, Batching::Independent);
+        let rec = row.record(None, None);
+        assert_eq!(rec.get("status"), "baseline");
+        assert_eq!(rec.get("regime"), "baseline");
+        assert_eq!(rec.get("composed_bits"), "");
+        assert!(rec.get("model_bytes").parse::<f64>().is_ok());
+        let _: &StirParams = s;
+    }
+    assert_eq!(specs.len(), 40, "every statement, suite and extension");
+}
+
+/// B-FRI's committed CSV reads by the new IOPP column names: every
+/// `b_iopp_<part>` is its `b_fri_<part>`; its columns are unchanged, so
+/// writing its records back gives the file byte for byte (the CSV is never
+/// rewritten); and B-STIR's columns are B-FRI's with STIR's own.
+#[test]
+fn fri_csv_reads_unchanged() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../docs/benchmarks/{}.csv", rows_b::CSV_STEM));
+    let original = std::fs::read_to_string(&path).expect("B-FRI's CSV");
+    let records = table::read(&path).expect("B-FRI's CSV");
+    assert!(records.len() > 500);
+    assert!(
+        table::columns_of(&records)
+            .iter()
+            .all(|c| !c.starts_with("b_iopp_"))
+    );
+    let mut measured = 0;
+    for r in &records {
+        for part in table::IOPP_PARTS {
+            assert_eq!(
+                r.get(&format!("b_iopp_{part}")),
+                r.get(&format!("b_fri_{part}")),
+                "{}",
+                r.get("key")
+            );
+        }
+        assert_eq!(r.get("b_iopp_ood"), "");
+        assert_eq!(r.get("log_first_folding"), "");
+        measured += usize::from(!r.get("b_fri_commits").is_empty());
+    }
+    assert!(measured > 500);
+    let out = std::env::temp_dir().join(format!("pq-bench-fri-{}.csv", std::process::id()));
+    table::write(&out, &records).expect("write");
+    let again = std::fs::read_to_string(&out).expect("read back");
+    std::fs::remove_file(&out).ok();
+    assert_eq!(again, original, "B-FRI's CSV round-trips byte for byte");
+    // B-STIR's columns.
+    let stir = table::columns_for("b-stir|main|x");
+    let fri = table::columns_for("b-fri|main|x");
+    for c in [
+        "log_first_folding",
+        "ood_samples",
+        "round_queries",
+        "round_m",
+        "b_iopp_commits",
+        "b_iopp_siblings",
+        "b_iopp_salts",
+        "b_iopp_merkle",
+        "b_iopp_digests",
+        "b_iopp_ood",
+    ] {
+        assert!(stir.contains(&c), "{c}");
+        assert!(!fri.contains(&c), "{c}");
+    }
+    assert_eq!(stir.len(), fri.len() + 5);
+    assert!(stir.iter().all(|c| !c.starts_with("b_fri_")));
+}
+
+/// The progress log names the candidate: B's phases are `b-fri <section>`
+/// and `b-stir <section>` (A's untagged); a STIR shape row shows its first
+/// fold, later folds, final length, cap and batching; the line format is
+/// otherwise prover A's.
+#[test]
+fn progress_lines_name_the_candidate() {
+    use pq_bench::progress::{Done, Progress, phase_label};
+    assert_eq!(phase_label(Prover::A, "main"), "main");
+    assert_eq!(phase_label(Prover::BFri, "main"), "b-fri main");
+    assert_eq!(phase_label(Prover::BStir, "main"), "b-stir main");
+    assert_eq!(phase_label(Prover::BStir, "b-stir main"), "b-stir main");
+    assert_eq!(
+        phase_label(Prover::BStir, Section::StirShape.name()),
+        "b-stir stir-shape"
+    );
+    let instances = BInstances::build();
+    let spec = Spec {
+        section: Section::StirShape,
+        log_first_folding: 2,
+        log_arity: 3,
+        ..stir_main_spec(Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured, 5)
+    };
+    let row = rows_b::evaluate(&spec, instances.get(spec.suite_ext, spec.statement));
+    assert_eq!(row.status, Status::Feasible, "{:?}", row.status);
+    let rec = row.record(None, None);
+    let mut p = Progress::open(None);
+    p.phase(&phase_label(Prover::BStir, "stir-shape"), 1);
+    p.row(&rec, Done::Skipped);
+    let line = p.line(&rec, Done::Skipped);
+    assert!(
+        line.starts_with("[b-stir stir-shape] 1/1 (100%) PoL kb-p2 KB5 conjectured b=32 q="),
+        "{line}"
+    );
+    assert!(
+        line.contains(" first=4 folding=8 final=64 cap=0 independent → "),
+        "{line}"
+    );
+    let main = rows_b::evaluate(
+        &stir_main_spec(
+            Statement::ZkTransfer,
+            SuiteExt::GlP2Gl3,
+            Regime::ProvenUdr,
+            2,
+        ),
+        instances.get(SuiteExt::GlP2Gl3, Statement::ZkTransfer),
+    );
+    p.phase(&phase_label(Prover::BStir, "main"), 2);
+    p.row(&main.record(None, None), Done::Skipped);
+    let line = p.line(&main.record(None, None), Done::Skipped);
+    assert!(
+        line.starts_with("[b-stir main] 1/2 (50%) ZKTransfer gl-p2 GL3 proven-UDR b=4 q="),
+        "{line}"
+    );
+    assert!(!line.contains("first="), "{line}");
+}
+
+/// A synthetic measured record of `prover` for the headline tests.
+fn synthetic(prover: &str, statement: &str, regime: &str, bytes: f64, ms: f64) -> Record {
+    let mut r = Record::default();
+    for (c, v) in [
+        ("key", format!("{prover}|main|{statement}|{regime}")),
+        ("section", "main".into()),
+        ("statement", statement.into()),
+        ("suite", "kb-rpo".into()),
+        ("ext", "KB5".into()),
+        ("regime", regime.into()),
+        ("log_blowup", "3".into()),
+        ("log_arity", "4".into()),
+        ("log_final", "6".into()),
+        ("log_first_folding", "1".into()),
+        ("cap", "0".into()),
+        ("status", "feasible".into()),
+        ("queries", "40".into()),
+        ("round_queries", "12/8".into()),
+        ("ood_samples", "0".into()),
+        ("g_query", "16".into()),
+        ("bytes_mean", format!("{bytes}")),
+        ("prove_ms_4t", format!("{ms}")),
+        ("prove_ms_pool", format!("{}", ms / 2.0)),
+        ("prove_ms_1t", format!("{}", ms * 4.0)),
+        ("within_budget", "true".into()),
+    ] {
+        r.set(c, v);
+    }
+    r
+}
+
+/// The STIR document's headline: three tables (within A's search range,
+/// within the budget with the like-for-like ratios, overall), each row the
+/// three provers' cells with STIR / A and STIR / FRI; its header states the
+/// zero-knowledge basis with the proof owed, and with a B-FRI
+/// re-measurement it takes B-FRI's prove times from it and says so.
+#[test]
+fn stir_markdown_has_three_way_headlines() {
+    let mut a = Vec::new();
+    let mut fri = Vec::new();
+    let mut stir = Vec::new();
+    for statement in ["ZKTransfer", "PoL"] {
+        for regime in ["proven-UDR", "proven-JB", "conjectured"] {
+            a.push(synthetic("a", statement, regime, 100_000.0, 1000.0));
+            fri.push(synthetic("b-fri", statement, regime, 80_000.0, 800.0));
+            stir.push(synthetic("b-stir", statement, regime, 60_000.0, 600.0));
+        }
+    }
+    let doc = pq_bench::report_stir::markdown(&stir, &a, &fri);
+    for needle in [
+        "zero knowledge by our own combination (HAK, ePrint 2024/1037, with Aurora's masking codeword, ePrint 2018/828), proof owed",
+        "calculator v2's composed levels",
+        "random-words analogue of Lemma 5.4",
+        "3 s (PoL) or 15 s (ZKTransfer)",
+        "i9-13980HX",
+    ] {
+        assert!(doc.contains(needle), "{needle}");
+    }
+    let headline = doc
+        .split("### Per suite and extension")
+        .next()
+        .expect("the headline");
+    let tables: Vec<Vec<&str>> = headline
+        .split("**Smallest")
+        .skip(1)
+        .map(|t| t.lines().filter(|l| l.starts_with("| ")).collect())
+        .collect();
+    assert_eq!(tables.len(), 3);
+    for (i, t) in tables.iter().enumerate() {
+        let head: Vec<&str> = t[0].split(" | ").collect();
+        for col in ["B-STIR", "B-FRI", "prover A", "STIR / A", "STIR / FRI"] {
+            assert!(
+                head.iter().any(|h| h.trim_matches('|').trim() == col),
+                "{col}"
+            );
+        }
+        assert_eq!(t.len(), 1 + 6, "six statement and regime rows");
+        for row in &t[1..] {
+            let cells: Vec<&str> = row.trim_matches('|').split(" | ").map(str::trim).collect();
+            assert!(
+                cells[2].starts_with("kb-rpo KB⁵, ρ = 1/8, folds 2 then 16"),
+                "{row}"
+            );
+            assert!(cells[2].contains("queries 40/12/8"), "{row}");
+            assert_eq!(cells[3], "**60 000**");
+            assert_eq!(cells[6], "**80 000**");
+            assert_eq!(cells[9], "**100 000**");
+            assert_eq!(cells[4], "600 / 300 / 2 400");
+            assert_eq!((cells[11], cells[12]), ("0.60", "0.75"), "{row}");
+            if i == 1 {
+                assert_eq!((cells[13], cells[14]), ("0.60", "0.75"), "{row}");
+            } else {
+                assert_eq!(cells.len(), 13);
+            }
+        }
+    }
+    for word in ["recommend", "winner", "better"] {
+        assert!(!doc.to_lowercase().contains(word), "{word}");
+    }
+    // A B-FRI re-measurement replaces B-FRI's prove times, and says so.
+    let mut again = fri[0].clone();
+    again.set("prove_ms_pool", "123");
+    again.set("prove_ms_1t", "456");
+    again.set("prove_ms_4t", "789");
+    again.set("within_budget", "true");
+    let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]));
+    assert!(doc.contains("re-measurement of its headline rows in this run: 1 rows"));
+    assert!(doc.contains("789 / 123 / 456"));
+    assert!(!pq_bench::report_stir::markdown(&stir, &a, &fri).contains("re-measurement"));
+}
+
+/// STIR's CSV (`docs/benchmarks/<rows_stir::STIR_CSV_STEM>.csv`), once
+/// committed with its document (skipped before). Calculator only, nothing
+/// proven: every row sized again from its key to the same status and
+/// calculator columns, no duplicate key; the main, PoQ, baseline, grinding
+/// and model-check sections hold the binary's rows by count; every
+/// measured row verified with a rebuilt key, reports the faster generator,
+/// and is within 5 % of the size model; every measured row has four-thread
+/// times or is skipped as over the budget, and is within budget exactly
+/// when its time is under it.
+#[test]
+fn stir_csv_matches_the_calculator() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../docs/benchmarks/{}.csv",
+        rows_stir::STIR_CSV_STEM
+    ));
+    if !path.exists() {
+        eprintln!("{}: not committed yet, skipped", path.display());
+        return;
+    }
+    let records = table::read(&path).expect("STIR's CSV");
+    let instances = BInstances::build();
+    let columns = table::columns_of(&records);
+    assert_eq!(columns, table::columns_for("b-stir|"));
+    let first_measured = columns
+        .iter()
+        .position(|c| *c == table::FIRST_MEASURED)
+        .unwrap();
+    let mut keys = BTreeSet::new();
+    let mut per_section = std::collections::BTreeMap::<String, usize>::new();
+    for rec in &records {
+        let key = rec.get("key");
+        assert!(keys.insert(key.clone()), "{key}: duplicate");
+        let spec = Spec::from_key(&key).unwrap_or_else(|| panic!("a row key: {key}"));
+        assert_eq!(spec.prover, Prover::BStir, "{key}");
+        let row = rows_b::evaluate(&spec, instances.get(spec.suite_ext, spec.statement));
+        let fresh = row.record(None, None);
+        let unbuildable = rec.get("status") == "unbuildable";
+        if unbuildable {
+            assert!(row.status.is_proven(), "{key}");
+        }
+        for c in &columns[..first_measured] {
+            if unbuildable && (*c == "status" || *c == "reason") {
+                continue;
+            }
+            assert_eq!(rec.get(c), fresh.get(c), "{key}: column {c}");
+        }
+        if !rec.get("bytes_mean").is_empty() {
+            assert_eq!(rec.get("fresh_key_ok"), "true", "{key}");
+            let fast = BulkRng::from_name(&rec.get("fast_rng"))
+                .unwrap_or_else(|| panic!("{key}: fast_rng {:?}", rec.get("fast_rng")));
+            let pool = |b: BulkRng| {
+                rec.num(&format!("prove_ms_pool_{}", table::generator_suffix(b)))
+                    .unwrap_or_else(|| panic!("{key}: {} pool time", b.name()))
+            };
+            for b in BulkRng::ALL {
+                assert!(
+                    pool(fast) <= pool(b),
+                    "{key}: {} is not the faster",
+                    fast.name()
+                );
+            }
+            let err: f64 = rec.num("model_err_pct").expect("a model error");
+            assert!(err.abs() < 5.0, "{key}: model error {err} %");
+            if rec.get("measured_as").is_empty()
+                && rec.get("within_budget") != table::SKIPPED_OVER_BUDGET
+            {
+                let budget = table::wallet_budget_ms(&rec.get("statement"));
+                let four = rec
+                    .num("prove_ms_4t")
+                    .unwrap_or_else(|| panic!("{key}: no four-thread time"));
+                match budget {
+                    Some(b) => assert_eq!(rec.get("within_budget"), (four < b).to_string()),
+                    None => assert_eq!(rec.get("within_budget"), ""),
+                }
+            }
+        }
+        *per_section.entry(rec.get("section")).or_default() += 1;
+    }
+    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let grinding = rows_b::grinding_rows(&instances, &main).len();
+    let check = rows_stir::model_check_rows(&instances).len();
+    for (s, n) in [
+        ("main", 240),
+        ("poq", 9),
+        ("baseline", 40),
+        ("grinding", grinding),
+        ("model-check", check),
+    ] {
+        assert_eq!(per_section.get(s).copied().unwrap_or(0), n, "{s}");
+    }
+    assert!(per_section["stir-shape"] >= 48 * rows::TOP);
+    assert!(per_section["stir-extended"] >= 6 * rows::TOP);
 }

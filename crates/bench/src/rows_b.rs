@@ -1,16 +1,22 @@
-//! Prover B's row sets (FRI candidate), sized by its calculator
-//! (`pq_security::prover_b`) without proving anything.
+//! Prover B's row sets, sized by its calculator (`pq_security::prover_b`,
+//! `pq_security::prover_b_stir`) without proving anything. A row's candidate
+//! is its spec's prover: FRI (`b-fri`) or STIR (`b-stir`, whose own sweeps
+//! are [`crate::rows_stir`]'s).
 //!
-//! A row is feasible when `tune_fri` reaches 128 composed bits in its regime
-//! within the leakage budget and the salt rule (the prover accepts it), and
-//! `assess_fri` confirms the zero-knowledge target D4 for it. A
+//! A row is feasible when the candidate's tuner (`tune_fri`, `tune_stir`)
+//! reaches 128 composed bits in its regime within the leakage budget and the
+//! salt rule (the prover accepts it), and its assessment (`assess_fri`,
+//! `assess_stir`) confirms the zero-knowledge target D4 for it. A
 //! configuration the prover's checks refuse (the LDE coset beyond the
 //! field's two-adicity, query indices of more than 24 bits on KoalaBear, a
-//! fold FRI refuses) is recorded infeasible with the refusal as its reason,
-//! never proven. "Smallest" means the fewest expected bytes
+//! fold the IOPP refuses) is recorded infeasible with the refusal as its
+//! reason, never proven. "Smallest" means the fewest expected bytes
 //! (`pq_security::prover_b_size`).
 //!
-//! The sections follow prover A's ([`crate::rows`]) with B's axes:
+//! The main, PoQ, baseline and grinding sections are built here for either
+//! candidate, at the candidate's main shape ([`main_spec`]: STIR's is
+//! [`crate::rows_stir::STIR_MAIN`]). FRI's sections follow prover A's
+//! ([`crate::rows`]) with B's axes:
 //! - **main**: {ZKTransfer, PoL} × suite and extension × regime × blowup
 //!   2 to 32, binary folding to a constant, the root as the cap, no input
 //!   coset leaves, independent batching, query proof of work 16 and every
@@ -41,11 +47,13 @@ use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::ZkParams;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
+use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::{Batching, Fri, Prepared, ProofShape};
-use pq_security::prover_b::{self as calc, BTuneTarget, BTuned, Instance, ZkShape};
+use pq_security::prover_b::{self as calc, BTuneTarget, BTuned, Instance, IoppChoice, ZkShape};
 use pq_security::prover_b_size::{self, ProofSize};
-use pq_security::{BaseField, Regime, Report, TuneTarget};
+use pq_security::prover_b_stir::{self as calc_stir, BStirTuneTarget, BTunedStir};
+use pq_security::{BaseField, FriShape, Regime, Report, TuneTarget};
 
 use crate::MatrixRow;
 use crate::measure::Measured;
@@ -53,6 +61,7 @@ use crate::rows::{
     CAPS, Figures, GRINDING_BUDGETS, LOG_ARITIES, LOG_BLOWUPS, LOG_FINALS, MAX_GRINDING, QUERY_POW,
     Status,
 };
+use crate::rows_stir;
 use crate::spec::{CircuitKind, Prover, Section, Spec, Statement, SuiteExt, batching_name};
 use crate::table::{self, Record, RowView};
 
@@ -162,32 +171,78 @@ pub struct BRow {
     pub status: Status,
     /// The shared parameters (tuned, or the baseline's).
     pub params: Option<BParams>,
-    /// FRI's parameters.
-    pub fri: Option<FriParams>,
-    /// `assess_fri`'s three reports.
+    /// The IOPP's parameters (none for a row without a configuration).
+    pub iopp: Option<IoppChoice>,
+    /// The assessment's three reports (`assess_fri`, `assess_stir`).
     pub reports: Vec<Report>,
     /// The expected bytes.
     pub model: Option<ProofSize>,
     /// `log2 T`, the tested degree.
     pub log_degree: usize,
-    /// The fold rounds of the FRI schedule.
+    /// The folds: those of the FRI schedule, or STIR's `M + 1` (each grinds
+    /// at the commit site).
     pub fold_rounds: usize,
     /// Whether the instance has lookups (the lookup grinding site).
     pub has_lookups: bool,
 }
 
 impl BRow {
-    /// The figures, if the calculator gave a configuration.
+    /// FRI's parameters, if the row is a FRI row with a configuration.
+    pub fn fri(&self) -> Option<FriParams> {
+        match &self.iopp {
+            Some(IoppChoice::Fri(f)) => Some(*f),
+            _ => None,
+        }
+    }
+
+    /// STIR's parameters, if the row is a STIR row with a configuration.
+    pub fn stir(&self) -> Option<&StirParams> {
+        match &self.iopp {
+            Some(IoppChoice::Stir(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The figures, if the calculator gave a configuration: STIR's
+    /// `queries` are `t_0`.
     pub fn figures(&self) -> Option<Figures> {
-        let (params, fri) = (self.params.as_ref()?, self.fri.as_ref()?);
-        (self.reports.len() == 3).then(|| {
-            Figures::of(
-                &self.reports,
-                &calc::fri_shape(params, fri, self.log_degree),
-                self.fold_rounds,
-                self.has_lookups,
-            )
-        })
+        let params = self.params.as_ref()?;
+        let shape = match self.iopp.as_ref()? {
+            IoppChoice::Fri(fri) => calc::fri_shape(params, fri, self.log_degree),
+            IoppChoice::Stir(s) => FriShape {
+                log_blowup: params.log_blowup,
+                num_queries: params.num_queries,
+                log_folding_factor: s.log_folding,
+                log_final_poly_len: s.log_final_len,
+                cap_height: params.cap_height,
+                grinding: calc::grinding(&params.pow),
+            },
+        };
+        (self.reports.len() == 3)
+            .then(|| Figures::of(&self.reports, &shape, self.fold_rounds, self.has_lookups))
+    }
+
+    /// STIR's own record columns: `ood_samples`, `round_queries` (`t_1/…/t_M`)
+    /// and `round_m` (proven-JB's `m_1/…/m_M`); none for FRI.
+    pub fn iopp_columns(&self) -> Vec<(&'static str, String)> {
+        let Some(s) = self.stir() else {
+            return Vec::new();
+        };
+        let join = |v: &[usize]| {
+            v.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let round_m = self
+            .reports
+            .get(1)
+            .map_or(String::new(), |r| join(&r.round_m));
+        vec![
+            ("ood_samples", s.ood_samples.to_string()),
+            ("round_queries", join(&s.round_queries)),
+            ("round_m", round_m),
+        ]
     }
 
     /// The expected bytes, `+∞` without a model.
@@ -196,7 +251,44 @@ impl BRow {
     }
 }
 
-/// The compact form of a configuration (the measurement-sharing key).
+/// The compact form of a configuration (the measurement-sharing key):
+/// FRI's ([`params_string`]) or STIR's ([`stir_params_string`]).
+pub fn iopp_params_string(params: &BParams, iopp: &IoppChoice) -> String {
+    match iopp {
+        IoppChoice::Fri(fri) => params_string(params, fri),
+        IoppChoice::Stir(s) => stir_params_string(params, s),
+    }
+}
+
+/// The compact form of a STIR configuration: the shared parameters as
+/// FRI's (`q` is `t_0`), then `t<t_1>-…-<t_M> s<s> k<k_0>/<k> f<log2 final
+/// length> c<cap>`.
+pub fn stir_params_string(params: &BParams, s: &StirParams) -> String {
+    let g = params.pow;
+    format!(
+        "lb{} q{} g{}/{}/{}/{}/{} {} t{} s{} k{}/{} f{} c{}",
+        params.log_blowup,
+        params.num_queries,
+        g.lookup,
+        g.ood,
+        g.batch,
+        g.commit,
+        g.query,
+        batching_name(params.batching),
+        s.round_queries
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("-"),
+        s.ood_samples,
+        1u64 << s.log_first_folding,
+        1u64 << s.log_folding,
+        s.log_final_len,
+        params.cap_height,
+    )
+}
+
+/// The compact form of a FRI configuration (the measurement-sharing key).
 pub fn params_string(params: &BParams, fri: &FriParams) -> String {
     let g = params.pow;
     format!(
@@ -241,6 +333,7 @@ impl MatrixRow for BRow {
                 figures: self.figures(),
                 reports: &self.reports,
                 model: self.model.map(|m| (m.total(), m.merkle_digests)),
+                iopp: self.iopp_columns(),
             },
             one,
             pool,
@@ -248,8 +341,8 @@ impl MatrixRow for BRow {
     }
 
     fn params_string(&self) -> String {
-        match (&self.params, &self.fri) {
-            (Some(p), Some(f)) => params_string(p, f),
+        match (&self.params, &self.iopp) {
+            (Some(p), Some(i)) => iopp_params_string(p, i),
             _ => String::new(),
         }
     }
@@ -268,90 +361,177 @@ pub fn fri_of(spec: &Spec) -> FriParams {
     }
 }
 
-/// `tune_fri` for `spec` on `instance`: `Err` with the reason when the
-/// prover's checks refuse the configuration.
-pub fn tune(spec: &Spec, instance: &Instance) -> Result<BTuned, String> {
-    let regime = spec.regime.ok_or("a baseline row is not tuned")?;
-    let se = spec.suite_ext;
-    let target = BTuneTarget {
-        base: TuneTarget {
-            regime,
-            log_blowup: spec.log_blowup,
-            log_folding_factor: spec.log_arity,
-            log_final_poly_len: spec.log_final,
-            cap_height: spec.cap,
-            query_pow: spec.query_pow,
-            max_grinding: spec.max_grinding,
-        },
-        batching: spec.batching,
-        coset_leaves: spec.coset_leaves,
-    };
-    calc::tune_fri(
-        instance,
-        &target,
-        se.ext(),
-        &se.hash(),
-        &ZkShape {
-            salt_elems: salt_elems(se),
-        },
-    )
-    .map_err(|e| format!("refused: {e}"))
+/// STIR's parameters of `spec` without queries or samples (its shape).
+pub fn stir_shape_of(spec: &Spec) -> StirParams {
+    StirParams {
+        log_first_folding: spec.log_first_folding,
+        log_folding: spec.log_arity,
+        log_final_len: spec.log_final,
+        ood_samples: 0,
+        round_queries: Vec::new(),
+    }
 }
 
-/// Sizes `spec` (a prover-B spec) on `instance`: `tune_fri` in its regime,
-/// then `assess_fri` and the zero-knowledge check, then the size model. A
-/// baseline spec takes A's baseline queries and query proof of work.
+/// The candidate's tuner for `spec` on `instance` (`tune_fri` for a FRI
+/// spec, `tune_stir` for a STIR one): the tuned parameters, or `Err` with
+/// the reason the row is infeasible (the prover's checks refuse the
+/// configuration, or no configuration reaches the target).
+pub fn tune(spec: &Spec, instance: &Instance) -> Result<(BParams, IoppChoice), String> {
+    let regime = spec.regime.ok_or("a baseline row is not tuned")?;
+    let se = spec.suite_ext;
+    let base = TuneTarget {
+        regime,
+        log_blowup: spec.log_blowup,
+        log_folding_factor: spec.log_arity,
+        log_final_poly_len: spec.log_final,
+        cap_height: spec.cap,
+        query_pow: spec.query_pow,
+        max_grinding: spec.max_grinding,
+    };
+    let zk = ZkShape {
+        salt_elems: salt_elems(se),
+    };
+    match spec.prover {
+        Prover::BFri => {
+            let target = BTuneTarget {
+                base,
+                batching: spec.batching,
+                coset_leaves: spec.coset_leaves,
+            };
+            match calc::tune_fri(instance, &target, se.ext(), &se.hash(), &zk)
+                .map_err(|e| format!("refused: {e}"))?
+            {
+                BTuned::Feasible { params, fri, .. } => Ok((params, IoppChoice::Fri(fri))),
+                BTuned::Infeasible { reason } => Err(reason),
+            }
+        }
+        Prover::BStir => {
+            let target = BStirTuneTarget {
+                base,
+                log_first_folding: spec.log_first_folding,
+                batching: spec.batching,
+            };
+            match calc_stir::tune_stir(instance, &target, se.ext(), &se.hash(), &zk)
+                .map_err(|e| format!("refused: {e}"))?
+            {
+                BTunedStir::Feasible { params, stir, .. } => Ok((params, IoppChoice::Stir(stir))),
+                BTunedStir::Infeasible { reason } => Err(reason),
+            }
+        }
+        Prover::A => Err("a prover-A spec is not prover B's".into()),
+    }
+}
+
+/// Sizes `spec` (a prover-B spec, either candidate) on `instance`: the
+/// candidate's tuner in its regime, then its assessment and the
+/// zero-knowledge check, then the size model. A baseline spec takes the
+/// candidate's baseline ([`baseline_rows`]).
 pub fn evaluate(spec: &Spec, instance: &Instance) -> BRow {
     let tuned = spec.regime.map(|_| tune(spec, instance));
     evaluate_tuned(spec, instance, tuned)
 }
 
+/// The baseline configuration of `spec` (module documentation of
+/// [`baseline_rows`]): FRI's with A's queries and query proof of work;
+/// STIR's with `t_0 = … = t_M` A's queries, its out-of-domain samples and
+/// its commit and query proof of work.
+fn baseline_of(spec: &Spec, instance: &Instance) -> (BParams, IoppChoice) {
+    let se = spec.suite_ext;
+    let a = ZkParams::baseline(se.ext().degree);
+    let params = BParams {
+        log_blowup: spec.log_blowup,
+        num_queries: a.num_queries,
+        pow: PowSites {
+            query: spec.query_pow,
+            commit: if spec.prover == Prover::BStir {
+                spec.max_grinding
+            } else {
+                0
+            },
+            ..PowSites::default()
+        },
+        batching: spec.batching,
+        cap_height: spec.cap,
+        salt_elems: salt_elems(se),
+    };
+    let iopp = match spec.prover {
+        Prover::BStir => {
+            let shape = stir_shape_of(spec);
+            let log_degree = instance.log_degree();
+            let m = stir::rounds(log_degree + spec.log_blowup, log_degree, &shape)
+                .len()
+                .saturating_sub(1);
+            IoppChoice::Stir(StirParams {
+                ood_samples: rows_stir::STIR_BASELINE_OOD_SAMPLES,
+                round_queries: vec![a.num_queries; m],
+                ..shape
+            })
+        }
+        _ => IoppChoice::Fri(fri_of(spec)),
+    };
+    (params, iopp)
+}
+
+/// The folds of `spec`'s IOPP on `instance` (FRI's schedule; STIR's `M + 1`
+/// folds, none for a shape STIR refuses).
+fn folds_of(spec: &Spec, instance: &Instance) -> usize {
+    let log_degree = instance.log_degree();
+    match spec.prover {
+        Prover::BStir => stir::rounds(
+            log_degree + spec.log_blowup,
+            log_degree,
+            &stir_shape_of(spec),
+        )
+        .len(),
+        _ => fold_schedule(log_degree, spec.log_arity, spec.log_final).len(),
+    }
+}
+
 /// [`evaluate`] with the outcome of [`tune`] given (`None` for a baseline
 /// spec); its cap is taken from `spec` (the cap changes no soundness or
 /// zero-knowledge term, so a sweep tunes once per shape and caps it).
-fn evaluate_tuned(spec: &Spec, instance: &Instance, tuned: Option<Result<BTuned, String>>) -> BRow {
-    assert_eq!(spec.prover, Prover::BFri, "a prover-B spec");
+pub(crate) fn evaluate_tuned(
+    spec: &Spec,
+    instance: &Instance,
+    tuned: Option<Result<(BParams, IoppChoice), String>>,
+) -> BRow {
+    assert!(spec.prover.is_b(), "a prover-B spec");
     let se = spec.suite_ext;
     let ext = se.ext();
     let hash = se.hash();
-    let fri = fri_of(spec);
     let mut row = BRow {
         spec: *spec,
         status: Status::Feasible,
         params: None,
-        fri: None,
+        iopp: None,
         reports: Vec::new(),
         model: None,
         log_degree: instance.log_degree(),
-        fold_rounds: fold_schedule(instance.log_degree(), fri.log_arity, fri.log_final_len).len(),
+        fold_rounds: folds_of(spec, instance),
         has_lookups: instance.logup.is_some(),
     };
-    let params = match tuned {
+    let (params, iopp) = match tuned {
         None => {
             row.status = Status::Baseline;
-            let a = ZkParams::baseline(ext.degree);
-            BParams {
-                log_blowup: spec.log_blowup,
-                num_queries: a.num_queries,
-                pow: PowSites {
-                    query: spec.query_pow,
-                    ..PowSites::default()
-                },
-                batching: spec.batching,
-                cap_height: spec.cap,
-                salt_elems: salt_elems(se),
-            }
+            baseline_of(spec, instance)
         }
-        Some(Err(reason)) | Some(Ok(BTuned::Infeasible { reason })) => {
+        Some(Err(reason)) => {
             row.status = Status::Infeasible(reason);
             return row;
         }
-        Some(Ok(BTuned::Feasible { params, .. })) => BParams {
-            cap_height: spec.cap,
-            ..params
-        },
+        Some(Ok((params, iopp))) => (
+            BParams {
+                cap_height: spec.cap,
+                ..params
+            },
+            iopp,
+        ),
     };
-    let reports = match calc::assess_fri(instance, &params, &fri, ext, &hash) {
+    let assessed = match &iopp {
+        IoppChoice::Fri(fri) => calc::assess_fri(instance, &params, fri, ext, &hash),
+        IoppChoice::Stir(s) => calc_stir::assess_stir(instance, &params, s, ext, &hash),
+    };
+    let reports = match assessed {
         Ok(r) => r,
         Err(e) => {
             row.status = Status::Infeasible(format!("refused: {e}"));
@@ -377,42 +557,65 @@ fn evaluate_tuned(spec: &Spec, instance: &Instance, tuned: Option<Result<BTuned,
             row.status = Status::Infeasible("the tuned configuration does not confirm".into());
         }
     }
-    row.model = prover_b_size::size(instance, &params, &fri, ext, &hash).ok();
+    row.model = match &iopp {
+        IoppChoice::Fri(fri) => prover_b_size::size(instance, &params, fri, ext, &hash),
+        IoppChoice::Stir(s) => prover_b_size::size_stir(instance, &params, s, ext, &hash),
+    }
+    .ok();
     row.params = Some(params);
-    row.fri = Some(fri);
+    row.iopp = Some(iopp);
     row.reports = reports;
     row
 }
 
-/// The main matrix's spec of `statement`, `suite_ext`, `regime` at
-/// `log_blowup` (module documentation).
+/// The main matrix's spec of `prover`'s candidate for `statement`,
+/// `suite_ext`, `regime` at `log_blowup` (module documentation): FRI folds
+/// by 2 to a constant without input coset leaves; STIR takes its main shape
+/// ([`rows_stir::STIR_FIRST_MAIN`], [`rows_stir::STIR_MAIN`]), its input
+/// leaves the first fold's cosets.
+///
+/// # Panics
+///
+/// If `prover` is A.
 pub fn main_spec(
+    prover: Prover,
     statement: Statement,
     suite_ext: SuiteExt,
     regime: Regime,
     log_blowup: usize,
 ) -> Spec {
+    let (log_first_folding, log_arity, log_final, coset_leaves) = match prover {
+        Prover::BFri => (0, 1, 0, false),
+        Prover::BStir => (
+            rows_stir::STIR_FIRST_MAIN,
+            rows_stir::STIR_MAIN.0,
+            rows_stir::STIR_MAIN.1,
+            true,
+        ),
+        Prover::A => panic!("prover A's main matrix is crate::rows'"),
+    };
     Spec {
         section: Section::Main,
         statement,
         suite_ext,
         regime: Some(regime),
         log_blowup,
-        log_arity: 1,
-        log_final: 0,
+        log_arity,
+        log_final,
         cap: 0,
         query_pow: QUERY_POW,
         max_grinding: MAX_GRINDING,
-        prover: Prover::BFri,
+        prover,
         batching: Batching::Independent,
-        coset_leaves: false,
+        coset_leaves,
+        log_first_folding,
     }
 }
 
-/// The main matrix's specs, with the query proof of work `query_pow` and
-/// at most `max_grinding` bits at every other site (the harness's
+/// `prover`'s main matrix specs, with the query proof of work `query_pow`
+/// and at most `max_grinding` bits at every other site (the harness's
 /// `--query-pow` and `--max-grinding`, as for prover A).
-pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
+pub fn main_specs(prover: Prover, query_pow: usize, max_grinding: usize) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
         for suite_ext in SuiteExt::ALL {
@@ -421,7 +624,7 @@ pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
                     specs.push(Spec {
                         query_pow,
                         max_grinding,
-                        ..main_spec(statement, suite_ext, regime, log_blowup)
+                        ..main_spec(prover, statement, suite_ext, regime, log_blowup)
                     });
                 }
             }
@@ -438,9 +641,14 @@ pub fn evaluate_all(instances: &BInstances, specs: &[Spec]) -> Vec<BRow> {
         .collect()
 }
 
-/// The main matrix ([`main_specs`]), sized.
-pub fn main_rows(instances: &BInstances, query_pow: usize, max_grinding: usize) -> Vec<BRow> {
-    evaluate_all(instances, &main_specs(query_pow, max_grinding))
+/// `prover`'s main matrix ([`main_specs`]), sized.
+pub fn main_rows(
+    instances: &BInstances,
+    prover: Prover,
+    query_pow: usize,
+    max_grinding: usize,
+) -> Vec<BRow> {
+    evaluate_all(instances, &main_specs(prover, query_pow, max_grinding))
 }
 
 /// The feasible row of `rows` with the fewest expected bytes that `keep`
@@ -458,12 +666,12 @@ pub fn smallest(rows: &[BRow], statement: Statement, regime: Regime) -> Option<&
     })
 }
 
-/// PoQ's rows: per regime, the main matrix's shape with the fewest expected
-/// PoQ bytes, in the three roles.
-pub fn poq_rows(instances: &BInstances) -> Vec<BRow> {
+/// PoQ's rows of `prover`'s candidate: per regime, the main matrix's
+/// configuration with the fewest expected PoQ bytes, in the three roles.
+pub fn poq_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
     let mut rows = Vec::new();
     for regime in Regime::ALL {
-        let candidates: Vec<BRow> = main_specs(QUERY_POW, MAX_GRINDING)
+        let candidates: Vec<BRow> = main_specs(prover, QUERY_POW, MAX_GRINDING)
             .into_iter()
             .filter(|s| s.statement == Statement::Pol && s.regime == Some(regime))
             .map(|s| Spec {
@@ -486,29 +694,49 @@ pub fn poq_rows(instances: &BInstances) -> Vec<BRow> {
     rows
 }
 
-/// The baseline rows: every statement, suite and extension at A's baseline
-/// (`ZkParams::baseline`: `ρ = 1/8`, 38 queries, query proof of work 16,
-/// binary folding to a constant, the root as the cap), independent
-/// batching.
-pub fn baseline_rows(instances: &BInstances) -> Vec<BRow> {
+/// The baseline rows of `prover`'s candidate: every statement, suite and
+/// extension, independent batching, no level claimed.
+///
+/// - FRI: A's baseline (`ZkParams::baseline`: `ρ = 1/8`, 38 queries, query
+///   proof of work 16, binary folding to a constant, the root as the cap).
+/// - STIR: `ρ = 1/8`, `t_0 = … = t_M` = A's 38 queries,
+///   [`rows_stir::STIR_BASELINE_OOD_SAMPLES`] out-of-domain sample, STIR's
+///   main shape, 16 bits at the commit and query sites (every query phase
+///   ground, as A's one query phase is; `max_grinding` names the commit
+///   site's), nothing elsewhere.
+///
+/// # Panics
+///
+/// If `prover` is A.
+pub fn baseline_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
         for suite_ext in SuiteExt::ALL {
             let p = ZkParams::baseline(suite_ext.ext().degree);
-            specs.push(Spec {
-                section: Section::Baseline,
+            let main = main_spec(
+                prover,
                 statement,
                 suite_ext,
+                Regime::ProvenUdr,
+                p.log_blowup,
+            );
+            let (log_arity, log_final, max_grinding) = match prover {
+                Prover::BStir => (
+                    main.log_arity,
+                    main.log_final,
+                    rows_stir::STIR_BASELINE_COMMIT_POW,
+                ),
+                _ => (p.max_log_arity, p.log_final_poly_len, 0),
+            };
+            specs.push(Spec {
+                section: Section::Baseline,
                 regime: None,
-                log_blowup: p.log_blowup,
-                log_arity: p.max_log_arity,
-                log_final: p.log_final_poly_len,
+                log_arity,
+                log_final,
                 cap: p.cap_height,
                 query_pow: p.query_pow_bits,
-                max_grinding: 0,
-                prover: Prover::BFri,
-                batching: Batching::Independent,
-                coset_leaves: false,
+                max_grinding,
+                ..main
             });
         }
     }
@@ -550,7 +778,7 @@ pub fn grinding_rows(instances: &BInstances, main: &[BRow]) -> Vec<BRow> {
     evaluate_all(instances, &specs)
 }
 
-/// One cell of a FRI shape sweep.
+/// One cell of a shape sweep (FRI's, or STIR's: [`crate::rows_stir`]).
 #[derive(Clone, Debug)]
 pub struct BFriCell {
     /// The cell: its statement, suite and extension, regime (and, in the
@@ -593,7 +821,7 @@ pub fn frontier(ranked: &[BRow]) -> Vec<BRow> {
 /// Evaluates `spec` at every cap of [`CAPS`] with one tuning (the cap
 /// changes no term), pushing the feasible rows to `ranked`; the count
 /// evaluated.
-fn every_cap(spec: Spec, instance: &Instance, ranked: &mut Vec<BRow>) -> usize {
+pub(crate) fn every_cap(spec: Spec, instance: &Instance, ranked: &mut Vec<BRow>) -> usize {
     let tuned = tune(&Spec { cap: 0, ..spec }, instance);
     for cap in CAPS {
         let row = evaluate_tuned(&Spec { cap, ..spec }, instance, Some(tuned.clone()));
@@ -604,11 +832,38 @@ fn every_cap(spec: Spec, instance: &Instance, ranked: &mut Vec<BRow>) -> usize {
     CAPS.len()
 }
 
-/// The FRI shape sweep: for every (ZKTransfer or PoL, suite and extension,
-/// regime) with a feasible main row, every arity, final length, cap, input
-/// coset leaves and batching at the blowup of its smallest main row,
-/// re-tuned, the feasible ones ranked by expected bytes.
-pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
+/// One shape of a sweep: `(log_first_folding, log_arity, log_final,
+/// coset_leaves, batching)`, the spec's fields it sets (STIR's
+/// `log_arity` is its later folds'; FRI's `log_first_folding` is 0).
+pub type Shape = (usize, usize, usize, bool, Batching);
+
+/// FRI's shapes of one FRI shape cell: arity × final length × input coset
+/// leaves × batching ([`FRI_SHAPES`] with the caps).
+pub fn fri_shapes() -> Vec<Shape> {
+    let mut out = Vec::new();
+    for log_arity in LOG_ARITIES {
+        for log_final in LOG_FINALS {
+            for coset_leaves in [false, true] {
+                for batching in BATCHINGS {
+                    out.push((0, log_arity, log_final, coset_leaves, batching));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A shape sweep of section `section` over `shapes` × [`CAPS`]: for every
+/// (ZKTransfer or PoL, suite and extension, regime) with a feasible row in
+/// `main` (one candidate's main matrix), every shape at the blowup of its
+/// smallest main row, re-tuned once per shape and capped, the feasible ones
+/// ranked by expected bytes.
+pub fn shape_cells(
+    instances: &BInstances,
+    main: &[BRow],
+    section: Section,
+    shapes: &[Shape],
+) -> Vec<BFriCell> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
         for suite_ext in SuiteExt::ALL {
@@ -621,22 +876,17 @@ pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
                 let mut ranked = Vec::new();
-                for log_arity in LOG_ARITIES {
-                    for log_final in LOG_FINALS {
-                        for coset_leaves in [false, true] {
-                            for batching in BATCHINGS {
-                                let spec = Spec {
-                                    section: Section::FriShape,
-                                    log_arity,
-                                    log_final,
-                                    coset_leaves,
-                                    batching,
-                                    ..best.spec
-                                };
-                                evaluated += every_cap(spec, instance, &mut ranked);
-                            }
-                        }
-                    }
+                for &(log_first_folding, log_arity, log_final, coset_leaves, batching) in shapes {
+                    let spec = Spec {
+                        section,
+                        log_first_folding,
+                        log_arity,
+                        log_final,
+                        coset_leaves,
+                        batching,
+                        ..best.spec
+                    };
+                    evaluated += every_cap(spec, instance, &mut ranked);
                 }
                 ranked.sort_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()));
                 cells.push(BFriCell {
@@ -644,13 +894,21 @@ pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
                     evaluated,
                     ranked,
                     max_log_blowup: best.spec.log_blowup,
-                    max_log_final: LOG_FINALS[LOG_FINALS.len() - 1],
+                    max_log_final: shapes.iter().map(|s| s.2).max().unwrap_or(0),
                     frontier: Vec::new(),
                 });
             }
         }
     }
     cells
+}
+
+/// The FRI shape sweep: for every (ZKTransfer or PoL, suite and extension,
+/// regime) with a feasible main row, every arity, final length, cap, input
+/// coset leaves and batching at the blowup of its smallest main row,
+/// re-tuned, the feasible ones ranked by expected bytes.
+pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
+    shape_cells(instances, main, Section::FriShape, &fri_shapes())
 }
 
 /// The suites and extensions of the extended sweep for `statement` in
@@ -677,19 +935,23 @@ pub fn extended_suites(rows: &[&BRow], statement: Statement, regime: Regime) -> 
     out
 }
 
-/// The extended sweep: for ZKTransfer and PoL in every regime, on
-/// [`extended_suites`] (from `main` and the sweep's `cells`), every blowup
-/// of [`EXTENDED_LOG_BLOWUPS`] × final length of [`EXTENDED_LOG_FINALS`] ×
-/// arity of [`LOG_ARITIES`] × cap × input coset leaves, independent
+/// An extended sweep of `prover`'s candidate in section `section`: for
+/// ZKTransfer and PoL in every regime, on [`extended_suites`] (from `main`
+/// and the shape sweep's `cells`), every blowup of [`EXTENDED_LOG_BLOWUPS`]
+/// × final length of [`EXTENDED_LOG_FINALS`] × fold of `folds`
+/// (`(log_first_folding, log_arity, coset_leaves)`) × cap, independent
 /// batching, re-tuned and ranked by expected bytes; then, while the
 /// smallest shape sits at the largest blowup (or final length) evaluated,
 /// one more blowup (final length), up to [`EXTENDED_LOG_BLOWUP_LIMIT`]
-/// ([`EXTENDED_LOG_FINAL_LIMIT`]). Each cell also carries its
-/// [`frontier`] within prover A's search range.
-pub fn fri_extended_cells(
+/// ([`EXTENDED_LOG_FINAL_LIMIT`]). Each cell also carries its [`frontier`]
+/// within prover A's search range.
+pub fn extended_cells(
     instances: &BInstances,
     main: &[BRow],
     cells: &[BFriCell],
+    prover: Prover,
+    section: Section,
+    folds: &[(usize, usize, bool)],
 ) -> Vec<BFriCell> {
     let pool: Vec<&BRow> = main
         .iter()
@@ -700,12 +962,13 @@ pub fn fri_extended_cells(
         for statement in [Statement::ZkTransfer, Statement::Pol] {
             for suite_ext in extended_suites(&pool, statement, regime) {
                 let base = Spec {
-                    section: Section::FriExtended,
+                    section,
                     log_blowup: 0,
                     log_arity: 0,
                     log_final: 0,
                     cap: 0,
-                    ..main_spec(statement, suite_ext, regime, 0)
+                    log_first_folding: 0,
+                    ..main_spec(prover, statement, suite_ext, regime, 0)
                 };
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
@@ -719,17 +982,16 @@ pub fn fri_extended_cells(
                             if !done.insert((log_blowup, log_final)) {
                                 continue;
                             }
-                            for log_arity in LOG_ARITIES {
-                                for coset_leaves in [false, true] {
-                                    let spec = Spec {
-                                        log_blowup,
-                                        log_arity,
-                                        log_final,
-                                        coset_leaves,
-                                        ..base
-                                    };
-                                    evaluated += every_cap(spec, instance, &mut ranked);
-                                }
+                            for &(log_first_folding, log_arity, coset_leaves) in folds {
+                                let spec = Spec {
+                                    log_blowup,
+                                    log_first_folding,
+                                    log_arity,
+                                    log_final,
+                                    coset_leaves,
+                                    ..base
+                                };
+                                evaluated += every_cap(spec, instance, &mut ranked);
                             }
                         }
                     }
@@ -756,4 +1018,27 @@ pub fn fri_extended_cells(
         }
     }
     out
+}
+
+/// FRI's extended sweep ([`extended_cells`]): every arity of
+/// [`LOG_ARITIES`] with and without input coset leaves.
+pub fn fri_extended_cells(
+    instances: &BInstances,
+    main: &[BRow],
+    cells: &[BFriCell],
+) -> Vec<BFriCell> {
+    let mut folds = Vec::new();
+    for log_arity in LOG_ARITIES {
+        for coset_leaves in [false, true] {
+            folds.push((0, log_arity, coset_leaves));
+        }
+    }
+    extended_cells(
+        instances,
+        main,
+        cells,
+        Prover::BFri,
+        Section::FriExtended,
+        &folds,
+    )
 }

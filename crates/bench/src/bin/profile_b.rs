@@ -218,6 +218,7 @@ impl Cell {
             prover: pq_bench::spec::Prover::A,
             batching: Batching::Powers,
             coset_leaves: false,
+            log_first_folding: 0,
         }
     }
 }
