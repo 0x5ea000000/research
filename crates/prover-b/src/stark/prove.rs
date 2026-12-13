@@ -506,14 +506,30 @@ where
         let gammas = self.gammas(&mut transcript, opened.len());
         let deep = self.deep(&gammas, &opened, zeta, zeta_next);
 
-        // Step 12: f on K, stored order (the input trees' matrices).
+        // Step 12: f on K, stored order (the input trees' matrices), on the
+        // points the IOPP reads (a prefix of K's stored order).
         let prep_k = self.prep.as_ref().map(|pk| &*pk.tree.matrices()[0]);
         let aux_k = aux_parts.as_ref().map(|(.., tree)| &*tree.matrices()[0]);
-        let f = self.deep_codeword(
-            &deep,
-            [prep_k, Some(&*main_k), aux_k, Some(&*chunk_lde)],
-            &rand_lde,
-        );
+        let mats = [prep_k, Some(&*main_k), aux_k, Some(&*chunk_lde)];
+        let f_len = I::codeword_len(p, &self.iopp, d.log_t);
+        let f = self.deep_codeword(&deep, mats, &rand_lde, f_len);
+        #[cfg(debug_assertions)]
+        if inputs.check {
+            // The honest f has degree < T: its interpolant on K has no
+            // coefficient beyond T, and the prefix is its values there.
+            let full = if f_len == lde {
+                f.clone()
+            } else {
+                self.deep_codeword(&deep, mats, &rand_lde, lde)
+            };
+            debug_assert_eq!(f[..], full[..f_len], "f's prefix");
+            let coeffs =
+                ntt::coeffs_from_coset_evals(crate::iopp::fold::flatten::<S::F, EF>(&full), shift);
+            debug_assert!(
+                coeffs.values[t * k..].iter().all(|c| c.is_zero()),
+                "the DEEP codeword has degree < T"
+            );
+        }
 
         // Step 13.
         phase!(Fri);

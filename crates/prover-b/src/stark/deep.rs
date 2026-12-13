@@ -222,22 +222,29 @@ where
         }
     }
 
-    /// `f` at every point of `K` (stored order), from the input matrices on
-    /// `K` (preprocessed, main, LogUp, quotient; `None` if absent) and the
-    /// randomizer's columns.
+    /// `f` at the first `len` points of `K` (stored order; all of `K` at
+    /// `len = |K|`), from the input matrices on `K` (preprocessed, main,
+    /// LogUp, quotient; `None` if absent) and the randomizer's columns.
     pub(super) fn deep_codeword(
         &self,
         deep: &Deep<EF>,
         mats: [Option<&Mat<S::F>>; 4],
         rand: &Mat<S::F>,
+        len: usize,
     ) -> Vec<EF> {
-        let d = &self.dims;
-        let lde = d.lde();
+        // The first `len` points of K in stored order: the coset of the
+        // subgroup of order `len`, in its own bit-reversed order.
+        assert!(
+            len.is_power_of_two() && len <= self.dims.lde(),
+            "a power-of-two prefix of K"
+        );
+        let log_len = len.trailing_zeros() as usize;
+        let lde = len;
         let shift = ntt::default_shift::<S::F>();
         let points: Vec<S::F> = {
-            let natural = Coset::new(d.log_lde, shift).elements();
+            let natural = Coset::new(log_len, shift).elements();
             (0..lde)
-                .map(|r| natural[reverse_bits(r, d.log_lde)])
+                .map(|r| natural[reverse_bits(r, log_len)])
                 .collect()
         };
         let den_z: Vec<EF> = points

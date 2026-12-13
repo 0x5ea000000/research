@@ -71,9 +71,18 @@ pub trait Iopp<S: Suite, EF: BExt<S::F>> {
     /// rule D4 counts them with the input trees).
     fn tree_leaves(b: &BParams, p: &Self::Params, log_degree: usize) -> Vec<usize>;
 
-    /// Proves that `codeword` (on `K`, stored order) is of degree
-    /// `< 2^log_degree`, drawing the salts of its trees from `salts`;
-    /// returns the proof and the query positions (leaf indices).
+    /// The points of `f` the prover reads: the first ones of `K` in stored
+    /// order, all of `K` unless the candidate says otherwise. The STARK
+    /// layer computes the DEEP codeword on these points only.
+    fn codeword_len(b: &BParams, _p: &Self::Params, log_degree: usize) -> usize {
+        1 << (log_degree + b.log_blowup)
+    }
+
+    /// Proves that `f`, of which `codeword` holds the first
+    /// [`codeword_len`](Self::codeword_len) points of `K` (stored order) or
+    /// more, is of degree `< 2^log_degree`, drawing the salts of its trees
+    /// from `salts`; returns the proof and the query positions (leaf
+    /// indices).
     fn prove(
         b: &BParams,
         p: &Self::Params,

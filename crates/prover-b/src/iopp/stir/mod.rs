@@ -432,6 +432,13 @@ where
         tree_leaves(b, p, log_degree)
     }
 
+    /// `T = 2^log_degree`: `ĝ_1`, of `T/k_0` coefficients, is the
+    /// interpolant of `f`'s fold on the first `T/k_0` points of
+    /// `L_0^{k_0}`, the folds of `f` on the first `T` points of `K` (prove.rs).
+    fn codeword_len(_b: &BParams, _p: &StirParams, log_degree: usize) -> usize {
+        1 << log_degree
+    }
+
     fn prove(
         b: &BParams,
         p: &StirParams,

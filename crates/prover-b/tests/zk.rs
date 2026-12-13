@@ -28,7 +28,9 @@
 //! - `stir_transcript_is_a_function_of_the_codeword`: with STIR as the
 //!   IOPP, the STIR proof inside each of two STARK proofs of different
 //!   witnesses is the one STIR's prover gives, run alone, on the attempt's
-//!   DEEP codeword, its transcript at the IOPP's start and the IOPP
+//!   DEEP codeword as STIR reads it (its first `T` points of `K`, the
+//!   prefix the STARK layer computes), its transcript at the IOPP's start
+//!   and the IOPP
 //!   generator rebuilt from its seed: nothing else of the attempt (trace,
 //!   masks, the other generators) enters it; replacing any one of the three
 //!   inputs by the other attempt's changes the proof.
@@ -564,6 +566,15 @@ where
         };
         let (pa, pos_a, ia) = run(&a, 11);
         let (pb, pos_b, ib) = run(&b, 12);
+        // The captured codeword is what STIR reads: f on the first T points.
+        for inputs in [&ia, &ib] {
+            assert_eq!(
+                inputs.codeword.len(),
+                1 << log_degree,
+                "{}: f on T points",
+                S::NAME
+            );
+        }
         assert!(pa != pb, "{}: the two STIR proofs differ", S::NAME);
         assert_ne!(ia.codeword, ib.codeword);
         assert_ne!(ia.salt_seed, ib.salt_seed);

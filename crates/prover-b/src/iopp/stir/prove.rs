@@ -2,8 +2,15 @@
 //! proof*).
 //!
 //! `ĝ_1` comes from `f`'s values: `f` folded on `K`'s fold cosets (the coset
-//! fold of `iopp::fold`) is `ĝ_1` on `L_0^{k_0}`, whose rate is `K`'s, so
-//! `ĝ_1` is its interpolant there (its first `d_1` coefficients). Later
+//! fold of `iopp::fold`) is `ĝ_1` on `L_0^{k_0}`. A polynomial of `d_1 =
+//! T/k_0` coefficients is fixed by its values on any `d_1` points, and in
+//! the stored (bit-reversed) order the first `T` points of `K` are the coset
+//! `s·⟨ω_T⟩`, whose fold cosets give the first `d_1` points of `L_0^{k_0}`,
+//! the coset `s^{k_0}·⟨ω_{d_1}⟩`: `ĝ_1` is the interpolant of `f`'s fold
+//! there, and the prover reads `f` on those `T` points only (`f` has degree
+//! `< T`, so this is the interpolant of its fold on all of `L_0^{k_0}`). The
+//! answers at round 1's shift points, anywhere in `L_0^{k_0}`, are `ĝ_1`'s
+//! values from its coefficients. Later
 //! polynomials stay in coefficient form (`quotient`, `deg_cor`,
 //! `poly_fold`); each `g_i` is `ĝ_i` evaluated on `L_i`, one `EF` column
 //! committed as its `k` base columns in a salted tree of `k_i`-row coset
@@ -109,10 +116,10 @@ fn quotient_by_evals<F: TwoAdicField + Ord, EF: BExt<F>>(
     Some(q)
 }
 
-/// STIR's proof of `codeword` (`f` on `K`, stored order) for the degree
-/// bound `2^log_degree`, with `cheat`'s deviations; returns the proof and
-/// round 1's shift indices in draw order (the positions of the input
-/// trees).
+/// STIR's proof of `f` for the degree bound `T = 2^log_degree`, `codeword`
+/// holding `f` on the first `T` points of `K` (stored order) or more (only
+/// those are read), with `cheat`'s deviations; returns the proof and round
+/// 1's shift indices in draw order (the positions of the input trees).
 pub(super) fn prove<S, EF>(
     b: &BParams,
     p: &StirParams,
@@ -128,7 +135,11 @@ where
     EF: BExt<S::F>,
 {
     phase!(StirFold);
-    let log_lde = codeword.len().trailing_zeros() as usize;
+    let log_lde = log_degree + b.log_blowup;
+    assert!(
+        codeword.len() >= 1 << log_degree && codeword.len() <= 1 << log_lde,
+        "STIR reads f on the first T points of K"
+    );
     let geo = Geometry::<S::F>::new(log_lde, log_degree, p);
     let m = geo.m();
     let t = geo.queries(b, p);
@@ -144,9 +155,10 @@ where
     // Transcript 1, then ĝ_1 from f's values.
     let fold0_pow = transcript.grind(b.pow.commit);
     let r_fold: EF = transcript.sample_ext();
+    // f on s·⟨ω_T⟩, folded onto s^{k_0}·⟨ω_{d_1}⟩.
     let folded = fold_word(
-        codeword.to_vec(),
-        r[0].log_n,
+        codeword[..1 << log_degree].to_vec(),
+        log_degree,
         r[0].log_fold,
         geo.domains[0].shift(),
         one_off(1, r_fold),
