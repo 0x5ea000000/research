@@ -2834,7 +2834,7 @@ fn stir_markdown_has_three_way_headlines() {
     again.set("prove_ms_4t", "789");
     again.set("within_budget", "true");
     let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]), None);
-    assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run"));
+    assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run (the row of "));
     assert!(doc.contains("every other B-FRI figure are its committed CSV's"));
     assert!(!doc.contains("### First fold"));
     assert!(doc.contains("789 / 123 / 456"));

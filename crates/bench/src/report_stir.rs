@@ -64,9 +64,9 @@ const RECHECK_4T: [&str; 5] = [
 /// them (`recheck`, matched by key; `matrix --prover b-fri --keys …`): its
 /// one-thread and pool times and generators, and, where it has four-thread
 /// times, those and their budget verdict. Bytes and every calculator column
-/// stay the committed CSV's. The records and how many were overridden.
-pub fn apply_fri_recheck(fri: &[Record], recheck: &[Record]) -> (Vec<Record>, usize) {
-    let mut n = 0;
+/// stay the committed CSV's. The records and the keys of those overridden.
+pub fn apply_fri_recheck(fri: &[Record], recheck: &[Record]) -> (Vec<Record>, Vec<String>) {
+    let mut keys = Vec::new();
     let out = fri
         .iter()
         .map(|r| {
@@ -75,7 +75,7 @@ pub fn apply_fri_recheck(fri: &[Record], recheck: &[Record]) -> (Vec<Record>, us
                 .iter()
                 .find(|x| x.get("key") == r.get("key") && !x.get("prove_ms_pool").is_empty());
             if let Some(again) = again {
-                n += 1;
+                keys.push(r.get("key"));
                 for c in RECHECK_POOL {
                     r.set(c, again.get(c));
                 }
@@ -88,7 +88,68 @@ pub fn apply_fri_recheck(fri: &[Record], recheck: &[Record]) -> (Vec<Record>, us
             r
         })
         .collect();
-    (out, n)
+    (out, keys)
+}
+
+/// Which of B-FRI's rows `keys` names, in words: how many of them the
+/// headline tables show, and the cells of the others.
+pub fn recheck_words(fri: &[Record], keys: &[String]) -> String {
+    let mut shown = Vec::new();
+    for (_, keep, _) in headline_keeps() {
+        for statement in STATEMENTS {
+            for regime in REGIMES {
+                if let Some(r) = smallest(fri, statement, regime, keep) {
+                    shown.push(r.get("key"));
+                }
+            }
+        }
+    }
+    let (headline, others): (Vec<&String>, Vec<&String>) =
+        keys.iter().partition(|k| shown.contains(k));
+    // The other rows' cells: statement, suite and extension, then regimes.
+    let mut cells: Vec<(String, Vec<String>)> = Vec::new();
+    for key in &others {
+        let r = fri
+            .iter()
+            .find(|r| r.get("key") == **key)
+            .expect("a re-measured key is a B-FRI row");
+        let cell = format!(
+            "{} {} {}",
+            r.get("statement"),
+            r.get("suite"),
+            ext_label(&r.get("ext"))
+        );
+        let regime = r.get("regime");
+        match cells.iter_mut().find(|(c, _)| *c == cell) {
+            Some((_, regimes)) if regimes.contains(&regime) => {}
+            Some((_, regimes)) => regimes.push(regime),
+            None => cells.push((cell, vec![regime])),
+        }
+    }
+    let and = |v: &[String]| match v {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    let cells: Vec<String> = cells
+        .iter()
+        .map(|(c, regimes)| format!("{c} {}", and(regimes)))
+        .collect();
+    let rows = |n: usize| match n {
+        1 => "the row".to_string(),
+        n => format!("the {n} rows"),
+    };
+    let mut parts = Vec::new();
+    if !headline.is_empty() {
+        parts.push(format!(
+            "{} of its three headline tables",
+            rows(headline.len())
+        ));
+    }
+    if !others.is_empty() {
+        parts.push(format!("{} of {}", rows(others.len()), and(&cells)));
+    }
+    and(&parts)
 }
 
 /// `t_0/t_1/…/t_M` of a STIR record.
@@ -143,9 +204,10 @@ fn short(r: &Record) -> String {
 
 /// The header: the zero-knowledge basis, the soundness accounting, the
 /// conjectured regime's derivation, the machine, the budget and the sources
-/// of A's and B-FRI's figures (`rechecked`: B-FRI's rows whose prove times
-/// come from a re-measurement).
-pub fn header(rechecked: Option<usize>) -> String {
+/// of A's and B-FRI's figures (`rechecked`: how many of B-FRI's rows have
+/// their prove times from a re-measurement, and which, in words:
+/// [`recheck_words`]).
+pub fn header(rechecked: Option<(usize, &str)>) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
@@ -173,8 +235,8 @@ pub fn header(rechecked: Option<usize>) -> String {
         crate::fast_report::CSV_STEM,
         crate::rows_b::CSV_STEM,
         match rechecked {
-            Some(n) => format!(
-                " For {n} of B-FRI's rows, re-measured in this run, its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other B-FRI figure are its committed CSV's."
+            Some((n, which)) => format!(
+                " For {n} of B-FRI's rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other B-FRI figure are its committed CSV's."
             ),
             None => String::new(),
         }
@@ -187,13 +249,10 @@ pub fn header(rechecked: Option<usize>) -> String {
 /// the same A and B-FRI cells) and marks a STIR choice beyond that range.
 type Keep = (&'static str, fn(&Record) -> bool, bool);
 
-/// The three headline tables: per statement and regime, the smallest proof
-/// of each prover within A's search range (like for like), within the
-/// wallet budget (with the like-for-like ratios), and overall, each row
-/// A | B-FRI | B-STIR with STIR / A and STIR / FRI.
-pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
-    let mut out = String::new();
-    let keeps: [Keep; 3] = [
+/// The filters of the three headline tables: within A's search range,
+/// within the wallet budget, overall.
+fn headline_keeps() -> [Keep; 3] {
+    [
         (
             "Smallest within prover A's search range (blowup and final length at most 128): like for like",
             in_a_range,
@@ -205,8 +264,16 @@ pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
             any,
             false,
         ),
-    ];
-    for (title, keep, like_for_like) in keeps {
+    ]
+}
+
+/// The three headline tables: per statement and regime, the smallest proof
+/// of each prover within A's search range (like for like), within the
+/// wallet budget (with the like-for-like ratios), and overall, each row
+/// A | B-FRI | B-STIR with STIR / A and STIR / FRI.
+pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
+    let mut out = String::new();
+    for (title, keep, like_for_like) in headline_keeps() {
         let _ = writeln!(out, "**{title}.**\n");
         let mut rows = Vec::new();
         for statement in STATEMENTS {
@@ -670,14 +737,15 @@ pub fn markdown_with(
 ) -> String {
     let (fri, rechecked) = match fri_recheck {
         Some(recheck) => {
-            let (f, n) = apply_fri_recheck(fri, recheck);
-            (f, Some(n))
+            let (f, keys) = apply_fri_recheck(fri, recheck);
+            let which = recheck_words(&f, &keys);
+            (f, Some((keys.len(), which)))
         }
         None => (fri.to_vec(), None),
     };
     let mut s = String::new();
     let _ = writeln!(s, "## Basis\n");
-    s += &header(rechecked);
+    s += &header(rechecked.as_ref().map(|(n, w)| (*n, w.as_str())));
     let _ = writeln!(s, "\n## Headline: B-STIR next to B-FRI and prover A\n");
     s += &headline(stir, &fri, a);
     let _ = writeln!(s, "### Per suite and extension\n");
