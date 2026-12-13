@@ -2218,8 +2218,9 @@ fn stir_main_row_set_is_the_matrix() {
 /// batching, 840 shapes per cell, ranked by the size model); the extended
 /// sweep (every first and later fold, widened while its smallest shape sits
 /// at the edge) with its frontier; the model check (later folds by 4, final
-/// lengths 2 to 16, caps 3 and 4, every first fold); and the calibration's
-/// 24 rows spread over them.
+/// lengths 8 to 16, caps 3 and 4, every first fold: finals of 2 or 4 are
+/// refused with folds by 4, `t_{M−1} + s` staying below `d_M`); and the
+/// calibration's 24 rows spread over them.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -2333,7 +2334,7 @@ fn stir_sections_counts() {
     for row in &check {
         assert_eq!(row.spec.section, Section::ModelCheck);
         assert_eq!(row.spec.log_arity, 2);
-        assert!((1..=4).contains(&row.spec.log_final));
+        assert!((3..=4).contains(&row.spec.log_final));
         assert!((3..=4).contains(&row.spec.cap));
         check_stir_row(row);
     }
@@ -2771,6 +2772,7 @@ fn stir_markdown_has_three_way_headlines() {
         "random-words analogue of Lemma 5.4",
         "3 s (PoL) or 15 s (ZKTransfer)",
         "i9-13980HX",
+        "(`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`)",
     ] {
         assert!(doc.contains(needle), "{needle}");
     }
@@ -2785,25 +2787,34 @@ fn stir_markdown_has_three_way_headlines() {
         .collect();
     assert_eq!(tables.len(), 3);
     for (i, t) in tables.iter().enumerate() {
-        let head: Vec<&str> = t[0].split(" | ").collect();
-        for col in ["B-STIR", "B-FRI", "prover A", "STIR / A", "STIR / FRI"] {
-            assert!(
-                head.iter().any(|h| h.trim_matches('|').trim() == col),
-                "{col}"
-            );
-        }
+        let head: Vec<&str> = t[0].trim_matches('|').split(" | ").map(str::trim).collect();
+        // A | B-FRI | B-STIR, then STIR's ratios.
+        let at = |col: &str| {
+            head.iter()
+                .position(|h| *h == col)
+                .unwrap_or_else(|| panic!("{col}"))
+        };
+        assert_eq!(
+            ["prover A", "B-FRI", "B-STIR", "STIR / A", "STIR / FRI"].map(at),
+            [2, 5, 8, 11, 12]
+        );
         assert_eq!(t.len(), 1 + 6, "six statement and regime rows");
         for row in &t[1..] {
             let cells: Vec<&str> = row.trim_matches('|').split(" | ").map(str::trim).collect();
             assert!(
-                cells[2].starts_with("kb-rpo KB⁵, ρ = 1/8, folds 2 then 16"),
+                cells[2].starts_with("kb-rpo KB⁵, ρ = 1/8, arity 16"),
                 "{row}"
             );
-            assert!(cells[2].contains("queries 40/12/8"), "{row}");
-            assert_eq!(cells[3], "**60 000**");
+            assert!(
+                cells[8].starts_with("kb-rpo KB⁵, ρ = 1/8, folds 2 then 16"),
+                "{row}"
+            );
+            assert!(cells[8].contains("queries 40/12/8"), "{row}");
+            assert_eq!(cells[3], "**100 000**");
             assert_eq!(cells[6], "**80 000**");
-            assert_eq!(cells[9], "**100 000**");
-            assert_eq!(cells[4], "600 / 300 / 2 400");
+            assert_eq!(cells[9], "**60 000**");
+            assert_eq!(cells[4], "1 000 / 500 / 4 000");
+            assert_eq!(cells[10], "600 / 300 / 2 400");
             assert_eq!((cells[11], cells[12]), ("0.60", "0.75"), "{row}");
             if i == 1 {
                 assert_eq!((cells[13], cells[14]), ("0.60", "0.75"), "{row}");
@@ -2919,4 +2930,50 @@ fn stir_csv_matches_the_calculator() {
     }
     assert!(per_section["stir-shape"] >= 48 * rows::TOP);
     assert!(per_section["stir-extended"] >= 6 * rows::TOP);
+}
+
+/// A `--sections` value that the chosen prover's run does not build is an
+/// error naming the prover's sections, in the library and in the binary
+/// (which exits before sizing any row); the defaults pass.
+#[test]
+fn sections_must_belong_to_the_prover() {
+    for prover in [Prover::A, Prover::BFri, Prover::BStir] {
+        assert_eq!(
+            Section::check_for(prover, Section::of(prover).iter().copied()),
+            Ok(())
+        );
+    }
+    assert_eq!(Section::of(Prover::BStir), &Section::STIR);
+    let e = Section::check_for(Prover::BStir, [Section::Main, Section::FriShape])
+        .expect_err("fri-shape is not STIR's");
+    assert_eq!(
+        e,
+        "--sections: fri-shape is not a section of prover b-stir (its sections: \
+         main,poq,baseline,grinding,stir-shape,model-check,stir-extended)"
+    );
+    for (prover, section) in [
+        (Prover::BFri, Section::StirShape),
+        (Prover::BFri, Section::ModelCheck),
+        (Prover::BStir, Section::FriExtended),
+        (Prover::BStir, Section::AirOpt),
+        (Prover::A, Section::StirExtended),
+    ] {
+        assert!(
+            Section::check_for(prover, [section]).is_err(),
+            "{prover:?} {section:?}"
+        );
+    }
+    for (prover, sections) in [("b-stir", "main,fri-shape"), ("b-fri", "stir-shape")] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_matrix"))
+            .args(["--prover", prover, "--sections", sections, "--dry-run"])
+            .output()
+            .expect("run the matrix binary");
+        assert_eq!(out.status.code(), Some(2), "{prover} {sections}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("is not a section of prover") && err.contains("its sections: main,"),
+            "{err}"
+        );
+        assert!(out.stdout.is_empty(), "nothing sized");
+    }
 }

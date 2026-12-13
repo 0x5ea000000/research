@@ -1,7 +1,7 @@
 //! Prover B's STIR document tables (`matrix --prover b-stir --markdown`),
 //! from its CSV and the committed CSVs of prover A
-//! (`2026-12-10-prover-a-fast.csv`) and of prover B with FRI
-//! (`2026-12-11-prover-b-fri.csv`), read, never re-run.
+//! ([`crate::fast_report::CSV_STEM`]) and of prover B with FRI
+//! ([`crate::rows_b::CSV_STEM`]), read, never re-run.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as prover B's FRI document
@@ -163,7 +163,9 @@ pub fn header(rechecked: Option<usize>) -> String {
     );
     let _ = writeln!(
         s,
-        "- **Sources.** Prover A's figures are those of its committed CSV (`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`), each from its own run on the same machine and setting, not from this run.{}",
+        "- **Sources.** Prover A's figures are those of its committed CSV (`{}.csv`) and B-FRI's of its own (`{}.csv`), each from its own run on the same machine and setting, not from this run.{}",
+        crate::fast_report::CSV_STEM,
+        crate::rows_b::CSV_STEM,
         match rechecked {
             Some(n) => format!(
                 " B-FRI's prove times (and, where it has four-thread times, its budget verdicts) are those of a re-measurement of its headline rows in this run: {n} rows."
@@ -182,7 +184,7 @@ type Keep = (&'static str, fn(&Record) -> bool, bool);
 /// The three headline tables: per statement and regime, the smallest proof
 /// of each prover within A's search range (like for like), within the
 /// wallet budget (with the like-for-like ratios), and overall, each row
-/// B-STIR | B-FRI | A with STIR / A and STIR / FRI.
+/// A | B-FRI | B-STIR with STIR / A and STIR / FRI.
 pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
     let mut out = String::new();
     let keeps: [Keep; 3] = [
@@ -217,9 +219,9 @@ pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
                 if like_for_like && rs.is_some_and(|r| !in_a_range(r)) {
                     s_cell[0] += " (beyond A's range)";
                 }
-                row.extend(s_cell);
-                row.extend(cell(rf, b_configuration));
                 row.extend(cell(ra, configuration));
+                row.extend(cell(rf, b_configuration));
+                row.extend(s_cell);
                 let v = |r: Option<&Record>| r.map_or(f64::NAN, bytes);
                 row.push(ratio(v(rs), v(ra)));
                 row.push(ratio(v(rs), v(rf)));
@@ -234,13 +236,13 @@ pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
         let mut head = vec![
             "statement",
             "regime",
-            "B-STIR",
+            "prover A",
             "bytes",
             "ms, 4 / 16 / 1 thr",
             "B-FRI",
             "bytes",
             "ms, 4 / 16 / 1 thr",
-            "prover A",
+            "B-STIR",
             "bytes",
             "ms, 4 / 16 / 1 thr",
             "STIR / A",

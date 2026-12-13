@@ -16,6 +16,10 @@ use crate::rows::{Instances, zk_shape};
 use crate::spec::Spec;
 use crate::table::{self, Record};
 
+/// The CSV of prover A's 2026-12-10 run (in `docs/benchmarks`), the matrix
+/// binary's default and the CSV the prover-B documents compare against.
+pub const CSV_STEM: &str = "2026-12-10-prover-a-fast";
+
 const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
 

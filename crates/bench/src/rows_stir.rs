@@ -26,8 +26,12 @@
 //!   ([`crate::rows_b::frontier`]: at each blowup up to 128, the model's
 //!   smallest shape with a final length of at most 128);
 //! - **model check** ([`model_check_rows`]): shapes the top ranks never reach
-//!   (later folds by 4, final lengths 2 to 16, caps 3 and 4, every first
-//!   fold), proven only to check the size model there.
+//!   (later folds by 4, final lengths 8 to 16, caps 3 and 4, every first
+//!   fold), proven only to check the size model there. STIR needs
+//!   `t_{M−1} + s` below the last round's degree `d_M`, four times the
+//!   final length with folds by 4, so final lengths of 2 or 4 are refused at
+//!   the query counts the conjectured regime needs; the blowup of 32 keeps
+//!   those counts low enough for finals of 8 and 16.
 
 use core::ops::RangeInclusive;
 
@@ -59,11 +63,14 @@ pub const STIR_BASELINE_OOD_SAMPLES: usize = 1;
 /// The baseline's commit proof of work, bits (its `max_grinding`).
 pub const STIR_BASELINE_COMMIT_POW: usize = 16;
 /// The model check's shapes, `(log2 k_0, log2 k, log2` of the final length`,
-/// cap)`: later folds by 4, final lengths 2 to 16, caps 3 and 4, one per
-/// first fold at least.
+/// cap)`: later folds by 4, final lengths 8 to 16, caps 3 and 4, one per
+/// first fold at least. Final lengths of 2 or 4 are refused with folds by 4
+/// (`t_{M−1} + s` must stay below `d_M`, four times the final length, and
+/// the conjectured regime needs more queries than that).
 pub const STIR_MODEL_CHECK_SHAPES: [(usize, usize, usize, usize); 4] =
     [(1, 2, 4, 3), (2, 2, 4, 4), (3, 2, 3, 3), (4, 2, 4, 4)];
-/// The model check's blowup (as `log2`).
+/// The model check's blowup (as `log2`): 32, so that the last round's
+/// queries stay below `d_M` at final lengths of 8 and 16.
 pub const STIR_MODEL_CHECK_LOG_BLOWUP: usize = 5;
 /// The calibration's rows ([`calibration_keys`]).
 pub const CALIBRATION_ROWS: usize = 24;

@@ -284,6 +284,61 @@ impl Section {
         Self::FriExtended,
     ];
 
+    /// Prover A's sections: [`Self::ALL`] and the AIR optimization.
+    pub const A: [Self; 8] = [
+        Self::Main,
+        Self::Poq,
+        Self::Baseline,
+        Self::Grinding,
+        Self::FriShape,
+        Self::ModelCheck,
+        Self::FriExtended,
+        Self::AirOpt,
+    ];
+
+    /// Prover B's sections with FRI, in table order (no model check, no AIR
+    /// optimization).
+    pub const FRI: [Self; 6] = [
+        Self::Main,
+        Self::Poq,
+        Self::Baseline,
+        Self::Grinding,
+        Self::FriShape,
+        Self::FriExtended,
+    ];
+
+    /// The sections a run of `prover` builds.
+    pub const fn of(prover: Prover) -> &'static [Self] {
+        match prover {
+            Prover::A => &Self::A,
+            Prover::BFri => &Self::FRI,
+            Prover::BStir => &Self::STIR,
+        }
+    }
+
+    /// `Ok` if every section of `sections` is one a run of `prover` builds
+    /// ([`Self::of`]); otherwise the error names the first that is not and
+    /// the prover's sections.
+    ///
+    /// # Errors
+    ///
+    /// A section `prover`'s run does not build.
+    pub fn check_for(
+        prover: Prover,
+        sections: impl IntoIterator<Item = Self>,
+    ) -> Result<(), String> {
+        let valid = Self::of(prover);
+        match sections.into_iter().find(|s| !valid.contains(s)) {
+            None => Ok(()),
+            Some(s) => Err(format!(
+                "--sections: {} is not a section of prover {} (its sections: {})",
+                s.name(),
+                prover.name(),
+                valid.iter().map(|v| v.name()).collect::<Vec<_>>().join(",")
+            )),
+        }
+    }
+
     /// Prover B's sections with STIR, in table order.
     pub const STIR: [Self; 7] = [
         Self::Main,

@@ -130,6 +130,9 @@
 //!   tables, and the document says so.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
+//! - A `--sections` value the chosen prover's run does not build
+//!   (`pq_bench::spec::Section::of`) is an error naming its sections: the
+//!   binary exits with status 2 before sizing any row.
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -155,7 +158,7 @@ use pq_prover::BulkRng;
 const MATRIX_STEM: &str = "2026-12-09-prover-a-matrix";
 const AIR_OPT_STEM: &str = "2026-12-09-prover-a-air-opt";
 /// The CSV a run writes by default.
-const FAST_STEM: &str = "2026-12-10-prover-a-fast";
+const FAST_STEM: &str = fast_report::CSV_STEM;
 
 struct Args {
     /// `--prover`: A (default), B with FRI (`b-fri`) or B with STIR
@@ -206,7 +209,7 @@ fn args() -> Args {
         query_pow: QUERY_POW,
         max_grinding: MAX_GRINDING,
         reps: 3,
-        sections: Section::ALL.into_iter().chain([Section::AirOpt]).collect(),
+        sections: Section::A.into_iter().collect(),
         sections_set: false,
         keys: Vec::new(),
         phase: "keys".to_string(),
@@ -304,7 +307,7 @@ fn args() -> Args {
                 a.csv = rows_b::CSV_STEM.to_string();
             }
             if !a.sections_set {
-                a.sections = B_SECTIONS.into_iter().collect();
+                a.sections = Section::FRI.into_iter().collect();
             }
         }
         Prover::BStir => {
@@ -317,18 +320,13 @@ fn args() -> Args {
         }
         Prover::A => {}
     }
+    // A section the prover's run does not build is an error, not ignored.
+    if let Err(e) = Section::check_for(a.prover, a.sections.iter().copied()) {
+        eprintln!("error: {e}");
+        std::process::exit(2);
+    }
     a
 }
-
-/// Prover B's sections (no model check, no AIR optimization).
-const B_SECTIONS: [Section; 6] = [
-    Section::Main,
-    Section::Poq,
-    Section::Baseline,
-    Section::Grinding,
-    Section::FriShape,
-    Section::FriExtended,
-];
 
 fn main() {
     let mut a = args();
