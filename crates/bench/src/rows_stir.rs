@@ -131,6 +131,19 @@ pub fn stir_extended_cells(
     )
 }
 
+/// The first-fold sweep's cells, from the size model alone (nothing
+/// proven): STIR's shape cells ([`stir_cells`]) and extended cells
+/// ([`stir_extended_cells`]) on the main rows at query proof of work 16 and
+/// every other site at most 16, as the run builds them; each cell ranks
+/// every feasible shape of every first fold of [`STIR_LOG_FIRST_FOLDINGS`]
+/// (`report_stir::first_fold_table` reads them).
+pub fn first_fold_cells(instances: &BInstances) -> (Vec<BFriCell>, Vec<BFriCell>) {
+    let main = rows_b::main_rows(instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let cells = stir_cells(instances, &main);
+    let extended = stir_extended_cells(instances, &main, &cells);
+    (cells, extended)
+}
+
 /// The model check: PoL in the conjectured regime at blowup
 /// 2^[`STIR_MODEL_CHECK_LOG_BLOWUP`] on gl-p2 GL³ and kb-p2 KB⁵ (one suite
 /// per field) in every shape of [`STIR_MODEL_CHECK_SHAPES`], independent

@@ -2770,6 +2770,7 @@ fn stir_markdown_has_three_way_headlines() {
         "zero knowledge by our own combination (HAK, ePrint 2024/1037, with Aurora's masking codeword, ePrint 2018/828), proof owed",
         "calculator v2's composed levels",
         "random-words analogue of Lemma 5.4",
+        "(Diamond and Gruen, ePrint 2025/2010, §1.5)",
         "3 s (PoL) or 15 s (ZKTransfer)",
         "i9-13980HX",
         "(`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`)",
@@ -2832,8 +2833,10 @@ fn stir_markdown_has_three_way_headlines() {
     again.set("prove_ms_1t", "456");
     again.set("prove_ms_4t", "789");
     again.set("within_budget", "true");
-    let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]));
-    assert!(doc.contains("re-measurement of its headline rows in this run: 1 rows"));
+    let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]), None);
+    assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run"));
+    assert!(doc.contains("every other B-FRI figure are its committed CSV's"));
+    assert!(!doc.contains("### First fold"));
     assert!(doc.contains("789 / 123 / 456"));
     assert!(!pq_bench::report_stir::markdown(&stir, &a, &fri).contains("re-measurement"));
 }
@@ -2976,4 +2979,74 @@ fn sections_must_belong_to_the_prover() {
         );
         assert!(out.stdout.is_empty(), "nothing sized");
     }
+}
+
+/// The STIR document's first-fold table renders from size-model cells: per
+/// sweep and regime, the smallest shape with `k_0` = 4, 8, 16 over the
+/// smallest with `k_0 = 2`, "none" where no cell has such a shape (here a
+/// first fold of 16 in proven-UDR on kb-rpo, refused by the leakage budget);
+/// `markdown_with` prints it after the shape sweep. Cells of two shapes per
+/// first fold keep the test quick; the binary ranks every shape
+/// (`rows_stir::first_fold_cells`).
+#[test]
+fn stir_first_fold_table_renders() {
+    use pq_bench::rows_b::{self, BInstances};
+    let instances = BInstances::build();
+    let main: Vec<_> = [(Regime::ProvenUdr, 4), (Regime::Conjectured, 5)]
+        .into_iter()
+        .map(|(regime, lb)| {
+            rows_b::main_spec(
+                Prover::BStir,
+                Statement::Pol,
+                SuiteExt::KbRpoKb5,
+                regime,
+                lb,
+            )
+        })
+        .collect();
+    let main = rows_b::evaluate_all(&instances, &main);
+    let shapes: Vec<_> = pq_bench::rows_stir::STIR_LOG_FIRST_FOLDINGS
+        .flat_map(|ff| {
+            [
+                (ff, 3, 6, true, Batching::Independent),
+                (ff, 4, 6, true, Batching::Independent),
+            ]
+        })
+        .collect();
+    let cells = rows_b::shape_cells(&instances, &main, Section::StirShape, &shapes);
+    assert_eq!(cells.len(), 2);
+    let table = pq_bench::report_stir::first_fold_table(&cells, &[]);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(
+        lines[0],
+        "| sweep | regime | cells | `k_0 = 4` | `k_0 = 8` | `k_0 = 16` |"
+    );
+    assert_eq!(lines.len(), 4, "{table}");
+    let row = |regime: &str| -> Vec<String> {
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with(&format!("| shape | {regime} | 1 |")))
+            .unwrap_or_else(|| panic!("{regime}: {table}"));
+        line.trim_matches('|')
+            .split(" | ")
+            .map(|c| c.trim().to_string())
+            .collect()
+    };
+    let ratio = |cell: &str| -> f64 {
+        let (lo, hi) = cell.split_once('–').unwrap_or_else(|| panic!("{cell}"));
+        assert_eq!(lo, hi, "one cell: {cell}");
+        lo.parse().unwrap()
+    };
+    let conj = row("conjectured");
+    let (r4, r8, r16) = (ratio(&conj[3]), ratio(&conj[4]), ratio(&conj[5]));
+    assert!(1.0 < r4 && r4 < r8 && r8 < r16, "{table}");
+    let udr = row("proven-UDR");
+    assert!(ratio(&udr[3]) > 1.0, "{table}");
+    assert_eq!(udr[5], "none", "{table}");
+    let stir = vec![synthetic("b-stir", "PoL", "conjectured", 60_000.0, 600.0)];
+    let doc = pq_bench::report_stir::markdown_with(&stir, &[], &[], None, Some((&cells, &[])));
+    let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
+    assert!(at("## STIR shape sweep") < at("### First fold"));
+    assert!(at("### First fold") < at("## Extended sweep and frontier"));
+    assert!(doc.contains(lines[0]));
 }

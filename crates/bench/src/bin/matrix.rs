@@ -124,10 +124,12 @@
 //!   `--dry-run` prints the rows per section and the calibration's row keys
 //!   (`rows_stir::calibration_keys`), for `--keys <those> --phase
 //!   calibration`. `--markdown` prints its document's tables
-//!   (`pq_bench::report_stir`) next to prover A's and B-FRI's committed CSVs;
-//!   `--fri-recheck <csv>` (a re-measurement of B-FRI's headline rows by
-//!   `--prover b-fri --keys …`) gives B-FRI's prove times in the headline
-//!   tables, and the document says so.
+//!   (`pq_bench::report_stir`) next to prover A's and B-FRI's committed CSVs,
+//!   and the first-fold table, sized again from the size model
+//!   (`rows_stir::first_fold_cells`, nothing proven);
+//!   `--fri-recheck <csv>` (a re-measurement of some of B-FRI's rows by
+//!   `--prover b-fri --keys …`) gives B-FRI's prove times for those rows,
+//!   and the document says so.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
 //! - A `--sections` value the chosen prover's run does not build
@@ -1012,6 +1014,9 @@ fn markdown(a: &Args) {
             .fri_recheck
             .as_ref()
             .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
+        // The first-fold table: the size model's ranking of every shape of
+        // STIR's shape and extended cells, sized again here (nothing proven).
+        let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build());
         print!(
             "{}",
             pq_bench::report_stir::markdown_with(
@@ -1019,6 +1024,7 @@ fn markdown(a: &Args) {
                 &committed(FAST_STEM),
                 &committed(rows_b::CSV_STEM),
                 recheck.as_deref(),
+                Some((&shape, &extended)),
             )
         );
         return;

@@ -1,7 +1,10 @@
 //! Prover B's STIR document tables (`matrix --prover b-stir --markdown`),
 //! from its CSV and the committed CSVs of prover A
 //! ([`crate::fast_report::CSV_STEM`]) and of prover B with FRI
-//! ([`crate::rows_b::CSV_STEM`]), read, never re-run.
+//! ([`crate::rows_b::CSV_STEM`]), read, never re-run; and the first-fold
+//! table ([`first_fold_table`]), the one table not read from a CSV: the size
+//! model's ranking of every shape of STIR's shape and extended cells
+//! (`rows_stir::first_fold_cells`), nothing proven.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as prover B's FRI document
@@ -18,6 +21,9 @@ use crate::report_b::{
     any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
     section, within,
 };
+use crate::rows_b::BFriCell;
+use crate::rows_stir::STIR_LOG_FIRST_FOLDINGS;
+use crate::spec::regime_name;
 use crate::table::{self, Record};
 
 const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
@@ -151,7 +157,7 @@ pub fn header(rechecked: Option<usize>) -> String {
     );
     let _ = writeln!(
         s,
-        "- **Conjectured regime.** STIR's own conjectured setting rests on its Conjecture 5.6, a capacity-type list and proximity conjecture this calculator does not admit. The conjectured rows take instead a random-words analogue of Lemma 5.4, derived by us and not STIR's: the list size is 1, so the out-of-domain term vanishes; the fold and combination terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (DG25 §1.5), ρ′ the rate of the code it queries (the previous fold's for a round's shift queries, the last fold's for the final queries). It is a heuristic, not a proof; no attack is known."
+        "- **Conjectured regime.** STIR's own conjectured setting rests on its Conjecture 5.6, a capacity-type list and proximity conjecture this calculator does not admit. The conjectured rows take instead a random-words analogue of Lemma 5.4, derived by us and not STIR's: the list size is 1, so the out-of-domain term vanishes; the fold and combination terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (Diamond and Gruen, ePrint 2025/2010, §1.5), ρ′ the rate of the code it queries (the previous fold's for a round's shift queries, the last fold's for the final queries). It is a heuristic, not a proof; no attack is known."
     );
     let _ = writeln!(
         s,
@@ -168,7 +174,7 @@ pub fn header(rechecked: Option<usize>) -> String {
         crate::rows_b::CSV_STEM,
         match rechecked {
             Some(n) => format!(
-                " B-FRI's prove times (and, where it has four-thread times, its budget verdicts) are those of a re-measurement of its headline rows in this run: {n} rows."
+                " For {n} of B-FRI's rows, re-measured in this run, its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other B-FRI figure are its committed CSV's."
             ),
             None => String::new(),
         }
@@ -400,6 +406,69 @@ pub fn full_table(stir: &[Record], name: &str) -> String {
     md(&FULL_HEAD, &[3, 8, 9, 10, 11, 12], &rows)
 }
 
+/// The first-fold table: per sweep (STIR's shape cells, then its extended
+/// cells) and regime, the size model's smallest shape with each larger first
+/// fold `k_0` over its smallest with the smallest first fold (`k_0 = 2`),
+/// each cell re-tuning every shape (`rows_stir::first_fold_cells`): the range
+/// over the cells, with the number of cells that have such a shape when some
+/// have none, or "none". A cell without a shape at `k_0 = 2` is left out.
+pub fn first_fold_table(shape: &[BFriCell], extended: &[BFriCell]) -> String {
+    let base = *STIR_LOG_FIRST_FOLDINGS.start();
+    let larger: Vec<usize> = STIR_LOG_FIRST_FOLDINGS.skip(1).collect();
+    let smallest = |c: &BFriCell, ff: usize| {
+        c.ranked
+            .iter()
+            .filter(|r| r.spec.log_first_folding == ff)
+            .map(|r| r.model_bytes())
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut rows = Vec::new();
+    for (name, cells) in [("shape", shape), ("extended", extended)] {
+        for regime in pq_security::Regime::ALL {
+            let of: Vec<(&BFriCell, f64)> = cells
+                .iter()
+                .filter(|c| c.base.regime == Some(regime))
+                .map(|c| (c, smallest(c, base)))
+                .filter(|(_, b)| b.is_finite())
+                .collect();
+            if of.is_empty() {
+                continue;
+            }
+            let mut row = vec![
+                name.to_string(),
+                regime_name(regime).to_string(),
+                of.len().to_string(),
+            ];
+            for &ff in &larger {
+                let v: Vec<f64> = of
+                    .iter()
+                    .map(|(c, b)| smallest(c, ff) / b)
+                    .filter(|x| x.is_finite())
+                    .collect();
+                row.push(if v.is_empty() {
+                    "none".into()
+                } else {
+                    let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+                    let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let mut cell = format!("{lo:.2}–{hi:.2}");
+                    if v.len() < of.len() {
+                        let _ = write!(cell, " ({} cells)", v.len());
+                    }
+                    cell
+                });
+            }
+            rows.push(row);
+        }
+    }
+    let heads: Vec<String> = larger
+        .iter()
+        .map(|ff| format!("`k_0 = {}`", 1usize << ff))
+        .collect();
+    let mut head = vec!["sweep", "regime", "cells"];
+    head.extend(heads.iter().map(String::as_str));
+    md(&head, &(2..head.len()).collect::<Vec<_>>(), &rows)
+}
+
 /// The byte-breakdown columns of a STIR proof, grouped into the parts of
 /// the table.
 const PARTS: [(&str, &[&str]); 11] = [
@@ -585,16 +654,19 @@ pub fn summary(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
 
 /// Every table of the STIR document, B-FRI's figures from its committed CSV.
 pub fn markdown(stir: &[Record], a: &[Record], fri: &[Record]) -> String {
-    markdown_with(stir, a, fri, None)
+    markdown_with(stir, a, fri, None, None)
 }
 
 /// [`markdown`], B-FRI's prove times overridden by `fri_recheck` where given
-/// ([`apply_fri_recheck`]), and the header says so.
+/// ([`apply_fri_recheck`]), and the header says so; with `first_fold` (the
+/// shape and extended cells of `rows_stir::first_fold_cells`), the
+/// first-fold table ([`first_fold_table`]) after the STIR shape sweep.
 pub fn markdown_with(
     stir: &[Record],
     a: &[Record],
     fri: &[Record],
     fri_recheck: Option<&[Record]>,
+    first_fold: Option<(&[BFriCell], &[BFriCell])>,
 ) -> String {
     let (fri, rechecked) = match fri_recheck {
         Some(recheck) => {
@@ -618,6 +690,10 @@ pub fn markdown_with(
     s += &crate::report_b::grinding_tables(stir);
     let _ = writeln!(s, "## STIR shape sweep\n");
     s += &full_table(stir, "stir-shape");
+    if let Some((shape, extended)) = first_fold {
+        let _ = writeln!(s, "\n### First fold\n");
+        s += &first_fold_table(shape, extended);
+    }
     let _ = writeln!(s, "\n## Extended sweep and frontier\n");
     s += &full_table(stir, "stir-extended");
     let _ = writeln!(s, "\n## Model check\n");
