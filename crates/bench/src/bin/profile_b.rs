@@ -21,13 +21,14 @@
 //!
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --features profile-b \
-//!     --bin profile_b -- [--reps 7] [--csv <path>] [--only <key substring>] \
+//!     --bin profile_b -- [--reps 7] [--csv <path>] [--only <key substrings, comma-separated>] \
 //!     [--progress <path>] [--threads 16t,4t,1t] [--provers B,A] [--phase <name>] [--dry-run]
 //! ```
 //!
 //! Every row appends one line to `target/pq-bench/progress.log`
 //! (`--progress` elsewhere), under the phase `b-profile` (`--phase`).
-//! `--threads` and `--provers` measure a subset of the columns.
+//! `--threads` and `--provers` measure a subset of the columns, `--only`
+//! the cells whose key contains one of its comma-separated substrings.
 //!
 //! `--iopp stir` profiles B's STIR candidate next to B's FRI candidate
 //! instead, both at their main shape with independent batching (query proof
@@ -38,7 +39,7 @@
 //! constant. The cells are PoL and ZKTransfer on kb-p2 KB⁵, kb-rpo KB⁵ and
 //! gl-p2 GL³, proven-UDR at log blowup 1 to 3, proven-JB and conjectured at
 //! log blowup 5 to 7, the root as the cap; the provers are `B-STIR` and
-//! `B-FRI`, the CSV `docs/benchmarks/2026-12-12-prover-b-stir-profile.csv`
+//! `B-FRI`, the CSV `docs/benchmarks/2026-12-13-prover-b-stir-profile.csv`
 //! and the progress phase `stir-profile` by default. Its ETA weighs each
 //! remaining row by its blowup and thread count.
 
@@ -104,7 +105,7 @@ impl Run {
     const fn csv(self) -> &'static str {
         match self {
             Self::Fri => "2026-12-11-prover-b-profile.csv",
-            Self::Stir => "2026-12-12-prover-b-stir-profile.csv",
+            Self::Stir => "2026-12-13-prover-b-stir-profile.csv",
         }
     }
 
@@ -795,7 +796,10 @@ fn main() {
 
     let cells: Vec<Cell> = Cell::grid(run)
         .into_iter()
-        .filter(|c| only.as_ref().is_none_or(|o| c.key().contains(o.as_str())))
+        .filter(|c| {
+            only.as_ref()
+                .is_none_or(|o| o.split(',').any(|o| c.key().contains(o)))
+        })
         .collect();
     let configs: Vec<Threads> = thread_configs()
         .into_iter()
