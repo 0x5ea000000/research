@@ -496,10 +496,13 @@ where
     }
 }
 
-/// The gate circuit with STIR: a first fold of 2, later folds of 4 to 8
-/// coefficients, one out-of-domain sample, 8 queries per round
-/// (`t_0·k_0 = 16` input points, within the masks' budget), the bulk
-/// generator `bulk`.
+/// The gate circuit prepared with STIR and the bulk generator `bulk`,
+/// with its `BParams` and `StirParams`: a first fold of 2, then later folds
+/// of 4 down to a final polynomial of 8 coefficients (on the gate circuit's
+/// degree `2^9`, folds of 4, 4 and 2: three rounds), one out-of-domain
+/// sample, 8 queries for each of `t_0, …, t_3` (`t_0·k_0 = 16` input
+/// points, within the masks' budget), powers batching and 1 bit of
+/// commit-site grinding.
 fn prepare_stir<S: AirSuite, EF: BExt<S::F>>(
     bulk: BulkRng,
 ) -> (Prepared<S, EF, Stir>, BParams, StirParams)

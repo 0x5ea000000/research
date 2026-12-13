@@ -322,9 +322,22 @@ fn stir_configuration_refused() {
     // A later round: log_degree 8, r = 2, 2, 2, d_2 = 2^4; t_1 + s = 16.
     refused(4, &stir_params(2, 2, 1, vec![15, 3]), 8, 10);
     accepted(4, &stir_params(2, 2, 1, vec![14, 3]), 8, 10);
-    // No overflow on t + s.
-    refused(4, &stir_params(2, 2, usize::MAX, vec![3]), ld, lde);
-    refused(usize::MAX, &base, ld, lde);
+    // No overflow on t + s: s = usize::MAX is refused by the round rule;
+    // t_0 = usize::MAX by the cap of 2^24 queries, before any sum.
+    refused_with(
+        4,
+        &stir_params(2, 2, usize::MAX, vec![3]),
+        ld,
+        lde,
+        "STIR needs t_{i-1} + s below d_i in every round",
+    );
+    refused_with(
+        usize::MAX,
+        &base,
+        ld,
+        lde,
+        "STIR's query counts must be at most 2^24",
+    );
 
     // A fold larger than the tested degree refused; the largest fold with
     // a round (log_folding = log_degree − log_final_len − 1: r = 5, 1,

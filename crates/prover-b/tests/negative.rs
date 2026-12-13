@@ -131,7 +131,8 @@ where
 /// STIR's honest schedule shape: `(log_first_folding, log_folding,
 /// log_final_len, ood_samples, t)`: a first fold of 4, later folds of 8 to
 /// 8 coefficients, one out-of-domain sample, 8 queries per round (`t_0·k_0
-/// = 32`, within the hash smoke circuit's masks with a first fold of 8).
+/// = 32` input points, and 64 with the first fold of 8 among the changed
+/// parameters, both within the hash smoke circuit's masks).
 /// Every `d_i` is at least 16 on the tested circuits, so that `s + 1` is
 /// accepted with the same `t_i`.
 const STIR_SHAPE: (usize, usize, usize, usize, usize) = (2, 3, 3, 1, 8);
@@ -277,6 +278,10 @@ where
 
     fn tree_leaves(b: &BParams, p: &I::Params, log_degree: usize) -> Vec<usize> {
         I::tree_leaves(b, p, log_degree)
+    }
+
+    fn codeword_len(b: &BParams, p: &I::Params, log_degree: usize) -> usize {
+        I::codeword_len(b, p, log_degree)
     }
 
     fn prove(
