@@ -1,28 +1,29 @@
 # Blend with post-quantum primitives: the layer key exchange and the layer signature
 
-Measurements, 2026-12-05. Section 4 added 2026-12-11.
+Measurements, 2026-12-05. Section 4 added 2026-12-11, revised 2026-12-14.
 
 **Question.** The [candidate document for Blend](https://nomos-tech.notion.site/PQ-Migration-for-Logos-Blockchain-3aa261aa09df801f9ec1e4f32f9dee75) sizes a post-quantum KEM and signature for the message encapsulation, and the benchmark document beside it measures the primitives alone. Two things were left open: what one Blend layer costs with a KEM in it, and which signature fits a key that signs once.
 
 **Result.**
 
-- A hybrid X25519 + ML-KEM-768 layer adds 64 µs to a receiver and 3,264 bytes to a message (+17% on 18,878 bytes).
+- In the node code, X-Wing (X25519 + ML-KEM-768) adds 3,360 bytes to a message, from 19,313 to 22,673 (+17.4%). A node spends 1.6 ms on the public header of a message and 56 µs on the attempt to decapsulate it. X-Wing leaves the attempt at 55 µs with AWS-LC and raises it to 126 µs with the RustCrypto crates (section 4).
+- A larger curve: P-384 with ML-KEM-1024 raises the attempt to 193 µs with AWS-LC and to 0.92 ms with the RustCrypto crates, and the message to 24,308 bytes. The curve sets the time and the ML-KEM parameter set sets the size.
 - The layer signing key is a one-time key, so the sender generates four keys per message. Key generation, not signing, decides which signature fits.
 - SLH-DSA does not fit this key: 0.58 s of sender time per message for the small sets, 68 KB per message for the fast ones.
 - Falcon is the smallest lattice option (6,252 bytes per message) and costs 20 ms of key generation per message.
 - A one-time hash signature (LM-OTS) costs 8,944 bytes and 0.41 ms per message at W=4, or 4,720 bytes and 3.1 ms at W=8.
-- Section 4 measures the hybrid KEM with a larger curve, alone and in the message path of the node. A node spends 1.6 ms on the public header of a message and 56 µs on the attempt to decapsulate it. X-Wing leaves the attempt at 55 µs with AWS-LC. P-384 with ML-KEM-1024 raises it to 193 µs with AWS-LC and to 0.92 ms with the RustCrypto crates. The curve sets the time and the ML-KEM parameter set sets the size: 22,673 bytes per message for X-Wing, 24,308 for MLKEM1024-P384.
+- Section 1 is the first measurement: a model of one layer, with a combiner that reuses the one-time key, on the 18,878-byte message the specification had then. It adds 64 µs to a receiver. Section 4 replaces it.
 - Section 3 looks at larger curves, after the NSA advisory and the Ethereum Foundation warning on BN254 of December 2026. Any other pairing curve means a new scalar field, so the same state migration as a hash-based proof. If the weakness is specific to BN254, BLS12-381 keeps the circuits toolchain: 3.0 ms verification against 2.3 ms. If it is the 255-bit subgroup, BW6-761 is the candidate: 13 ms, proving 5.6 times slower, and a rewrite of the circuits.
 
-**Limits.** One machine, an Apple M3, not the Raspberry Pi 5 reference of the benchmark document. The layer measurement of section 1 is a model built from the same primitives, not the node code, and it leaves out the Proof of Quota; section 4 measures the node code. No proof system was measured. The LM-OTS and FN-DSA libraries are pre-release. Section 3 rests on an assumption that no public source confirms.
+**Limits.** One machine, an Apple M3, not the Raspberry Pi 5 reference of the benchmark document. The layer measurement of section 1 is a model built from the same primitives, not the node code, and it leaves out the Proof of Quota; section 4 measures the node code. Sizes are given against the 19,313-byte message of the specification today; the timings of sections 1 and 2 were taken on the 18,878-byte message of an earlier revision. No proof system was measured. The LM-OTS and FN-DSA libraries are pre-release. Section 3 rests on an assumption that no public source confirms.
 
 ## What the specification fixes
 
-Read from `logos-lips`, branch `tl/rollup_channels` at `4552a381`.
+Read from `logos-lips`, branch `tl/rollup_channels` at `4552a381`. The message size on `master` (`9d1e928d`) is 19,313 bytes.
 
 | | | Source |
 | --- | --- | --- |
-| Message size | 18,878 bytes | `blend-protocol.md` |
+| Message size | 18,878 bytes at `4552a381`, 19,313 bytes on `master` | `blend-protocol.md` |
 | Layer signing key | "a one-time signature key", bound by the Proof of Quota as two 16-byte parts | `proof-of-quota.md`, Step 6 |
 | Key use | "Each key is used for a single encapsulation of a message" | `blend-protocol.md` |
 | Signature covers | the private header and the payload | `message-encapsulation.md`, `signing_body` |
@@ -30,7 +31,7 @@ Read from `logos-lips`, branch `tl/rollup_channels` at `4552a381`.
 
 The counts per message are the ones of the candidate document: 3 key exchanges (one per blending header) and 4 signatures with 4 public keys (the public header and 3 blending headers).
 
-The candidate document sizes everything against a message of 36,039 bytes. The specification has since moved to 18,878 bytes, so its percentages are roughly half of what they are now.
+The candidate document sizes everything against a message of 36,039 bytes. The specification has since moved to 19,313 bytes, so its percentages are roughly half of what they are now.
 
 ## Setup
 
@@ -47,7 +48,7 @@ The layer run was repeated three times, the signature run twice. Medians of key 
 
 ## 1. One layer with a hybrid KEM
 
-Section 4 repeats this measurement in the node code, with X-Wing in place of the combiner below and with newer libraries.
+Section 4 repeats this measurement in the node code, with X-Wing in place of the combiner below and with newer libraries. The model below runs on the 18,878-byte message of `tl/rollup_channels`.
 
 The model: the receiver verifies the Ed25519 signature over the message, converts the key and computes the X25519 secret, derives a key with BLAKE2b and applies ChaCha20 to the message. The hybrid adds one ML-KEM-768 decapsulation, feeds both secrets, the ciphertext and both public keys to the hash, and the message is 3 × 1,088 bytes longer. The sender does the same for three layers, with key generation and signing.
 
@@ -84,44 +85,44 @@ One fresh key signs one 18,878-byte message. "4 layers" is four public keys and 
 
 The SHAKE sets of SLH-DSA are in the result files. They are about four times slower than the SHA-2 sets in this library.
 
-The message after the key exchange change (22,142 bytes) and then the signature change. Once the signing key is no longer an Ed25519 key, a hybrid layer carries its own 32-byte X25519 key, 96 bytes more per message, not counted here.
+The message with X-Wing (22,673 bytes, section 4) and then the signature change, against the 19,313 bytes of today.
 
 | Scheme | Message | Against today |
 | --- | ---: | ---: |
-| LM-OTS W=8 | 26,478 B | 1.40× |
-| FN-DSA-512 | 28,010 B | 1.48× |
-| LM-OTS W=4 | 30,702 B | 1.63× |
-| ML-DSA-44 | 36,686 B | 1.94× |
-| ML-DSA-65 | 42,802 B | 2.27× |
-| SLH-DSA-SHA2-128s | 53,310 B | 2.82× |
-| SLH-DSA-SHA2-128f | 90,238 B | 4.78× |
+| LM-OTS W=8 | 27,009 B | 1.40× |
+| FN-DSA-512 | 28,541 B | 1.48× |
+| LM-OTS W=4 | 31,233 B | 1.62× |
+| ML-DSA-44 | 37,217 B | 1.93× |
+| ML-DSA-65 | 43,333 B | 2.24× |
+| SLH-DSA-SHA2-128s | 53,841 B | 2.79× |
+| SLH-DSA-SHA2-128f | 90,769 B | 4.70× |
 
 ### Reading
 
 - **SLH-DSA.** Its size and signing time pay for a tree of 2^64 signatures per key. A key that signs once uses none of it. It suits keys that sign rarely and are verified often: the public key is 32 bytes and verification is 147 µs for the 128s set.
 - **FN-DSA.** Verification and signature size are the best of the lattice schemes. Key generation is 4.6 ms with a 99th percentile of 10 ms, and four are needed per message. For a long-lived key this cost is paid once. The library signs with floating-point arithmetic: native on this machine, and an emulation elsewhere that it describes as a best effort at constant time.
 - **ML-DSA.** The only final lattice signature standard. Signing has a 99th percentile five times its median, from rejection sampling. Signing is deterministic in this library, so the benchmark changes the message on every run; the first signature run did not, and is not kept.
-- **LM-OTS.** The one-time signature inside LMS (RFC 8554, approved by NIST SP 800-208 as part of LMS). Signing two messages with one key breaks that key, and here the specification already gives each key one message. The public key is a 32-byte hash plus 24 bytes of identifier that a protocol could fix.
+- **LM-OTS.** The one-time signature inside LMS (RFC 8554, approved by NIST SP 800-208 as part of LMS). Signing two messages with one key breaks that key: the two signatures let an observer forge others, where a reused Ed25519 key only links two messages. The specification already gives each key one message, and with this scheme an implementation has to keep that rule. The node generates leader proofs ahead of use, each with a fresh key, and holds them in a buffer (`blend/provers`), so a restart must not bring a used key back. The public key is a 32-byte hash plus 24 bytes of identifier that a protocol could fix.
 - **Binding to the Proof of Quota.** The proof binds a 32-byte key. A hash-based public key fits as it is. An ML-DSA or FN-DSA key would be bound by its hash. This is my reading of the circuit input, not something the specification states.
 
 ## 3. Larger curves
 
 ### What the advisory says
 
-The NSA advisory "Immediate Actions to Push Toward Post-Quantum" (PP-26-4956, December 2026) names no broken algorithm. Its inventory step asks to check for "algorithms not approved in CNSA 2.0 or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups, pairing-based cryptography)". Its interim suite is CNSA 1.0: ECDH and ECDSA on P-384, RSA and Diffie-Hellman at 3072 bits, SHA-384. Its target suite is CNSA 2.0: ML-KEM-1024, ML-DSA-87, AES-256, SHA-384 or SHA-512, and LMS or XMSS for signing firmware and software. A hybrid key exchange is allowed.
+The NSA advisory ["Immediate Actions to Push Toward Post-Quantum"](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF) (PP-26-4956, December 2026) names no broken algorithm. Its inventory step asks to check for "algorithms not approved in CNSA 2.0 or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups, pairing-based cryptography)". Its interim suite is CNSA 1.0: ECDH and ECDSA on P-384, RSA and Diffie-Hellman at 3072 bits, SHA-384. Its target suite is CNSA 2.0: ML-KEM-1024, ML-DSA-87, AES-256, SHA-384 or SHA-512, and LMS or XMSS for signing firmware and software. A hybrid key exchange is allowed.
 
-The joint statement of Anthropic and OpenAI of 5 December 2026 says that weaknesses were found "in the underlying mathematics" of some widely used cryptography, that NIST's post-quantum standards are not affected, and names no algorithm.
+The [joint statement of OpenAI and Anthropic](https://openai.com/index/joint-statement-recent-advances-cryptography/) of 5 December 2026 says of weaknesses found in some widely used cryptography that they "are in the underlying mathematics and have always existed", that NIST's post-quantum standards are not affected, and names no algorithm.
 
 The list above is what the approved suites exclude, so by itself it does not say that 256-bit curves are weak.
 
-On 6 December 2026 the Ethereum Foundation (Justin Drake and Antonio Sanso, as [reported](https://cryptobriefing.com/ethereum-foundation-tornado-cash-bn254-warning/)) wrote that BN254 "should be considered cryptographically insecure even against a classical (non-quantum) attacker", and that Ethereum L1, which uses BLS12-381, is not at risk. No attack and no cost is published.
+On 6 December 2026 the Ethereum Foundation ([Justin Drake and Antonio Sanso](https://blog.ethereum.org/2026/12/06/bn254-security-warning)) wrote that "BN254 should now be treated as insecure, including against classical, non-quantum attackers", and that "Ethereum L1 is not at risk". The post gives no attack, no cost and no security level, and does not mention BLS12-381.
 
 That leaves two readings, and this section costs both:
 
 - **A, the subgroup.** Curves with a subgroup of about 256 bits are weaker than believed. BLS12-381 has a 255-bit subgroup and does not help.
-- **B, BN254 itself.** The weakness is on the side where BN254 was already weakest, its extension field. The warning names BN254 and clears a chain that runs on BLS12-381, which fits B better. This is my inference.
+- **B, BN254 itself.** The weakness is on the side where BN254 was already weakest, its extension field. The warning names BN254 only and says that Ethereum L1 is not at risk, and the validators of Ethereum sign on BLS12-381, which fits B better. This is my inference.
 
-Vitalik Buterin's post on the warning (as [reported](https://www.tokenpost.com/news/technology/69930)) leans to A. He reports unconfirmed word that elliptic curve discrete logarithms have become cheaper, "maybe O(n^(1/3))" or a subexponential cost with large constants, and says BLS12-381 is "no longer comfortably safe". He also puts BN254 at about 78 bits without any new attack, where this report uses the published estimates of about 100. None of this is published work.
+Vitalik Buterin's [thread on X](https://x.com/VitalikButerin/status/2129619575419617493) of the same day leans to A. He passes on unconfirmed word that elliptic curve discrete logarithms have become cheaper, perhaps O(n^(1/3)) or L[1/2] with very high constant factors. As quoted in the press, he calls BLS12-381 "no longer comfortably safe" ([The Block](https://www.theblock.co/news/defi/2026-12-06-vitalik-buterin-says-cryptography-behind-ethereums-validators-is-no-longer-comfortably-safe-450816)) and puts BN254 at "only ~78 bits of security" without any new attack ([Unchained](https://unchainedcrypto.com/ethereum-foundation-tells-tornado-cash-users-to-exit-says-bn254-is-unsafe/)), where this report uses the published estimates of about 100. None of this is published work.
 
 ### Proof system
 
@@ -271,6 +272,7 @@ At the 124 messages a node reads in a round, if all are novel:
 - Node master encrypts each blending header with its own cipher. The single key stream of [logos-lips#578](https://github.com/logos-co/logos-lips/pull/578) is not in it.
 - The hybrids other than the `x-wing` crate are composed in the benchmark from the two components. They are checked against themselves only, not against test vectors, and the labels of the two that are not in the draft are placeholders.
 - The patch is a benchmark, not an implementation: the seven golden encodings of the crate that contain a blending header are not regenerated and fail, the other 42 tests pass for every candidate, and the crates that depend on `blend/message` are not updated.
+- The patch unwraps the result of the key agreement, and on decapsulation the point comes from the sender. `aws-lc-rs` 1.19.0 returns an error for an X25519 point of small order and for 97 bytes that are not a P-384 point, and the RustCrypto P-384 path unwraps the decoding of the point, so a crafted ciphertext stops a node built from the patch. `x25519-dalek` 3.0.0 returns the all-zero value for the same X25519 points. logos-lips#594 rejects such keys and ciphertexts.
 - The standalone benchmark uses crates published within the last three days (`ml-kem` 0.3.7, `ecdsa` 0.17.1). The node workspace refuses them, and its figures are those of the older releases.
 - Recipient anonymity is argued for X-Wing in logos-lips#594. The same argument has not been made for a hybrid with P-384.
 
