@@ -3287,9 +3287,14 @@ each choice is restated in its paragraph below.
 - **Out-of-domain samples avoid** `L_i`, `L_{i−1}^{(2^{k_{i−1}})}` and the round's
   earlier samples, by resampling as STIR's (§12.8). Lemma 4.25 samples from all of `F`;
   WHIR needs no exclusion, since it divides by nothing, and B keeps STIR's rule so that
-  every point of a round's weight is distinct from its shift points.
-- **Grinding.** Commit grinding precedes every folding challenge `α_{i,ℓ}`, and query
-  grinding every round's shift message and the final points (*Transcript*).
+  every point of a round's weight is distinct from its shift points. `ε^out_i` is
+  derived for this distribution (*Out-of-domain samples*, below).
+- **Grinding** mirrors STIR's sites (§12.8): commit grinding precedes every folding
+  challenge `α_{i,ℓ}` and every round's shift message (`γ_i` and the shift indices, as
+  STIR's precedes its round message `r_i^fold`, `r_i^comb` and its shift indices), query
+  grinding the final points; the out-of-domain samples have none. Each witness is
+  absorbed before the challenge it protects, and the calculator credits exactly these
+  sites (*Grinding sites*, below).
 - **The final check** evaluates the weight on the hypercube directly (decision phase,
   check 3c): `2^{log_final_len}` points.
 - **`t_{i−1} + s < 2^{m_i}`** in every round `i = 1, …, M − 1`, a refusal WHIR does not
@@ -3395,7 +3400,7 @@ the first `k_{i−1}` variables of every earlier term to `α_{i−1}` (Claim 4.1
       round is discarded and the next sample drawn in its place, by the prover and the
       verifier alike (§12.8's rule);
    3. absorb the replies `y_{i,1}, …, y_{i,s}`, one `EF` element each;
-   4. query grinding (`pow_query`), then `γ_i` (one `EF` sample), then `t_{i−1}` shift
+   4. commit grinding (`pow_commit`), then `γ_i` (one `EF` sample), then `t_{i−1}` shift
       indices, each `sample_index(log2(|L_{i−1}|/2^{k_{i−1}}))` (§1.5): index `j` names
       the shift point, point `j` of `L_{i−1}^{(2^{k_{i−1}})}`, and leaf `j` of
       `f_{i−1}`'s tree (of the input trees at `i = 1`);
@@ -3409,8 +3414,21 @@ the first `k_{i−1}` variables of every earlier term to `α_{i−1}` (Claim 4.1
    of `f_{M−1}`'s tree (of the input trees at `M = 1`).
 
 The input positions WHIR returns to the STARK layer are iteration 1's shift indices (the
-final indices at `M = 1`), in draw order (a repeated index is a repeated query). The
-out-of-domain samples have no grinding site of their own (§12.2 has five).
+final indices at `M = 1`), in draw order (a repeated index is a repeated query).
+
+**Grinding sites.** Each witness is absorbed before the challenges it protects, and
+Theorem 5.2's terms are credited to these sites and no others:
+
+| Site (§12.2) | Witness absorbed before | Term credited (Theorem 5.2) | STIR's site (§12.8) |
+|---|---|---|---|
+| `pow_commit` | `α_{0,ℓ}`, `ℓ = 1, …, k_0` (step 1) | `ε^fold_{0,ℓ}` | before `r_0^fold`: `ε_fold` |
+| `pow_commit` | `γ_i` and round `i`'s shift indices (step 2.4) | `ε^shift_i`, whole | before the round message and shift indices: `ε_shift_i`, whole |
+| `pow_commit` | `α_{i,ℓ}`, `ℓ = 1, …, k_i` (step 2.5) | `ε^fold_{i,ℓ}` | (STIR has no sumcheck) |
+| `pow_query` | the final indices (step 3) | `ε^fin` | before the final indices: `ε_fin` |
+| none | the out-of-domain points (step 2.2) | `ε^out_i` is met by `s` alone | none |
+
+The out-of-domain points follow the cap with no witness between them, as in STIR, so
+no grinding is credited to `ε^out_i`. §12.2 has five sites; WHIR uses two of them.
 
 **Prover** (honest; it fixes the values the verifier checks). `f̂_0 = f̂`. Each
 sumcheck round `ℓ` of iteration `i` sends `ĥ_{i,ℓ}(0)` and `ĥ_{i,ℓ}(2)` of
@@ -3513,7 +3531,41 @@ refuses exactly the configurations WHIR refuses.
 - **baseline:** STIR's baseline rule: rate 1/8, every query count 38, one out-of-domain
   sample, 16 bits of grinding at the commit and query sites.
 
-With `s` out-of-domain samples, `ε^out_i ≤ (ℓ_{i,0}²/2)·(2^{m_i}/|F|)^s` (Lemma 4.25), and
-the combination randomness enters `ε^shift_i` as a polynomial in `γ_i` of degree `s +
-t_{i−1}`: `ε^shift_i ≤ (1 − δ_{i−1})^{t_{i−1}} + ℓ_{i,0}·(t_{i−1} + s)/|F|`. At `s = 1`
-both are Theorem 5.2's.
+**Out-of-domain samples.** Theorem 5.2 has one sample per round (`s = 1`); B's `s ≥ 1`
+changes `ε^out_i` and `ε^shift_i` only, derived here from Lemma 4.25 and from the proof
+of Theorem 5.2 (§5.1, items 2 and 3). Write `ℓ = ℓ_{i,0}` for the list size of
+`C^{(i,0)}_RS = RS[F, L_i, m_i]` at `δ_i`, and `E_i = |L_i| + |L_{i−1}|/2^{k_{i−1}}`.
+
+1. *The bad event.* As in item 2 of the proof, the state turns to 1 at the samples only
+   if two distinct `u, u′` in the list of `f_i` agree at every sample: `û(pow(o_{i,j},
+   m_i)) = û′(pow(o_{i,j}, m_i))` for `j = 1, …, s` (Lemma 4.25's middle event).
+2. *One pair.* For fixed distinct `u ≠ u′`, `x ↦ û(pow(x, m_i)) − û′(pow(x, m_i))` is
+   the univariate polynomial `u − u′` (Definition 4.2), non-zero of degree `< 2^{m_i}`,
+   so it has fewer than `2^{m_i}` roots. B's sample `o_{i,j}` is uniform on `F` minus
+   `L_i`, `L_{i−1}^{(2^{k_{i−1}})}` and the round's earlier samples (*Transcript*, 2.2),
+   at least `|F| − E_i − s` points, whatever the earlier samples were. So each sample is
+   a root with probability at most `2^{m_i}/(|F| − E_i − s)` given the earlier ones, and
+   all `s` are with probability at most `(2^{m_i}/(|F| − E_i − s))^s`.
+3. *All pairs.* A union bound over the `C(⌊ℓ⌋, 2) ≤ ℓ²/2` pairs gives
+
+   `ε^out_i ≤ C(⌊ℓ⌋, 2)·(2^{m_i}/(|F| − E_i − s))^s`,
+
+   `0` when `ℓ = 1`. With `E_i + s = 0` it is Lemma 4.25's bound with `ℓ²/2` replaced by
+   `C(⌊ℓ⌋, 2)`, and at `s = 1` Theorem 5.2's. It is §12.8's `ε_out_i` with STIR's degree
+   `d_i` replaced by `2^{m_i}`.
+4. *The shift message.* In item 3 of the proof (Claim 5.4), each `u` in the list that
+   fails a constraint makes `Σ_b ŵ_i(û(b), b) − σ_i` a non-zero polynomial in `γ_i`
+   whose coefficients are `u`'s discrepancies: the earlier claim at `γ_i^0`, the `s`
+   out-of-domain replies at `γ_i^1, …, γ_i^s` and the `t_{i−1}` shift values at
+   `γ_i^{s+1}, …, γ_i^{s+t_{i−1}}` (*The weight*). Its degree is at most `s + t_{i−1}`,
+   so it vanishes at uniform `γ_i` with probability at most `(s + t_{i−1})/|F|`; over
+   the list, `ℓ·(t_{i−1} + s)/|F|`. The shift points are drawn as Construction 5.1
+   draws them, so the first term is unchanged:
+
+   `ε^shift_i ≤ (1 − δ_{i−1})^{t_{i−1}} + ℓ_{i,0}·(t_{i−1} + s)/|F|`,
+
+   Theorem 5.2's at `s = 1`. Repeated shift indices keep their own powers of `γ_i`, so
+   the degree is `s + t_{i−1}` whatever the repeats.
+
+The calculator computes these two terms as written, with `|F|` floored to a power of two
+as every term (§12.8).
