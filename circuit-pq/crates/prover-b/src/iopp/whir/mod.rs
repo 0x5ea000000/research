@@ -17,17 +17,39 @@
 //!   rounds and the fold in coefficient form. The out-of-domain samples are
 //!   STIR's sampler ([`crate::iopp::stir::ood`]) with WHIR's excluded set;
 //!   the coset folds are `iopp::fold`'s, one challenge per binary fold.
+//! - [`Whir`]: the candidate, an [`Iopp`]: its prover (`prove.rs`), its
+//!   verifier (`verify.rs`) and its proof [`WhirProof`] with the encoding
+//!   (`proof.rs`). Each iteration commits `f_i` on `L_i` in a salted tree of
+//!   `2^{k_i}`-row coset leaves, salted from the IOPP's generator in round
+//!   order; commit grinding precedes every folding challenge and every
+//!   shift message, query grinding the final indices (§12.9, *Grinding
+//!   sites*).
 
-use p3_field::{PrimeField64, TwoAdicField};
+use p3_field::{ExtensionField, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use p3_koala_bear::KoalaBear;
+use pq_primitives::Suite;
+use pq_prover::ProofRng;
 
+use crate::encode::{DecodeError, Reader, Writer};
+use crate::field::BExt;
 use crate::iopp::fri::fold_schedule;
-use crate::stark::BParams;
+use crate::iopp::stir::ood;
+use crate::iopp::{Input, Iopp};
+use crate::stark::{BParams, VerifyError};
 use crate::transcript::KB_MAX_INDEX_BITS;
-use crate::{ConfigError, Coset, ntt};
+use crate::{Candidate, ConfigError, Coset, Transcript, ntt};
 
+mod proof;
+mod prove;
 pub mod sumcheck;
+mod verify;
 pub mod weight;
+
+pub use proof::{WhirProof, WhirRound};
+#[cfg(feature = "test-config")]
+pub use prove::WhirCheat;
+#[cfg(not(feature = "test-config"))]
+use prove::WhirCheat;
 
 /// WHIR's parameters (spec §12.9; `iopp_params` of §12.2, in this order:
 /// [`config_elems_u64`]). `t_0` is also [`BParams::num_queries`], which
@@ -75,6 +97,12 @@ impl RoundDims {
     /// query indices.
     pub const fn log_leaves(&self) -> usize {
         self.log_domain - self.log_fold
+    }
+
+    /// The tree's cap height `c'_i = min(c, log2(|L_i|/2^{k_i}))` for the
+    /// configured `cap_height` `c` (spec §12.3).
+    pub fn cap_height(&self, cap_height: usize) -> usize {
+        cap_height.min(self.log_leaves())
     }
 }
 
@@ -337,4 +365,162 @@ pub fn config_elems_u64(p: &WhirParams) -> Vec<u64> {
     .chain(p.round_queries.iter().copied())
     .map(|x| x as u64)
     .collect()
+}
+
+/// The geometry of a WHIR proof (spec §12.9, *Rounds*, *Domains*): the
+/// folds, each `L_i` and each `L_i^{(2^{k_i})}`, for the prover and the
+/// verifier.
+struct Geometry<F> {
+    /// Folds `0, …, M − 1`.
+    rounds: Vec<RoundDims>,
+    /// `L_0, …, L_{M−1}`.
+    domains: Vec<Coset<F>>,
+    /// `L_0^{(2^{k_0})}, …, L_{M−1}^{(2^{k_{M−1}})}`.
+    folded: Vec<Coset<F>>,
+}
+
+impl<F: TwoAdicField> Geometry<F> {
+    /// The geometry of `p` on an LDE coset of `2^log_lde` points for the
+    /// tested degree `2^log_degree`, a configuration [`check`] accepts.
+    fn new(log_lde: usize, log_degree: usize, p: &WhirParams) -> Self {
+        let rounds = rounds(log_lde, log_degree, p);
+        let domains: Vec<Coset<F>> = (0..rounds.len())
+            .map(|i| domain(log_lde, i, &rounds))
+            .collect();
+        let folded = domains
+            .iter()
+            .zip(&rounds)
+            .map(|(l, r)| Coset::new(r.log_leaves(), l.shift().exp_power_of_2(r.log_fold)))
+            .collect();
+        Self {
+            rounds,
+            domains,
+            folded,
+        }
+    }
+
+    /// Point `j` of `L_i`, `s_i·ω_{N_i}^j`.
+    fn point(&self, i: usize, j: usize) -> F {
+        self.domains[i].shift() * self.domains[i].generator().exp_u64(j as u64)
+    }
+
+    /// Point `j` of `L_i^{(2^{k_i})}`.
+    fn folded_point(&self, i: usize, j: usize) -> F {
+        self.folded[i].shift() * self.folded[i].generator().exp_u64(j as u64)
+    }
+
+    /// Whether an out-of-domain sample of iteration `i` is refused: a point
+    /// of `L_i` or of `L_{i−1}^{(2^{k_{i−1}})}` (§12.9, *Transcript*, step
+    /// 2.2).
+    fn excluded<EF: ExtensionField<F>>(&self, i: usize, x: EF) -> bool {
+        self.domains[i].contains(x) || self.folded[i - 1].contains(x)
+    }
+}
+
+impl Whir {
+    /// A cheating WHIR prover (test entry point, feature `test-config`):
+    /// [`Iopp::prove`] with `cheat`'s deviations, each continuing the
+    /// transcript consistently. With the default `cheat` it is the honest
+    /// prover.
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn prove_cheating<S, EF>(
+        b: &BParams,
+        p: &WhirParams,
+        codeword: &[EF],
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        salts: &mut ProofRng<S>,
+        cheat: &WhirCheat,
+    ) -> (WhirProof<S, EF>, Vec<usize>)
+    where
+        S: Suite,
+        S::F: TwoAdicField + Ord,
+        EF: BExt<S::F>,
+    {
+        prove::prove(b, p, codeword, log_degree, transcript, salts, cheat)
+    }
+}
+
+impl<S: Suite, EF: BExt<S::F>> Iopp<S, EF> for Whir
+where
+    S::F: TwoAdicField + Ord,
+{
+    type Params = WhirParams;
+    type Proof = WhirProof<S, EF>;
+
+    fn candidate() -> Candidate {
+        Candidate::Whir
+    }
+
+    fn config_elems(p: &WhirParams) -> Vec<S::F> {
+        config_elems_u64(p)
+            .into_iter()
+            .map(S::F::from_u64)
+            .collect()
+    }
+
+    fn input_leaf_arity(p: &WhirParams) -> usize {
+        input_leaf_arity(p)
+    }
+
+    fn check(
+        b: &BParams,
+        p: &WhirParams,
+        log_degree: usize,
+        log_lde: usize,
+    ) -> Result<(), ConfigError> {
+        check_for::<S::F>(b, p, log_degree, log_lde)
+    }
+
+    fn revealed_functionals(b: &BParams, p: &WhirParams, log_degree: usize) -> usize {
+        revealed_functionals(b, p, log_degree)
+    }
+
+    fn tree_leaves(b: &BParams, p: &WhirParams, log_degree: usize) -> Vec<usize> {
+        tree_leaves(b, p, log_degree)
+    }
+
+    fn prove(
+        b: &BParams,
+        p: &WhirParams,
+        codeword: &[EF],
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        salts: &mut ProofRng<S>,
+    ) -> (WhirProof<S, EF>, Vec<usize>) {
+        prove::prove(
+            b,
+            p,
+            codeword,
+            log_degree,
+            transcript,
+            salts,
+            &WhirCheat::default(),
+        )
+    }
+
+    fn verify(
+        b: &BParams,
+        p: &WhirParams,
+        proof: &WhirProof<S, EF>,
+        log_degree: usize,
+        transcript: &mut Transcript<S>,
+        input: &mut Input<'_, EF>,
+    ) -> Result<(), VerifyError> {
+        verify::verify(b, p, proof, log_degree, transcript, input)
+    }
+
+    fn encode(proof: &WhirProof<S, EF>, w: &mut Writer<S>) {
+        proof::encode(proof, w);
+    }
+
+    fn decode(
+        b: &BParams,
+        p: &WhirParams,
+        log_degree: usize,
+        r: &mut Reader<'_, S>,
+    ) -> Result<WhirProof<S, EF>, DecodeError> {
+        proof::decode(b, p, log_degree, r)
+    }
 }
