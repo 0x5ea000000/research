@@ -15,7 +15,7 @@
 //! `Prepared::prove_counted`, which also returns the attempts the restart
 //! loop took (the CSV's `retries` are those beyond the first).
 //!
-//! The byte breakdown decodes the proof (spec §12.4, §12.6, §12.7, §12.8)
+//! The byte breakdown decodes the proof (spec §12.4, §12.6 to §12.9)
 //! into A's parts ([`Breakdown`]): the input caps (`commitments`); the
 //! openings at `ζ` and `ζ·g` per matrix (`ood`; B opens no randomizer value
 //! there); the opened input leaves per matrix (`query_values`, the
@@ -23,12 +23,14 @@
 //! digests; the IOPP's: FRI's layer caps, opened leaves (`fri_siblings`),
 //! salts and siblings ([`breakdown`]), or STIR's round trees' caps, opened
 //! leaves, salts and siblings in the same fields and its out-of-domain
-//! replies in `iopp_ood` ([`breakdown_stir`]); the final polynomial; every
+//! replies in `iopp_ood` ([`breakdown_stir`]), or WHIR's likewise with its
+//! sumcheck values in `iopp_ood` too ([`breakdown_whir`]); the final
+//! polynomial; every
 //! proof-of-work witness; and, in `other`, the multi-openings' LEB128
 //! counts.
 //!
 //! The row's IOPP (`BRow::iopp`) chooses the candidate: the statements are
-//! prepared with FRI or STIR, and decoded accordingly.
+//! prepared with FRI, STIR or WHIR, and decoded accordingly.
 //!
 //! A panic or an error of B's configuration, prover or verifier is returned
 //! as an `Err` (the row is then unbuildable), never propagated.
@@ -49,7 +51,7 @@ use pq_prover_b::encode::{Reader, elem_bytes};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::merkle::MultiOpening;
 use pq_prover_b::stark::BParams;
-use pq_prover_b::{BPol, BPoq, BTransfer, Fri, Iopp, Prepared, Stir};
+use pq_prover_b::{BPol, BPoq, BTransfer, Fri, Iopp, Prepared, Stir, Whir};
 use pq_security::prover_b::IoppChoice;
 use pq_statements::vectors::{PolCase, PoqCase, SEED, TransferCase, generate};
 
@@ -162,6 +164,37 @@ where
         b.final_poly = stir.final_poly.len() as f64 * ee;
         b.pow += e;
         iopp_openings(b, &stir.openings, e, digest);
+        Ok(())
+    })
+}
+
+/// The parts of a WHIR proof (spec §12.9, *Openings and proof*), as
+/// [`breakdown_stir`]'s: the round trees' caps, opened leaves, salts and
+/// siblings in FRI's fields, the out-of-domain replies and the sumcheck
+/// values in `iopp_ood`, round 0's, every round's and the query witnesses in
+/// `pow`.
+///
+/// # Errors
+///
+/// As [`breakdown`].
+pub fn breakdown_whir<S, EF>(p: &Prepared<S, EF, Whir>, proof: &[u8]) -> Result<Breakdown, String>
+where
+    S: AirSuite,
+    S::F: TwoAdicField + Ord,
+    EF: BExt<S::F>,
+{
+    breakdown_with(p, proof, |r, b, e, ee, digest| {
+        let whir = <Whir as Iopp<S, EF>>::decode(p.params(), p.iopp_params(), p.dims().log_t, r)
+            .map_err(err)?;
+        b.pow += whir.fold0_pows.len() as f64 * e;
+        for round in &whir.rounds {
+            b.fri_commits += round.cap.len() as f64 * digest;
+            b.iopp_ood += (round.ood_answers.len() + 2 * round.sumcheck.len()) as f64 * ee;
+            b.pow += (1 + round.fold_pows.len()) as f64 * e;
+        }
+        b.final_poly = whir.final_poly.len() as f64 * ee;
+        b.pow += e;
+        iopp_openings(b, &whir.openings, e, digest);
         Ok(())
     })
 }
@@ -377,7 +410,8 @@ where
     Ok(out)
 }
 
-/// The bytes of a proof of candidate `I` ([`breakdown`], [`breakdown_stir`]).
+/// The bytes of a proof of candidate `I` ([`breakdown`], [`breakdown_stir`],
+/// [`breakdown_whir`]).
 trait Decoded<S: AirSuite, EF: BExt<S::F>>: Iopp<S, EF> + Sized
 where
     S::F: TwoAdicField + Ord,
@@ -400,6 +434,15 @@ where
 {
     fn breakdown(p: &Prepared<S, EF, Self>, proof: &[u8]) -> Result<Breakdown, String> {
         breakdown_stir(p, proof)
+    }
+}
+
+impl<S: AirSuite, EF: BExt<S::F>> Decoded<S, EF> for Whir
+where
+    S::F: TwoAdicField + Ord,
+{
+    fn breakdown(p: &Prepared<S, EF, Self>, proof: &[u8]) -> Result<Breakdown, String> {
+        breakdown_whir(p, proof)
     }
 }
 
@@ -486,6 +529,9 @@ pub fn measure(row: &BRow, reps: usize, bulk: BulkRng) -> Result<Measured, Strin
                 IoppChoice::Fri(fri) => measure_typed::<$s, $ef, Fri>(st, params, fri, reps, bulk),
                 IoppChoice::Stir(stir) => {
                     measure_typed::<$s, $ef, Stir>(st, params, stir, reps, bulk)
+                }
+                IoppChoice::Whir(whir) => {
+                    measure_typed::<$s, $ef, Whir>(st, params, whir, reps, bulk)
                 }
             }
         };

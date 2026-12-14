@@ -3,7 +3,8 @@
 //! ([`zk_terms`]), the parameter search ([`tune_fri`]) and, in
 //! [`crate::prover_b_size`], the proof size. The second candidate, STIR,
 //! shares the shape and zero-knowledge terms ([`Instance::dims_for`],
-//! [`zk_terms_for`]); its soundness is [`crate::prover_b_stir`]'s.
+//! [`zk_terms_for`]); its soundness is [`crate::prover_b_stir`]'s. So do
+//! the third, WHIR, whose soundness is [`crate::prover_b_whir`]'s.
 //!
 //! **Shape.** [`Instance::from_shape`] reads what does not depend on the
 //! configuration from the prover's [`ProofShape`]: `|H|`, the constraints
@@ -91,6 +92,7 @@
 
 use pq_prover_b::iopp::fri::{self, FriParams, Layer, fold_schedule, layers};
 use pq_prover_b::iopp::stir::{self, StirParams};
+use pq_prover_b::iopp::whir::{self, WhirParams};
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::zk::retry::MAX_ATTEMPTS;
 use pq_prover_b::{Batching, ProofShape};
@@ -171,11 +173,13 @@ pub struct Dims {
     pub chunks: usize,
     /// `N`, the openings at `ζ` and `ζ·g`.
     pub n_batched: usize,
-    /// FRI's layers (`pq_prover_b::iopp::fri::layers`); empty with STIR.
+    /// FRI's layers (`pq_prover_b::iopp::fri::layers`); empty with STIR
+    /// and WHIR.
     pub layers: Vec<Layer>,
     /// The leaf counts of the IOPP's own trees, which the salt rule counts:
     /// FRI's committed layers', STIR's round trees' `|L_i|/k_i`
-    /// (`pq_prover_b::iopp::stir::tree_leaves`).
+    /// (`pq_prover_b::iopp::stir::tree_leaves`), WHIR's `|L_i|/2^{k_i}`
+    /// (`pq_prover_b::iopp::whir::tree_leaves`).
     pub iopp_tree_leaves: Vec<usize>,
     /// `L`, every salted leaf of one proof.
     pub private_leaves: u64,
@@ -202,6 +206,8 @@ pub enum IoppChoice {
     Fri(FriParams),
     /// STIR (spec §12.8).
     Stir(StirParams),
+    /// WHIR (spec §12.9).
+    Whir(WhirParams),
 }
 
 /// `⌈log2 x⌉`, `x ≥ 1`.
@@ -310,8 +316,11 @@ impl Instance {
     /// input leaf arity is `k_0`, the IOPP's checks are
     /// [`pq_prover_b::iopp::stir::check`], `n_D` is
     /// [`pq_prover_b::iopp::stir::revealed_functionals`] and the salt rule
-    /// counts every round tree's leaves). `stir_refusals_agree_with_prover`
-    /// (`tests/prover_b_stir.rs`) keeps it equal to the prover's.
+    /// counts every round tree's leaves; for WHIR likewise, with
+    /// `a = 2^{k_0}` and [`pq_prover_b::iopp::whir::check`]).
+    /// `stir_refusals_agree_with_prover` (`tests/prover_b_stir.rs`) and
+    /// `whir_refusals_agree_with_prover` (`tests/prover_b_whir.rs`) keep it
+    /// equal to the prover's.
     ///
     /// # Errors
     ///
@@ -364,6 +373,7 @@ impl Instance {
             IoppChoice::Fri(fri) if fri.input_coset_leaves => fri.log_arity,
             IoppChoice::Fri(_) => 0,
             IoppChoice::Stir(p) => p.log_first_folding,
+            IoppChoice::Whir(p) => p.log_first_folding,
         };
         if log_a > log_lde {
             return fail("the input leaf arity exceeds the LDE coset".into());
@@ -378,6 +388,7 @@ impl Instance {
         match iopp {
             IoppChoice::Fri(fri) => fri::check(fri, log_t),
             IoppChoice::Stir(p) => stir::check(params, p, log_t, log_lde),
+            IoppChoice::Whir(p) => whir::check(params, p, log_t, log_lde),
         }
         .map_err(|e| Error::InvalidShape(e.to_string()))?;
 
@@ -386,6 +397,7 @@ impl Instance {
         let revealed = match iopp {
             IoppChoice::Fri(_) => params.num_queries.saturating_mul(arity),
             IoppChoice::Stir(p) => stir::revealed_functionals(params, p, log_t),
+            IoppChoice::Whir(p) => whir::revealed_functionals(params, p, log_t),
         };
         let trace_mask = revealed.saturating_add(k).saturating_mul(2);
         let quotient_mask = revealed.saturating_add(1);
@@ -421,6 +433,7 @@ impl Instance {
                 (layers, leaves)
             }
             IoppChoice::Stir(p) => (Vec::new(), stir::tree_leaves(params, p, log_t)),
+            IoppChoice::Whir(p) => (Vec::new(), whir::tree_leaves(params, p, log_t)),
         };
         let input_trees = self
             .input_trees(k, chunks, params.salt_elems)
@@ -457,6 +470,7 @@ impl Instance {
                     values.extend([fri.log_arity as u64, fri.log_final_len as u64]);
                 }
                 IoppChoice::Stir(p) => values.extend(stir::config_elems_u64(p)),
+                IoppChoice::Whir(p) => values.extend(whir::config_elems_u64(p)),
             }
             if values.iter().any(|&v| v >= field.order()) {
                 return fail("a configuration value not below p".into());
@@ -651,8 +665,9 @@ pub fn zk_terms(
 }
 
 /// The zero-knowledge terms of `instance` under `params` and the IOPP
-/// `iopp` ([`zk_terms`] for either candidate): STIR's `n_D = t_0·k_0`, and
-/// salts over every private leaf, STIR's round trees included.
+/// `iopp` ([`zk_terms`] for any candidate): STIR's `n_D = t_0·k_0` and
+/// WHIR's `t_0·2^{k_0}`, and salts over every private leaf, the round trees
+/// included.
 ///
 /// # Errors
 ///

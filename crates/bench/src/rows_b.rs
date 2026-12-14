@@ -48,11 +48,13 @@ use pq_prover::ZkParams;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::{self, StirParams};
+use pq_prover_b::iopp::whir::WhirParams;
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::{Batching, Fri, Prepared, ProofShape};
 use pq_security::prover_b::{self as calc, BTuneTarget, BTuned, Instance, IoppChoice, ZkShape};
 use pq_security::prover_b_size::{self, ProofSize};
 use pq_security::prover_b_stir::{self as calc_stir, BStirTuneTarget, BTunedStir};
+use pq_security::prover_b_whir as calc_whir;
 use pq_security::{BaseField, FriShape, Regime, Report, TuneTarget};
 
 use crate::MatrixRow;
@@ -217,6 +219,14 @@ impl BRow {
                 cap_height: params.cap_height,
                 grinding: calc::grinding(&params.pow),
             },
+            IoppChoice::Whir(w) => FriShape {
+                log_blowup: params.log_blowup,
+                num_queries: params.num_queries,
+                log_folding_factor: w.log_folding,
+                log_final_poly_len: w.log_final_len,
+                cap_height: params.cap_height,
+                grinding: calc::grinding(&params.pow),
+            },
         };
         (self.reports.len() == 3)
             .then(|| Figures::of(&self.reports, &shape, self.fold_rounds, self.has_lookups))
@@ -257,7 +267,37 @@ pub fn iopp_params_string(params: &BParams, iopp: &IoppChoice) -> String {
     match iopp {
         IoppChoice::Fri(fri) => params_string(params, fri),
         IoppChoice::Stir(s) => stir_params_string(params, s),
+        IoppChoice::Whir(w) => whir_params_string(params, w),
     }
+}
+
+/// The compact form of a WHIR configuration: the shared parameters as
+/// FRI's (`q` is `t_0`), then `t<t_0>-…-<t_{M−1}> s<s> k<2^{k_0}>/<2^k>
+/// f<log2 final length> c<cap>`, prefixed `whir` to keep it apart from
+/// STIR's.
+pub fn whir_params_string(params: &BParams, w: &WhirParams) -> String {
+    let g = params.pow;
+    format!(
+        "whir lb{} q{} g{}/{}/{}/{}/{} {} t{} s{} k{}/{} f{} c{}",
+        params.log_blowup,
+        params.num_queries,
+        g.lookup,
+        g.ood,
+        g.batch,
+        g.commit,
+        g.query,
+        batching_name(params.batching),
+        w.round_queries
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("-"),
+        w.ood_samples,
+        1u64 << w.log_first_folding,
+        1u64 << w.log_folding,
+        w.log_final_len,
+        params.cap_height,
+    )
 }
 
 /// The compact form of a STIR configuration: the shared parameters as
@@ -530,6 +570,7 @@ pub(crate) fn evaluate_tuned(
     let assessed = match &iopp {
         IoppChoice::Fri(fri) => calc::assess_fri(instance, &params, fri, ext, &hash),
         IoppChoice::Stir(s) => calc_stir::assess_stir(instance, &params, s, ext, &hash),
+        IoppChoice::Whir(w) => calc_whir::assess_whir(instance, &params, w, ext, &hash),
     };
     let reports = match assessed {
         Ok(r) => r,
@@ -560,6 +601,7 @@ pub(crate) fn evaluate_tuned(
     row.model = match &iopp {
         IoppChoice::Fri(fri) => prover_b_size::size(instance, &params, fri, ext, &hash),
         IoppChoice::Stir(s) => prover_b_size::size_stir(instance, &params, s, ext, &hash),
+        IoppChoice::Whir(w) => prover_b_size::size_whir(instance, &params, w, ext, &hash),
     }
     .ok();
     row.params = Some(params);

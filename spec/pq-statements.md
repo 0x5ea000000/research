@@ -3522,7 +3522,9 @@ refuses exactly the configurations WHIR refuses.
 `ε^fold`, `ε^out`, `ε^shift` and `ε^fin`, `|F| = |EF|`:
 
 - **proven-UDR:** Corollary 4.11: `δ_i < (1 − ρ_i)/2` with `ℓ = 1` and `err*(C, 2, δ) =
-  2^m/(ρ·|F|)`. Proved.
+  2^m/(ρ·|F|)`, i.e. `(|L_i|/2^s)/|F|` for `C^{(i,s)}_RS`. The bound is open, so the
+  calculator takes `δ_0` as FRI's, `1 − (1 + ρ⁺)/2` (§12.6), and `δ_i = (1 − ρ_i −
+  1/|L_i|)/2` for `i ≥ 1`. Proved.
 - **proven-JB:** mutual correlated agreement up to the Johnson bound is Conjecture 4.12,
   item 1, in WHIR. B's proven-JB rests on its proof by Bordage, Chiesa, Guan, Manzur
   (*BCGM26*: CCC 2026, LIPIcs 24; full version ePrint 2025/2051, revision of May 19,
@@ -3605,4 +3607,6 @@ of Theorem 5.2 (§5.1, items 2 and 3). Write `ℓ = ℓ_{i,0}` for the list size
    the degree is `s + t_{i−1}` whatever the repeats.
 
 The calculator computes these two terms as written, with `|F|` floored to a power of two
-as every term (§12.8).
+as every term (§12.8). It reports one fold term per iteration `i`, the largest of
+`ε^fold_{i,1}, …, ε^fold_{i,k_i}` (`d* = 1` at `i = 0`, `d = 3` after), since every
+`ε^fold_{i,s}` is credited the same commit grinding.
