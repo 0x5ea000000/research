@@ -453,6 +453,12 @@ where
         Candidate::Whir
     }
 
+    /// `T`: the prover folds `f` on the first `T` points of `K` (the coset
+    /// `s·⟨ω_T⟩` in stored order) and reads nothing else of it.
+    fn codeword_len(_b: &BParams, _p: &WhirParams, log_degree: usize) -> usize {
+        1 << log_degree
+    }
+
     fn config_elems(p: &WhirParams) -> Vec<S::F> {
         config_elems_u64(p)
             .into_iter()
