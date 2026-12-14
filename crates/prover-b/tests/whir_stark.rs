@@ -1,0 +1,492 @@
+//! The WHIR candidate of prover B (spec §12.9) through the STARK layer
+//! (spec §12.6); WHIR alone is in `tests/whir.rs`.
+//!
+//! - `whir_proves_every_statement`: ZKTransfer, PoL and PoQ in its three
+//!   roles, the four suites, the main shape's folds (first fold 2, later
+//!   folds 16, final length 64), both extensions of each field in release
+//!   builds (PoL on the first extension in debug builds);
+//! - `whir_rejects_a_wrong_public_input`: a changed message, output or key
+//!   part is rejected;
+//! - `whir_proof_decodes_only_under_its_configuration`: the proof under
+//!   another WHIR configuration of the same round count, or under STIR or
+//!   FRI with the same shared parameters, is rejected;
+//! - `whir_first_fold_shapes_prove`: first folds of 2, 4 and 8 on PoL, its
+//!   input leaves holding `2^{k_0}` rows and `n_D = t_0·2^{k_0}`;
+//! - `whir_same_entropy_same_bytes`, `whir_bytes_identical_across_thread_counts`;
+//! - `whir_prover_and_verifier_logs_equal`: equal transcript operations,
+//!   both batchings;
+//! - `whir_proof_bytes_pinned`: FNV-1a-64 of a fixed-entropy proof of the
+//!   hash smoke circuit per suite: a change of WHIR's proof bytes fails
+//!   here;
+//! - `whir_malformed_proofs_rejected`: truncation, a trailing byte, a
+//!   flipped bit anywhere: `Err`, never a panic.
+
+mod common;
+
+use common::{Instance, entropy, fnv1a64, hash, instances, log_degree_of, params, whir_fit};
+use p3_field::{PrimeCharacteristicRing, TwoAdicField};
+use pq_air::AirSuite;
+use pq_circuit::mutations;
+use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::iopp::whir::{Whir, WhirParams};
+use pq_prover_b::merkle::MultiOpening;
+use pq_prover_b::stark::{BParams, Prepared, VerifyError};
+use pq_prover_b::statements::{BPol, BPoq, BTransfer};
+use pq_prover_b::{Batching, Fri, ProofShape, Stir};
+
+const BATCHINGS: [Batching; 2] = [Batching::Powers, Batching::Independent];
+
+/// WHIR's parameters for the tested degree `2^log_degree`: blowup 2,
+/// `batching`, a first fold of `2^first`, later folds of `2^log_folding`
+/// to `2^log_final_len` coefficients, `s` out-of-domain samples, `t`
+/// queries per round (`whir_fit`).
+fn whir_config<S: AirSuite>(
+    log_degree: usize,
+    batching: Batching,
+    first: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    t: usize,
+) -> (BParams, WhirParams)
+where
+    S::F: TwoAdicField,
+{
+    let mut b = params::<S>(batching, t);
+    b.pow.commit = 1;
+    let p = whir_fit(&mut b, log_degree, first, log_folding, log_final_len, 1, t);
+    (b, p)
+}
+
+fn prepare<S: AirSuite, EF: BExt<S::F>>(
+    inst: &Instance<S>,
+    b: BParams,
+    p: WhirParams,
+) -> Prepared<S, EF, Whir>
+where
+    S::F: TwoAdicField + Ord,
+{
+    Prepared::new(inst.id, (inst.circuit)(), b, p)
+        .unwrap_or_else(|e| panic!("{} {}: {e}", S::NAME, inst.name))
+}
+
+/// The smoke configuration: a first fold of 2, later folds of 4 to 8
+/// coefficients, one out-of-domain sample, 8 queries per round.
+fn smoke<S: AirSuite, EF: BExt<S::F>>(
+    inst: &Instance<S>,
+    batching: Batching,
+) -> Prepared<S, EF, Whir>
+where
+    S::F: TwoAdicField + Ord,
+{
+    let log_degree = log_degree_of(&(inst.circuit)());
+    let (b, p) = whir_config::<S>(log_degree, batching, 1, 2, 3, 8);
+    prepare::<S, EF>(inst, b, p)
+}
+
+/// The statements' configuration: the main shape's folds (first fold 2,
+/// later folds 16, final length 64), 16 queries per round.
+fn statement_config<S: AirSuite>(circuit: &pq_circuit::Circuit<S>) -> (BParams, WhirParams)
+where
+    S::F: TwoAdicField,
+{
+    whir_config::<S>(log_degree_of(circuit), Batching::Independent, 1, 4, 6, 16)
+}
+
+fn prove_all<S: AirSuite, EF: BExt<S::F>>(all: bool)
+where
+    S::F: TwoAdicField + Ord,
+{
+    use pq_circuit::statements::{pol::pol_circuit, poq::poq_circuit, transfer::transfer_circuit};
+    if all {
+        let (b, p) = statement_config(&transfer_circuit::<S>());
+        let t = BTransfer::<S, EF, Whir>::new(b, p).expect("ZKTransfer configuration");
+        let (public, witness) = mutations::transfer::instance::<S>(1, 2, 3);
+        let (proof, outputs) = t.prove(&public, &witness).expect("ZKTransfer proof");
+        t.verify(&public, &outputs, &proof)
+            .expect("ZKTransfer verifies");
+        println!(
+            "{} k={} whir transfer: {} bytes",
+            S::NAME,
+            EF::DIMENSION,
+            proof.len()
+        );
+        let mut changed = public.clone();
+        changed.msg[0] ^= 1;
+        assert!(t.verify(&changed, &outputs, &proof).is_err());
+        let mut wrong = outputs.clone();
+        wrong.excess_value += 1;
+        assert!(t.verify(&public, &wrong, &proof).is_err());
+    }
+
+    let (b, p) = statement_config(&pol_circuit::<S>());
+    let pol = BPol::<S, EF, Whir>::new(b, p).expect("PoL configuration");
+    let (_, public, witness) = mutations::pol::instance::<S>(1);
+    let (proof, outputs) = pol.prove(&public, &witness).expect("PoL proof");
+    pol.verify(&public, &outputs, &proof).expect("PoL verifies");
+    println!(
+        "{} k={} whir pol: {} bytes",
+        S::NAME,
+        EF::DIMENSION,
+        proof.len()
+    );
+    let mut changed = public.clone();
+    changed.msg[31] ^= 1;
+    assert!(pol.verify(&changed, &outputs, &proof).is_err());
+
+    if all {
+        let (b, p) = statement_config(&poq_circuit::<S>());
+        let poq = BPoq::<S, EF, Whir>::new(b, p).expect("PoQ configuration");
+        for (name, role) in ["core", "leader", "pow"]
+            .into_iter()
+            .zip(mutations::poq::ROLES)
+        {
+            let (public, witness) = mutations::poq::instance::<S>(1, role);
+            let (proof, nullifier) = poq.prove(&public, &witness).expect("PoQ proof");
+            poq.verify(&public, &nullifier, &proof)
+                .expect("PoQ verifies");
+            println!(
+                "{} k={} whir poq-{name}: {} bytes",
+                S::NAME,
+                EF::DIMENSION,
+                proof.len()
+            );
+            let mut changed = public.clone();
+            changed.k_part_two[0] ^= 1;
+            assert!(poq.verify(&changed, &nullifier, &proof).is_err());
+        }
+    }
+}
+
+/// Both extensions of the field, every statement (release); PoL on the
+/// first extension (debug).
+fn statements<S: AirSuite, EF1: BExt<S::F>, EF2: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let release = !cfg!(debug_assertions);
+    prove_all::<S, EF1>(release);
+    if release {
+        prove_all::<S, EF2>(true);
+    }
+}
+
+/// A wrong public value of the gate circuit and the hash smoke circuit,
+/// and (release) of PoL, is rejected.
+fn wrong_public_input<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    for inst in instances::<S>() {
+        let prepared = smoke::<S, EF>(&inst, Batching::Independent);
+        let bytes = inst.byte_inputs();
+        let proof = prepared
+            .prove(&inst.publics, &inst.witness, &bytes)
+            .unwrap_or_else(|e| panic!("{} {}: {e}", S::NAME, inst.name));
+        prepared
+            .verify(&inst.publics, &bytes, &proof)
+            .unwrap_or_else(|e| panic!("{} {}: {e}", S::NAME, inst.name));
+        for k in 0..inst.publics.len() {
+            let mut changed = inst.publics.clone();
+            changed[k] += S::F::from_u64(1);
+            assert!(
+                prepared.verify(&changed, &bytes, &proof).is_err(),
+                "{} {}: public value {k} changed",
+                S::NAME,
+                inst.name
+            );
+        }
+    }
+}
+
+/// The proof decodes and verifies under its own configuration only: under
+/// another WHIR configuration (each parameter changed, the round count
+/// kept), under STIR or under FRI, it is rejected.
+fn decodes_only_under_its_configuration<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = hash::<S>();
+    let prepared = smoke::<S, EF>(&inst, Batching::Powers);
+    let (b, p) = (prepared.params().clone(), prepared.iopp_params().clone());
+    let proof = prepared
+        .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(11))
+        .expect("prove");
+    prepared.verify(&inst.publics, &[], &proof).expect("verify");
+    let mut others: Vec<WhirParams> = Vec::new();
+    let mut q = p.clone();
+    q.ood_samples += 1;
+    others.push(q);
+    for i in 1..p.round_queries.len() {
+        let mut q = p.clone();
+        q.round_queries[i] -= 1;
+        others.push(q);
+    }
+    let mut q = p.clone();
+    q.log_first_folding += 1;
+    q.log_final_len -= 1;
+    others.push(q);
+    for q in others {
+        let Ok(other) =
+            Prepared::<S, EF, Whir>::new(inst.id, (inst.circuit)(), b.clone(), q.clone())
+        else {
+            continue;
+        };
+        assert!(
+            other.verify(&inst.publics, &[], &proof).is_err(),
+            "{}: accepted under {q:?}",
+            S::NAME
+        );
+    }
+    let stir = Prepared::<S, EF, Stir>::new(
+        inst.id,
+        (inst.circuit)(),
+        b.clone(),
+        common::stir(2, 3, 1, vec![8; p.round_queries.len() - 1]),
+    );
+    if let Ok(stir) = stir {
+        assert!(stir.verify(&inst.publics, &[], &proof).is_err(), "STIR");
+    }
+    let fri = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b, common::fri(2, 3, true))
+        .expect("FRI configuration");
+    assert!(fri.verify(&inst.publics, &[], &proof).is_err(), "FRI");
+}
+
+/// PoL with first folds of 2, 4 and 8: it proves and verifies, `a =
+/// 2^{k_0}`, `n_D = 2^{k_0}·t_0`, and every input tree's opened leaf holds
+/// `2^{k_0}` rows of the tree's width.
+fn first_fold_shapes<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = if cfg!(debug_assertions) {
+        hash::<S>()
+    } else {
+        common::statements::<S>().into_iter().nth(1).expect("PoL")
+    };
+    let log_degree = log_degree_of(&(inst.circuit)());
+    let bytes = inst.byte_inputs();
+    for first in [1, 2, 3] {
+        let (b, p) = whir_config::<S>(log_degree, Batching::Independent, first, 4, 3, 8);
+        let prepared = prepare::<S, EF>(&inst, b.clone(), p.clone());
+        let shape = ProofShape::of(&prepared);
+        let a = 1usize << first;
+        assert_eq!(shape.input_leaf_arity, a, "a = 2^k_0");
+        assert_eq!(shape.revealed_functionals, a * b.num_queries, "t_0·2^k_0");
+        let proof = prepared
+            .prove(&inst.publics, &inst.witness, &bytes)
+            .unwrap_or_else(|e| panic!("{} {p:?}: {e}", S::NAME));
+        prepared
+            .verify(&inst.publics, &bytes, &proof)
+            .unwrap_or_else(|e| panic!("{} {p:?}: {e}", S::NAME));
+        let parts = prepared.parts(&proof).expect("parts");
+        let k = EF::DIMENSION;
+        let trees: [(Option<&MultiOpening<S>>, usize); 4] = [
+            (parts.prep.as_ref(), shape.prep_width),
+            (Some(&parts.round1), shape.widths[0]),
+            (parts.aux.as_ref(), shape.aux_ext_cols * k),
+            (
+                Some(&parts.quotient),
+                *shape.widths.last().expect("quotient"),
+            ),
+        ];
+        for (o, width) in trees.into_iter().filter_map(|(o, w)| o.map(|o| (o, w))) {
+            assert!(!o.rows.is_empty());
+            assert!(
+                o.rows.iter().all(|r| r.len() == a * width),
+                "{} {p:?}: an input leaf of another height than {a}",
+                S::NAME
+            );
+        }
+        println!("{} {} k_0 {a}: {} bytes", S::NAME, inst.name, proof.len());
+    }
+}
+
+fn same_entropy<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = hash::<S>();
+    let prepared = smoke::<S, EF>(&inst, Batching::Powers);
+    let prove = |i| {
+        prepared
+            .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(i))
+            .expect("prove")
+    };
+    let (a, b, c) = (prove(1), prove(1), prove(2));
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    prepared.verify(&inst.publics, &[], &a).expect("verify");
+}
+
+fn thread_counts<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let insts = if cfg!(debug_assertions) {
+        vec![hash::<S>()]
+    } else {
+        let mut v = common::statements::<S>();
+        v.truncate(2);
+        v
+    };
+    for inst in insts {
+        let log_degree = log_degree_of(&(inst.circuit)());
+        let (b, p) = whir_config::<S>(log_degree, Batching::Independent, 2, 3, 2, 8);
+        let prepared = prepare::<S, EF>(&inst, b, p);
+        let bytes = inst.byte_inputs();
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .expect("pool")
+                .install(|| {
+                    prepared
+                        .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(7))
+                        .expect("prove")
+                })
+        };
+        let one = run(1);
+        assert_eq!(one, run(8), "{} {}", S::NAME, inst.name);
+        assert_eq!(one, run(16), "{} {}", S::NAME, inst.name);
+    }
+}
+
+fn logs_equal<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    for inst in instances::<S>() {
+        for batching in BATCHINGS {
+            let log_degree = log_degree_of(&(inst.circuit)());
+            let (mut b, p) = whir_config::<S>(log_degree, batching, 1, 2, 1, 6);
+            b.pow.commit = 2;
+            let prepared = prepare::<S, EF>(&inst, b, p.clone());
+            let bytes = inst.byte_inputs();
+            let (proof, record) = prepared
+                .prove_with_hooks(
+                    &inst.publics,
+                    &inst.witness,
+                    &bytes,
+                    entropy(3),
+                    &Default::default(),
+                )
+                .expect("prove");
+            let (result, log) = prepared.verify_logged(&inst.publics, &bytes, &proof);
+            result.unwrap_or_else(|e| panic!("{} {} {p:?}: {e}", S::NAME, inst.name));
+            assert!(!log.is_empty());
+            assert_eq!(
+                record.log,
+                log,
+                "{} {} {batching:?} {p:?}: prover and verifier transcripts differ",
+                S::NAME,
+                inst.name
+            );
+        }
+    }
+}
+
+fn pinned<S: AirSuite, EF: BExt<S::F>>(expected: u64)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = hash::<S>();
+    let prepared = smoke::<S, EF>(&inst, Batching::Powers);
+    let proof = prepared
+        .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(42))
+        .expect("prove");
+    prepared.verify(&inst.publics, &[], &proof).expect("verify");
+    let got = fnv1a64(&proof);
+    assert_eq!(
+        got,
+        expected,
+        "{}: proof bytes changed: {got:#018x} ({} bytes)",
+        S::NAME,
+        proof.len()
+    );
+}
+
+fn malformed<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = hash::<S>();
+    let prepared = smoke::<S, EF>(&inst, Batching::Powers);
+    let proof = prepared
+        .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(5))
+        .expect("prove");
+    let verify = |p: &[u8]| prepared.verify(&inst.publics, &[], p);
+    verify(&proof).expect("honest");
+    assert!(matches!(verify(&[]), Err(VerifyError::Decode(_))));
+    assert!(matches!(
+        verify(&proof[..proof.len() - 1]),
+        Err(VerifyError::Decode(_))
+    ));
+    let mut longer = proof.clone();
+    longer.push(0);
+    assert!(matches!(verify(&longer), Err(VerifyError::Decode(_))));
+    let step = (proof.len() / 211).max(1);
+    for i in (0..proof.len()).step_by(step) {
+        let mut p = proof.clone();
+        p[i] ^= 0x04;
+        assert!(verify(&p).is_err(), "{}: flip at {i} accepted", S::NAME);
+    }
+}
+
+macro_rules! suite {
+    ($m:ident, $s:ty, $ef:ty, $ef2:ty, $pin:expr) => {
+        mod $m {
+            use super::*;
+
+            #[test]
+            fn whir_proves_every_statement() {
+                statements::<$s, $ef, $ef2>();
+            }
+
+            #[test]
+            fn whir_rejects_a_wrong_public_input() {
+                wrong_public_input::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_proof_decodes_only_under_its_configuration() {
+                decodes_only_under_its_configuration::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_first_fold_shapes_prove() {
+                first_fold_shapes::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_same_entropy_same_bytes() {
+                same_entropy::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_bytes_identical_across_thread_counts() {
+                thread_counts::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_prover_and_verifier_logs_equal() {
+                logs_equal::<$s, $ef>();
+            }
+
+            #[test]
+            fn whir_proof_bytes_pinned() {
+                pinned::<$s, $ef>($pin);
+            }
+
+            #[test]
+            fn whir_malformed_proofs_rejected() {
+                malformed::<$s, $ef>();
+            }
+        }
+    };
+}
+
+suite!(gl_p2, GlP2, Gl3, Gl5, 0xe863_d497_e30e_1b3b);
+suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x5df7_a02b_31cb_a4d7);
+suite!(kb_p2, KbP2, Kb5, Kb8, 0xa930_d8d9_5cb1_423d);
+suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x7d2d_337d_2aaf_9d5d);
