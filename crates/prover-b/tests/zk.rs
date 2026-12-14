@@ -40,8 +40,8 @@
 //!   round 1's out-of-domain replies and its opened `g_1` values are uniform
 //!   and indistinguishable (χ²).
 //! - `whir_transcript_is_a_function_of_the_codeword`: the same as STIR's
-//!   with WHIR as the IOPP, whose captured codeword is `f` on all of `K`
-//!   (WHIR's `codeword_len`).
+//!   with WHIR as the IOPP, whose captured codeword is `f` on the first `T`
+//!   points of `K` (WHIR's `codeword_len`).
 //! - `whir_revealed_values_are_uniform` (release, ignored by default): over
 //!   4 000 WHIR proofs each of two witnesses of the gate circuit, the
 //!   openings at `ζ`, the input openings (iteration 1's shift leaves),
@@ -724,7 +724,7 @@ where
     for bulk in [BulkRng::CounterPoseidon2, BulkRng::ChaCha12] {
         let (prepared, bp, wp) = prepare_whir::<S, EF>(bulk);
         let dims = prepared.dims();
-        let (log_degree, log_lde) = (dims.log_t, dims.log_t + bp.log_blowup);
+        let log_degree = dims.log_t;
         let run = |inst: &common::Instance<S>, seed: u64| {
             let (proof, record) = prepared
                 .prove_with_hooks(
@@ -754,12 +754,12 @@ where
         };
         let (pa, pos_a, ia) = run(&a, 11);
         let (pb, pos_b, ib) = run(&b, 12);
-        // The captured codeword is what WHIR reads: f on all of K.
+        // The captured codeword is what WHIR reads: f on the first T points.
         for inputs in [&ia, &ib] {
             assert_eq!(
                 inputs.codeword.len(),
-                1 << log_lde,
-                "{}: f on |K| points",
+                1 << log_degree,
+                "{}: f on T points",
                 S::NAME
             );
         }

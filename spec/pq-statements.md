@@ -3479,7 +3479,7 @@ Any failed witness, rejected multi-opening or unequal value rejects.
 queries at `M = 1`) each open the input trees at the `2^{k_0}` points of one leaf, and
 no other query reaches them (WHIR, *Complexity parameters*: input query complexity `t_0`
 over the alphabet `F^{2^{k_0}}`). The leaf counts of WHIR's own trees (D4) are
-`|L_i|/2^{k_i}`, `i = 1, …, M − 1`. WHIR reads all of `K` (`codeword_len = |K|`).
+`|L_i|/2^{k_i}`, `i = 1, …, M − 1`. WHIR reads `f` on the first `T` points of `K` only (`codeword_len = T`, as STIR): the coset `s·⟨ω_T⟩` its first fold folds.
 
 **Zero knowledge.** B makes WHIR zero knowledge as it does FRI and STIR: HAK's masking
 (§12.6) with the randomizer `R_EF`, Aurora's masking codeword (ePrint 2018/828,
