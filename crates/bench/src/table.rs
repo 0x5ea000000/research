@@ -152,7 +152,10 @@ pub const IOPP_PARTS: [&str; 5] = ["commits", "siblings", "salts", "merkle", "di
 /// query counts `t_1/…/t_M` (`queries` is `t_0`) and its proven-JB round
 /// multiplicities `m_1/…/m_M` after `queries`, the IOPP's breakdown columns
 /// named `b_iopp_<part>` ([`IOPP_PARTS`]), and the out-of-domain replies'
-/// bytes (`b_iopp_ood`).
+/// bytes (`b_iopp_ood`). B-WHIR's records take the same columns: `queries`
+/// is `t_0`, `round_queries` `t_1/…/t_{M−1}`, `round_m` proven-JB's `m_i`,
+/// and `b_iopp_ood` counts WHIR's out-of-domain replies with its sumcheck
+/// values.
 pub static STIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
     let mut cols: Vec<&'static str> = B_COLUMNS
         .iter()
@@ -176,11 +179,29 @@ pub static STIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::Laz
     cols
 });
 
+/// Prover B's columns with WHIR: [`STIR_COLUMNS`] with the proven-JB level
+/// with BCHKS25 (ePrint 2025/2055, Theorem 4.6) in place of BCGM26 for
+/// WHIR's folds (`bchks25_bits`, "preprint, proof sketched") after
+/// `bciks20_bits`.
+pub static WHIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let mut cols = STIR_COLUMNS.clone();
+    let at = cols
+        .iter()
+        .position(|c| *c == "bciks20_bits")
+        .expect("bciks20_bits")
+        + 1;
+    cols.insert(at, "bchks25_bits");
+    cols
+});
+
 /// The columns of a record of `key`: [`B_COLUMNS`] for B-FRI's keys,
-/// [`STIR_COLUMNS`] for B-STIR's, [`COLUMNS`] otherwise.
+/// [`STIR_COLUMNS`] for B-STIR's, [`WHIR_COLUMNS`] for B-WHIR's,
+/// [`COLUMNS`] otherwise.
 pub fn columns_for(key: &str) -> &'static [&'static str] {
     if key.starts_with("b-fri|") {
         &B_COLUMNS
+    } else if key.starts_with("b-whir|") {
+        &WHIR_COLUMNS
     } else if key.starts_with("b-stir|") {
         &STIR_COLUMNS
     } else {
@@ -375,7 +396,7 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         r.set("batching", crate::spec::batching_name(s.batching));
         r.set("coset_leaves", s.coset_leaves.to_string());
     }
-    if s.prover == crate::spec::Prover::BStir {
+    if s.prover.has_rounds() {
         r.set("log_first_folding", s.log_first_folding.to_string());
     }
     r.set("status", v.status.name());
@@ -421,6 +442,9 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         let jb = &v.reports[1];
         r.set("jb_bound", jb.jb_bound.map_or("", jb_bound_name));
         r.set("bciks20_bits", jb.bciks20_bits.map_or(String::new(), f2));
+        if s.prover == crate::spec::Prover::BWhir {
+            r.set("bchks25_bits", jb.bchks25_bits.map_or(String::new(), f2));
+        }
         let logup = jb.zk.logup_zero_denominator;
         r.set(
             "zk_logup_bits",
@@ -500,7 +524,7 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
             measured.iter().all(|m| m.fresh_key_ok).to_string(),
         );
         let b = Breakdown::mean(&proofs.iter().map(|p| p.breakdown).collect::<Vec<_>>());
-        set_breakdown(&mut r, &b, s.prover == crate::spec::Prover::BStir);
+        set_breakdown(&mut r, &b, s.prover.has_rounds());
     }
     r
 }
@@ -558,7 +582,8 @@ pub fn record_generators<R: crate::MatrixRow>(row: &R, runs: &[GeneratorRun]) ->
 }
 
 /// Sets the breakdown columns of `b`; the IOPP's as `b_iopp_<part>` with the
-/// out-of-domain replies when `stir`, as `b_fri_<part>` otherwise.
+/// out-of-domain replies when `stir` (STIR or WHIR, whose sumcheck values
+/// are counted with them), as `b_fri_<part>` otherwise.
 fn set_breakdown(r: &mut Record, b: &Breakdown, stir: bool) {
     let f0 = |x: f64| format!("{x:.0}");
     r.set("b_commitments", f0(b.commitments));

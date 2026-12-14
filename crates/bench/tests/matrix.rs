@@ -2672,6 +2672,7 @@ fn progress_lines_name_the_candidate() {
     assert_eq!(phase_label(Prover::BFri, "main"), "b-fri main");
     assert_eq!(phase_label(Prover::BStir, "main"), "b-stir main");
     assert_eq!(phase_label(Prover::BStir, "b-stir main"), "b-stir main");
+    assert_eq!(phase_label(Prover::BWhir, "main"), "b-whir main");
     assert_eq!(
         phase_label(Prover::BStir, Section::StirShape.name()),
         "b-stir stir-shape"
@@ -2940,7 +2941,7 @@ fn stir_csv_matches_the_calculator() {
 /// (which exits before sizing any row); the defaults pass.
 #[test]
 fn sections_must_belong_to_the_prover() {
-    for prover in [Prover::A, Prover::BFri, Prover::BStir] {
+    for prover in [Prover::A, Prover::BFri, Prover::BStir, Prover::BWhir] {
         assert_eq!(
             Section::check_for(prover, Section::of(prover).iter().copied()),
             Ok(())
@@ -3047,6 +3048,987 @@ fn stir_first_fold_table_renders() {
     let doc = pq_bench::report_stir::markdown_with(&stir, &[], &[], None, Some((&cells, &[])));
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## STIR shape sweep") < at("### First fold"));
+    assert!(at("### First fold") < at("## Extended sweep and frontier"));
+    assert!(doc.contains(lines[0]));
+}
+
+// ---------------------------------------------------------------------------
+// Prover B with WHIR (`--prover b-whir`, `pq_bench::rows_whir`).
+
+use pq_bench::rows_whir;
+use pq_prover_b::iopp::whir::{self as whir_iopp, WhirParams};
+use pq_security::prover_b_whir as calc_whir;
+
+fn whir_main_spec(st: Statement, se: SuiteExt, regime: Regime, log_blowup: usize) -> Spec {
+    Spec {
+        prover: Prover::BWhir,
+        batching: Batching::Independent,
+        log_arity: 4,
+        log_final: 6,
+        coset_leaves: true,
+        log_first_folding: 1,
+        ..main_spec(st, se, regime, log_blowup)
+    }
+}
+
+/// WHIR's commit-site grindings of `w` on an instance of tested degree
+/// `2^log_degree` at log blowup `log_blowup`: `k_0 + Σ_{i≥1} (1 + k_i)`.
+fn whir_commit_sites(log_degree: usize, log_blowup: usize, w: &WhirParams) -> usize {
+    let rounds = whir_iopp::rounds(log_degree + log_blowup, log_degree, w);
+    rounds[0].log_fold + rounds[1..].iter().map(|r| 1 + r.log_fold).sum::<usize>()
+}
+
+/// The checks every WHIR row must pass whatever its section.
+fn check_whir_row(row: &BRow) {
+    let spec = &row.spec;
+    assert_eq!(spec.prover, Prover::BWhir);
+    assert!(
+        spec.coset_leaves,
+        "WHIR's input leaves are cosets: {spec:?}"
+    );
+    assert!(spec.log_first_folding >= 1, "{spec:?}");
+    assert!(row.fri().is_none() && row.stir().is_none(), "{spec:?}");
+    match &row.status {
+        Status::Feasible => {
+            let regime = spec.regime.expect("a regime");
+            let params = row.params.as_ref().expect("a configuration");
+            let w = row.whir().expect("WHIR's parameters");
+            let report = &row.reports[Regime::ALL.iter().position(|r| *r == regime).unwrap()];
+            assert!(report.passes_128, "{spec:?}");
+            assert!(report.composed_bits >= 128.0, "{spec:?}");
+            assert!(
+                report.zk.passes_128 && report.zk.salts_ok && report.zk.budget_ok,
+                "{spec:?}"
+            );
+            assert_eq!(params.pow.query, spec.query_pow, "{spec:?}");
+            let p = params.pow;
+            assert!(
+                [p.lookup, p.ood, p.batch, p.commit]
+                    .iter()
+                    .all(|&g| g <= spec.max_grinding),
+                "{spec:?}"
+            );
+            assert_eq!(params.batching, spec.batching);
+            assert_eq!(params.log_blowup, spec.log_blowup);
+            assert_eq!(params.cap_height, spec.cap);
+            assert_eq!(
+                (w.log_first_folding, w.log_folding, w.log_final_len),
+                (spec.log_first_folding, spec.log_arity, spec.log_final)
+            );
+            assert!(w.ood_samples >= 1, "{spec:?}");
+            assert_eq!(params.num_queries, w.round_queries[0], "t_0: {spec:?}");
+            let m = whir_iopp::rounds(row.log_degree + params.log_blowup, row.log_degree, w).len();
+            assert_eq!(w.round_queries.len(), m, "{spec:?}");
+            assert_eq!(
+                row.fold_rounds,
+                whir_commit_sites(row.log_degree, params.log_blowup, w),
+                "{spec:?}"
+            );
+            if regime == Regime::ProvenJb {
+                assert!(report.m.is_some(), "proven-JB carries its m");
+                assert_eq!(report.round_m.len(), m - 1, "{spec:?}");
+                assert!(report.bchks25_bits.is_some(), "{spec:?}");
+            }
+            assert!(row.model.is_some());
+        }
+        Status::Baseline => {
+            assert!(spec.regime.is_none());
+            assert!(row.whir().is_some());
+        }
+        Status::Infeasible(reason) => assert!(!reason.is_empty(), "{spec:?}"),
+        Status::Unbuildable(_) => panic!("the calculator never marks a row unbuildable"),
+    }
+}
+
+/// WHIR's main matrix: {ZKTransfer, PoL} × the eight suites and extensions
+/// × the three regimes × blowups 2 to 32 at WHIR's main shape (a first fold
+/// of one variable, later folds of four, final polynomial 64, the root as
+/// the cap, independent batching, query proof of work 16, every other site
+/// at most 16), keyed `b-whir|main|…`; B-FRI's and B-STIR's keys unchanged.
+#[test]
+fn whir_main_row_set_is_the_matrix() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let mut expected = BTreeSet::new();
+    for st in [Statement::ZkTransfer, Statement::Pol] {
+        for se in SuiteExt::ALL {
+            for regime in Regime::ALL {
+                for lb in [1, 2, 3, 4, 5] {
+                    expected.insert(whir_main_spec(st, se, regime, lb));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (rows_whir::WHIR_FIRST_MAIN, rows_whir::WHIR_MAIN),
+        (1, (4, 6))
+    );
+    let got: BTreeSet<Spec> = main.iter().map(|r| r.spec).collect();
+    assert_eq!(got.len(), main.len(), "no duplicate row");
+    assert_eq!(got, expected);
+    assert_eq!(main.len(), 240);
+    assert_eq!(
+        rows_whir::whir_main_specs()
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    for row in &main {
+        check_whir_row(row);
+        let key = row.spec.key();
+        assert!(key.starts_with("b-whir|main|"), "{key}");
+        assert!(key.ends_with("|independent|cl1|ff1"), "{key}");
+        assert_eq!(Spec::from_key(&key), Some(row.spec));
+    }
+    let fri = b_main_spec(Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured, 3);
+    assert_eq!(
+        fri.key(),
+        "b-fri|main|PoL|kb-p2|KB5|conjectured|lb3|a1|f0|c0|qp16|mg16|independent|cl0"
+    );
+    let stir = stir_main_spec(Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured, 3);
+    assert_eq!(
+        stir.key(),
+        "b-stir|main|PoL|kb-p2|KB5|conjectured|lb3|a4|f6|c0|qp16|mg16|independent|cl1|ff1"
+    );
+    assert_eq!(Spec::from_key(&stir.key()), Some(stir));
+    let feasible = main.iter().filter(|r| r.status == Status::Feasible).count();
+    assert!(feasible >= 150, "{feasible} feasible main rows");
+}
+
+/// WHIR's other sections: PoQ's three roles at one configuration per
+/// regime; the baseline of every statement; the grinding trade-off; the
+/// WHIR shape sweep (first fold × later folds × final length × cap ×
+/// batching, 1 280 shapes per cell, ranked by the size model); the extended
+/// sweep (every first and later fold, widened while its smallest shape sits
+/// at the edge) with its frontier; the model check (later folds of one or
+/// two variables, final lengths 8 to 16, caps 3 and 4, every first fold);
+/// and the calibration's 24 rows spread over them.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: thousands of calls of tune_whir"
+)]
+fn whir_sections_counts() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BWhir);
+    assert_eq!(poq.len(), 9);
+    for regime in Regime::ALL {
+        let of: Vec<&BRow> = poq
+            .iter()
+            .filter(|r| r.spec.regime == Some(regime))
+            .collect();
+        assert_eq!(of.len(), 3, "{regime:?}");
+        let roles: BTreeSet<Statement> = of.iter().map(|r| r.spec.statement).collect();
+        assert_eq!(roles, Statement::POQ.into_iter().collect());
+        let shapes: BTreeSet<(SuiteExt, usize)> = of
+            .iter()
+            .map(|r| (r.spec.suite_ext, r.spec.log_blowup))
+            .collect();
+        assert_eq!(shapes.len(), 1, "one configuration per regime");
+    }
+    poq.iter().for_each(check_whir_row);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir);
+    assert_eq!(baseline.len(), 5 * 8);
+    baseline.iter().for_each(check_whir_row);
+    let grinding = rows_b::grinding_rows(&instances, &main);
+    assert!(grinding.len() == 6 * 36 || grinding.len() == 7 * 36);
+    let budgets: BTreeSet<(usize, usize)> = grinding
+        .iter()
+        .map(|r| (r.spec.query_pow, r.spec.max_grinding))
+        .collect();
+    assert_eq!(budgets.len(), 36);
+    grinding.iter().for_each(check_whir_row);
+
+    let cells = rows_whir::whir_cells(&instances, &main);
+    let with_main: BTreeSet<String> = main
+        .iter()
+        .filter(|r| r.status == Status::Feasible)
+        .map(|r| format!("{:?}", (r.spec.statement, r.spec.suite_ext, r.spec.regime)))
+        .collect();
+    assert_eq!(cells.len(), with_main.len());
+    assert_eq!(rows_whir::WHIR_SHAPES, 4 * 4 * 8 * 5 * 2);
+    for cell in &cells {
+        assert_eq!(cell.evaluated, rows_whir::WHIR_SHAPES, "{:?}", cell.base);
+        assert!(!cell.ranked.is_empty(), "{:?}", cell.base);
+        for pair in cell.ranked.windows(2) {
+            assert!(pair[0].model_bytes() <= pair[1].model_bytes());
+        }
+        for row in &cell.ranked {
+            assert_eq!(row.status, Status::Feasible);
+            assert_eq!(row.spec.section, Section::WhirShape);
+            assert_eq!(row.spec.log_blowup, cell.base.log_blowup);
+            assert!(rows_whir::WHIR_LOG_FIRST_FOLDINGS.contains(&row.spec.log_first_folding));
+            assert!(rows_whir::WHIR_LOG_FOLDINGS.contains(&row.spec.log_arity));
+            assert!(rows_whir::WHIR_LOG_FINALS.contains(&row.spec.log_final));
+            check_whir_row(row);
+        }
+    }
+    let extended = rows_whir::whir_extended_cells(&instances, &main, &cells);
+    assert!(
+        (6..=12).contains(&extended.len()),
+        "{} extended cells",
+        extended.len()
+    );
+    for cell in &extended {
+        assert!(cell.evaluated >= 7 * 8 * 16 * 5, "{:?}", cell.base);
+        let best = cell.ranked.first().expect("a feasible extended shape");
+        for pair in cell.ranked.windows(2) {
+            assert!(pair[0].model_bytes() <= pair[1].model_bytes());
+        }
+        assert!(cell.max_log_blowup >= 7 && cell.max_log_final >= 7);
+        assert!(
+            best.spec.log_blowup < cell.max_log_blowup
+                || cell.max_log_blowup >= rows_b::EXTENDED_LOG_BLOWUP_LIMIT,
+            "{:?}: smallest at the blowup edge",
+            best.spec
+        );
+        assert!(
+            best.spec.log_final < cell.max_log_final
+                || cell.max_log_final >= rows_b::EXTENDED_LOG_FINAL_LIMIT,
+            "{:?}: smallest at the final-length edge",
+            best.spec
+        );
+        for row in &cell.ranked {
+            assert_eq!(row.spec.section, Section::WhirExtended);
+            check_whir_row(row);
+        }
+        assert_eq!(
+            cell.frontier.iter().map(|r| r.spec).collect::<Vec<_>>(),
+            rows_b::frontier(&cell.ranked)
+                .iter()
+                .map(|r| r.spec)
+                .collect::<Vec<_>>()
+        );
+        assert!(!cell.frontier.is_empty(), "{:?}", cell.base);
+    }
+    let check = rows_whir::model_check_rows(&instances);
+    let first_folds: BTreeSet<usize> = check
+        .iter()
+        .filter(|r| r.status == Status::Feasible)
+        .map(|r| r.spec.log_first_folding)
+        .collect();
+    assert_eq!(
+        first_folds,
+        rows_whir::WHIR_LOG_FIRST_FOLDINGS.collect(),
+        "a feasible model-check row per first fold"
+    );
+    // The model check's shapes are ones the shape sweep's top ranks never
+    // reach.
+    let top_shapes: BTreeSet<(usize, usize, usize, usize)> = cells
+        .iter()
+        .flat_map(|c| c.ranked.iter().take(rows::TOP))
+        .map(|r| {
+            (
+                r.spec.log_first_folding,
+                r.spec.log_arity,
+                r.spec.log_final,
+                r.spec.cap,
+            )
+        })
+        .collect();
+    for row in &check {
+        assert_eq!(row.spec.section, Section::ModelCheck);
+        assert!((1..=2).contains(&row.spec.log_arity));
+        assert!((3..=4).contains(&row.spec.log_final));
+        assert!((3..=4).contains(&row.spec.cap));
+        let shape = (
+            row.spec.log_first_folding,
+            row.spec.log_arity,
+            row.spec.log_final,
+            row.spec.cap,
+        );
+        assert!(!top_shapes.contains(&shape), "{shape:?} is a top shape");
+        check_whir_row(row);
+    }
+
+    // The calibration: 24 proven rows over the sections, both statements,
+    // both fields, low and high blowups.
+    let top = |cells: &[rows_b::BFriCell]| -> Vec<BRow> {
+        cells
+            .iter()
+            .flat_map(|c| c.ranked.iter().take(rows::TOP).cloned())
+            .collect()
+    };
+    let mut all: Vec<BRow> = main.clone();
+    all.extend(poq);
+    all.extend(baseline);
+    all.extend(grinding);
+    all.extend(top(&cells));
+    all.extend(check);
+    all.extend(top(&extended));
+    all.extend(extended.iter().flat_map(|c| c.frontier.clone()));
+    let refs: Vec<&BRow> = all.iter().collect();
+    let keys = rows_whir::calibration_keys(&refs);
+    assert_eq!(keys.len(), rows_whir::CALIBRATION_ROWS);
+    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
+    let specs: Vec<Spec> = keys
+        .iter()
+        .map(|k| Spec::from_key(k).expect("a key"))
+        .collect();
+    for spec in &specs {
+        let row = all.iter().find(|r| r.spec == *spec).expect("a built row");
+        assert!(row.status.is_proven(), "{spec:?}");
+    }
+    let sections: BTreeSet<Section> = specs.iter().map(|s| s.section).collect();
+    assert_eq!(sections, Section::WHIR.into_iter().collect());
+    let statements: BTreeSet<Statement> = specs.iter().map(|s| s.statement).collect();
+    assert!(statements.contains(&Statement::ZkTransfer) && statements.contains(&Statement::Pol));
+    for field in [BaseField::Goldilocks, BaseField::KoalaBear] {
+        assert!(
+            specs.iter().any(|s| s.suite_ext.ext().field == field),
+            "{field:?}"
+        );
+    }
+    assert!(specs.iter().any(|s| s.log_blowup <= 2));
+    assert!(specs.iter().any(|s| s.log_blowup >= 5));
+}
+
+/// Every figure of a WHIR record is `pq-security`'s: compared with a fresh
+/// `assess_whir` and `size_whir` of its configuration, on an instance
+/// rebuilt from the prover; WHIR's own columns (first fold, `s`,
+/// `t_1/…/t_{M−1}`, the proven-JB round multiplicities, the BCHKS25 level)
+/// are its parameters and report's.
+#[test]
+fn every_whir_figure_comes_from_pq_security() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let mut all = main.clone();
+    all.extend(rows_b::baseline_rows(&instances, Prover::BWhir));
+    let mut fresh = std::collections::HashMap::new();
+    let join = |v: &[usize]| {
+        v.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut checked = 0;
+    for row in &all {
+        let rec: Record = row.record(None, None);
+        assert_eq!(rec.get("key"), row.spec.key());
+        assert_eq!(Spec::from_key(&rec.get("key")), Some(row.spec));
+        assert_eq!(rec.get("status"), row.status.name());
+        assert_eq!(rec.get("batching"), "independent");
+        assert_eq!(rec.get("coset_leaves"), "true");
+        assert_eq!(rec.get("log_first_folding"), "1");
+        assert_eq!(rec.line().split(',').count(), table::WHIR_COLUMNS.len());
+        let (Some(params), Some(w)) = (&row.params, row.whir()) else {
+            assert_eq!(rec.get("queries"), "");
+            assert_eq!(rec.get("round_queries"), "");
+            continue;
+        };
+        let se = row.spec.suite_ext;
+        let inst = fresh
+            .entry((se, row.spec.statement.circuit()))
+            .or_insert_with(|| fresh_b_instance(se, row.spec.statement))
+            .clone();
+        assert_eq!(&inst, instances.get(se, row.spec.statement));
+        let ext = se.ext();
+        let hash = fresh_hash(se);
+        let reports = calc_whir::assess_whir(&inst, params, w, ext, &hash).expect("assess_whir");
+        let model = prover_b_size::size_whir(&inst, params, w, ext, &hash).expect("size_whir");
+        for (i, name) in ["udr", "jb", "conj"].iter().enumerate() {
+            assert_eq!(
+                rec.get(&format!("{name}_bits")),
+                f2(reports[i].composed_bits)
+            );
+            assert_eq!(rec.get(&format!("{name}_binding")), reports[i].binding_term);
+        }
+        if let Some(regime) = row.spec.regime {
+            let r = reports.iter().find(|r| r.regime == regime).unwrap();
+            assert_eq!(rec.get("composed_bits"), f2(r.composed_bits));
+            assert_eq!(rec.get("algebraic_bits"), f2(r.algebraic_bits));
+        } else {
+            assert_eq!(rec.get("composed_bits"), "");
+        }
+        assert_eq!(
+            rec.get("jb_m"),
+            reports[1].m.map_or(String::new(), |m| m.to_string())
+        );
+        assert_eq!(rec.get("round_m"), join(&reports[1].round_m));
+        assert_eq!(
+            rec.get("bchks25_bits"),
+            reports[1].bchks25_bits.map_or(String::new(), f2)
+        );
+        assert_eq!(rec.get("ood_samples"), w.ood_samples.to_string());
+        assert_eq!(rec.get("round_queries"), join(&w.round_queries[1..]));
+        let p = params.pow;
+        for (col, v) in [
+            ("queries", params.num_queries),
+            ("g_lookup", p.lookup),
+            ("g_ood", p.ood),
+            ("g_batch", p.batch),
+            ("g_commit", p.commit),
+            ("g_query", p.query),
+        ] {
+            assert_eq!(rec.get(col), v.to_string(), "{col}");
+        }
+        assert_eq!(params.num_queries, w.round_queries[0]);
+        let zkt = &reports[0].zk;
+        assert_eq!(rec.get("zk_total"), f2(zkt.total));
+        assert_eq!(rec.get("log2_leaves"), f2(zkt.log2_leaves));
+        assert_eq!(rec.get("salts_ok"), zkt.salts_ok.to_string());
+        assert_eq!(rec.get("budget_ok"), zkt.budget_ok.to_string());
+        assert_eq!(rec.get("model_bytes"), format!("{:.0}", model.total()));
+        // WHIR grinds at the commit site once per folding challenge and once
+        // per round's combination.
+        let sites = whir_commit_sites(inst.log_degree(), params.log_blowup, w);
+        assert_eq!(rec.get("fold_rounds"), sites.to_string());
+        assert_eq!(
+            rec.get("expected_hashes"),
+            format!(
+                "{:.0}",
+                calc_b::grinding(&p).work(sites, inst.logup.is_some())
+            )
+        );
+        checked += 1;
+    }
+    assert!(checked > 190, "{checked} rows with a configuration");
+}
+
+/// One WHIR row per suite, extension and regime that has a feasible main
+/// row from blowup 8 up (the first such), ZKTransfer and PoL in turn, both
+/// bulk generators in turn, proven and verified with a key rebuilt from the
+/// circuit by a statement prepared afresh (inside `measure_b::measure`);
+/// the decoded byte breakdown accounts for the proof (its out-of-domain
+/// replies `s` per committing round and two sumcheck values per folding
+/// challenge after the first fold), and the size model is within 5 % of it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
+fn sampled_whir_rows_verify_with_a_fresh_key() {
+    let instances = BInstances::build();
+    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let mut proven = 0;
+    for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
+        for (j, regime) in Regime::ALL.into_iter().enumerate() {
+            let st = if (i + j) % 2 == 0 {
+                Statement::ZkTransfer
+            } else {
+                Statement::Pol
+            };
+            let Some(row) = (3..=5).find_map(|lb| {
+                main.iter().find(|r| {
+                    r.spec == whir_main_spec(st, se, regime, lb) && r.status == Status::Feasible
+                })
+            }) else {
+                continue;
+            };
+            let w = row.whir().expect("WHIR's parameters");
+            let bulk = BulkRng::ALL[(i + j) % 2];
+            let m = pq_bench::measure_b::measure(row, 1, bulk)
+                .unwrap_or_else(|e| panic!("{:?}: {e}", row.spec));
+            assert!(m.fresh_key_ok, "{:?}", row.spec);
+            assert_eq!(m.proofs.len(), 1);
+            let b = &m.proofs[0].breakdown;
+            assert!(
+                b.other >= 0.0 && b.other < 0.01 * b.total,
+                "{:?}: other {}",
+                row.spec,
+                b.other
+            );
+            let rounds = whir_iopp::rounds(row.log_degree + w_lb(row), row.log_degree, w);
+            let later: usize = rounds[1..].iter().map(|r| r.log_fold).sum();
+            let ee = se.ext().element_bytes();
+            assert_eq!(
+                b.iopp_ood,
+                ((w.ood_samples * (rounds.len() - 1) + 2 * later) * ee) as f64,
+                "{:?}",
+                row.spec
+            );
+            assert!(b.fri_commits > 0.0 && b.fri_siblings > 0.0 && b.fri_salts > 0.0);
+            let model = row.model_bytes();
+            let err = (model - b.total) / b.total;
+            assert!(
+                err.abs() < 0.05,
+                "{:?}: model {model}, measured {}",
+                row.spec,
+                b.total
+            );
+            let rec = row.record(Some(&m), None);
+            assert_eq!(rec.get("b_iopp_ood"), format!("{:.0}", b.iopp_ood));
+            assert_eq!(rec.get("b_iopp_commits"), format!("{:.0}", b.fri_commits));
+            assert_eq!(
+                rec.get("b_fri_commits"),
+                "",
+                "WHIR's record names them b_iopp_*"
+            );
+            assert!(rec.line().split(',').count() == table::columns_for("b-whir|").len());
+            proven += 1;
+        }
+    }
+    assert!(proven >= 18, "{proven} rows proven");
+}
+
+/// The log blowup of a row with a configuration.
+fn w_lb(row: &BRow) -> usize {
+    row.params.as_ref().expect("a configuration").log_blowup
+}
+
+/// WHIR's baseline: every statement, suite and extension at `ρ = 1/8`,
+/// every query count A's 38 (`t_0 = … = t_{M−1}`), one out-of-domain
+/// sample, WHIR's main shape, 16 bits at the commit and query sites and none
+/// elsewhere, independent batching, no level claimed.
+#[test]
+fn whir_baseline_has_38_queries_per_round() {
+    let instances = BInstances::build();
+    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir);
+    assert_eq!(baseline.len(), 5 * 8);
+    let mut specs = BTreeSet::new();
+    for row in &baseline {
+        let spec = row.spec;
+        specs.insert((spec.statement, spec.suite_ext));
+        assert_eq!(row.status, Status::Baseline, "{spec:?}");
+        assert_eq!(spec.section, Section::Baseline);
+        assert_eq!(spec.regime, None);
+        assert_eq!(
+            (
+                spec.log_blowup,
+                spec.log_first_folding,
+                spec.log_arity,
+                spec.log_final,
+                spec.cap
+            ),
+            (3, 1, 4, 6, 0),
+            "{spec:?}"
+        );
+        assert_eq!((spec.query_pow, spec.max_grinding), (16, 16));
+        assert!(spec.key().starts_with("b-whir|baseline|"));
+        let params = row.params.as_ref().expect("parameters");
+        let w = row.whir().expect("WHIR's parameters");
+        let a = ZkParams::baseline(spec.suite_ext.ext().degree);
+        assert_eq!(a.num_queries, 38);
+        assert_eq!(params.log_blowup, 3);
+        assert_eq!(params.num_queries, 38);
+        let m = whir_iopp::rounds(row.log_degree + 3, row.log_degree, w).len();
+        assert_eq!(w.round_queries, vec![38; m], "{w:?}");
+        assert_eq!(w.ood_samples, 1);
+        assert_eq!(
+            (w.log_first_folding, w.log_folding, w.log_final_len),
+            (1, 4, 6)
+        );
+        let p = params.pow;
+        assert_eq!((p.commit, p.query), (16, 16));
+        assert_eq!([p.lookup, p.ood, p.batch], [0; 3]);
+        assert_eq!(params.batching, Batching::Independent);
+        let rec = row.record(None, None);
+        assert_eq!(rec.get("status"), "baseline");
+        assert_eq!(rec.get("regime"), "baseline");
+        assert_eq!(rec.get("composed_bits"), "");
+        assert!(rec.get("model_bytes").parse::<f64>().is_ok());
+    }
+    assert_eq!(specs.len(), 40, "every statement, suite and extension");
+}
+
+/// A's, B-FRI's and B-STIR's committed CSVs still read by their own columns
+/// (each record's key selects them), and writing their records back gives
+/// each file byte for byte; their calculator checks are
+/// `committed_fast_csv_matches_the_calculator`, `b_csv_matches_the_calculator`
+/// and `stir_csv_matches_the_calculator`, unchanged. B-WHIR's columns are
+/// B-STIR's with the BCHKS25 level after BCIKS20's.
+#[test]
+fn existing_csvs_read_unchanged() {
+    for (stem, prefix) in [
+        (pq_bench::fast_report::CSV_STEM, "main|"),
+        (rows_b::CSV_STEM, "b-fri|"),
+        (rows_stir::STIR_CSV_STEM, "b-stir|"),
+    ] {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../docs/benchmarks/{stem}.csv"));
+        let original = std::fs::read_to_string(&path).expect("a committed CSV");
+        let records = table::read(&path).expect("a committed CSV");
+        assert!(records.len() > 100, "{stem}");
+        assert_eq!(
+            table::columns_of(&records),
+            table::columns_for(prefix),
+            "{stem}"
+        );
+        assert!(
+            records.iter().all(|r| r.get("bchks25_bits").is_empty()),
+            "{stem}"
+        );
+        let out = std::env::temp_dir().join(format!(
+            "pq-bench-{}-{}.csv",
+            prefix.trim_end_matches('|'),
+            std::process::id()
+        ));
+        table::write(&out, &records).expect("write");
+        let again = std::fs::read_to_string(&out).expect("read back");
+        std::fs::remove_file(&out).ok();
+        assert_eq!(again, original, "{stem} round-trips byte for byte");
+    }
+    let whir = table::columns_for("b-whir|main|x");
+    let stir = table::columns_for("b-stir|main|x");
+    assert_eq!(whir.len(), stir.len() + 1);
+    let at = whir
+        .iter()
+        .position(|c| *c == "bchks25_bits")
+        .expect("bchks25_bits");
+    assert_eq!(whir[at - 1], "bciks20_bits");
+    assert_eq!(
+        whir.iter()
+            .filter(|c| **c != "bchks25_bits")
+            .collect::<Vec<_>>(),
+        stir.iter().collect::<Vec<_>>()
+    );
+    assert!(!stir.contains(&"bchks25_bits"));
+}
+
+/// The progress log names the WHIR candidate: its phases are `b-whir
+/// <section>`, and a WHIR shape row shows its first fold, later folds, final
+/// length, cap and batching.
+#[test]
+fn whir_progress_lines_name_the_candidate() {
+    use pq_bench::progress::{Done, Progress, phase_label};
+    assert_eq!(phase_label(Prover::BWhir, "main"), "b-whir main");
+    assert_eq!(
+        phase_label(Prover::BWhir, Section::WhirShape.name()),
+        "b-whir whir-shape"
+    );
+    let instances = BInstances::build();
+    let spec = Spec {
+        section: Section::WhirShape,
+        log_first_folding: 2,
+        log_arity: 3,
+        ..whir_main_spec(Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured, 5)
+    };
+    let row = rows_b::evaluate(&spec, instances.get(spec.suite_ext, spec.statement));
+    assert_eq!(row.status, Status::Feasible, "{:?}", row.status);
+    let rec = row.record(None, None);
+    let mut p = Progress::open(None);
+    p.phase(&phase_label(Prover::BWhir, "whir-shape"), 1);
+    p.row(&rec, Done::Skipped);
+    let line = p.line(&rec, Done::Skipped);
+    assert!(
+        line.starts_with("[b-whir whir-shape] 1/1 (100%) PoL kb-p2 KB5 conjectured b=32 q="),
+        "{line}"
+    );
+    assert!(
+        line.contains(" first=4 folding=8 final=64 cap=0 independent → "),
+        "{line}"
+    );
+}
+
+/// The WHIR document's headline: three tables (within A's search range,
+/// within the budget with the like-for-like ratios, overall), each row the
+/// four provers' cells A | B-FRI | B-STIR | B-WHIR with WHIR / A, WHIR / FRI
+/// and WHIR / STIR; its header states the zero-knowledge basis (plain WHIR
+/// with HAK's masking, not CFW26, proof owed) and the BCHKS25 label, and
+/// with re-measurements of B-FRI and B-STIR it takes their prove times from
+/// them and says so.
+#[test]
+fn whir_markdown_has_four_way_headlines() {
+    let mut a = Vec::new();
+    let mut fri = Vec::new();
+    let mut stir = Vec::new();
+    let mut whir = Vec::new();
+    for statement in ["ZKTransfer", "PoL"] {
+        for regime in ["proven-UDR", "proven-JB", "conjectured"] {
+            a.push(synthetic("a", statement, regime, 100_000.0, 1000.0));
+            fri.push(synthetic("b-fri", statement, regime, 80_000.0, 800.0));
+            stir.push(synthetic("b-stir", statement, regime, 64_000.0, 640.0));
+            let mut w = synthetic("b-whir", statement, regime, 48_000.0, 480.0);
+            w.set("ood_samples", "1");
+            w.set("round_queries", "12/8");
+            w.set("bchks25_bits", "131.50");
+            whir.push(w);
+        }
+    }
+    let doc = pq_bench::report_whir::markdown(&whir, &a, &fri, &stir);
+    for needle in [
+        "plain WHIR with HAK's masking (ePrint 2024/1037, Lemma 2, Remark 3) and Aurora's masking codeword (ePrint 2018/828), not CFW26's masked WHIR (ePrint 2026/391",
+        "our own combination, proof owed",
+        "WHIR's round trees included",
+        "ePrint 2024/1586, Theorem 5.2",
+        "BCGM26's mutual correlated agreement up to the Johnson bound (ePrint 2025/2051, Theorem 9.2)",
+        "labelled \"preprint, proof sketched\"",
+        "(Diamond and Gruen, ePrint 2025/2010, §1.5)",
+        "3 s (PoL) or 15 s (ZKTransfer)",
+        "i9-13980HX",
+        "(`2026-12-10-prover-a-fast.csv`), B-FRI's of its own (`2026-12-11-prover-b-fri.csv`) and B-STIR's of its own (`2026-12-13-prover-b-stir.csv`)",
+    ] {
+        assert!(doc.contains(needle), "{needle}");
+    }
+    let headline = doc
+        .split("### Per suite and extension")
+        .next()
+        .expect("the headline");
+    let tables: Vec<Vec<&str>> = headline
+        .split("**Smallest")
+        .skip(1)
+        .map(|t| t.lines().filter(|l| l.starts_with("| ")).collect())
+        .collect();
+    assert_eq!(tables.len(), 3);
+    for (i, t) in tables.iter().enumerate() {
+        let head: Vec<&str> = t[0].trim_matches('|').split(" | ").map(str::trim).collect();
+        let at = |col: &str| {
+            head.iter()
+                .position(|h| *h == col)
+                .unwrap_or_else(|| panic!("{col}"))
+        };
+        assert_eq!(
+            [
+                "prover A",
+                "B-FRI",
+                "B-STIR",
+                "B-WHIR",
+                "WHIR / A",
+                "WHIR / FRI",
+                "WHIR / STIR"
+            ]
+            .map(at),
+            [2, 5, 8, 11, 14, 15, 16]
+        );
+        assert_eq!(t.len(), 1 + 6, "six statement and regime rows");
+        for row in &t[1..] {
+            let cells: Vec<&str> = row.trim_matches('|').split(" | ").map(str::trim).collect();
+            assert!(
+                cells[11].starts_with("kb-rpo KB⁵, ρ = 1/8, folds 2 then 16"),
+                "{row}"
+            );
+            assert!(cells[11].contains("queries 40/12/8, s = 1"), "{row}");
+            assert_eq!(
+                cells[11].contains("(BCHKS25, preprint, proof sketched: 131.50 bits)"),
+                cells[1] == "proven-JB",
+                "{row}"
+            );
+            assert_eq!(cells[3], "**100 000**");
+            assert_eq!(cells[6], "**80 000**");
+            assert_eq!(cells[9], "**64 000**");
+            assert_eq!(cells[12], "**48 000**");
+            assert_eq!(cells[13], "480 / 240 / 1 920");
+            assert_eq!(
+                (cells[14], cells[15], cells[16]),
+                ("0.48", "0.60", "0.75"),
+                "{row}"
+            );
+            if i == 1 {
+                assert_eq!(
+                    (cells[17], cells[18], cells[19]),
+                    ("0.48", "0.60", "0.75"),
+                    "{row}"
+                );
+            } else {
+                assert_eq!(cells.len(), 17);
+            }
+        }
+    }
+    for word in ["recommend", "winner", "better"] {
+        assert!(!doc.to_lowercase().contains(word), "{word}");
+    }
+    // Re-measurements replace B-FRI's and B-STIR's prove times, and say so.
+    let again = |r: &Record| {
+        let mut r = r.clone();
+        r.set("prove_ms_pool", "123");
+        r.set("prove_ms_1t", "456");
+        r.set("prove_ms_4t", "789");
+        r.set("within_budget", "true");
+        r
+    };
+    let doc = pq_bench::report_whir::markdown_with(
+        &whir,
+        &a,
+        &fri,
+        &stir,
+        Some(&[again(&fri[0])]),
+        Some(&[again(&stir[1])]),
+        None,
+    );
+    assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run (the row of "));
+    assert!(doc.contains("For 1 of B-STIR's rows, re-measured in this run (the row of "));
+    assert!(doc.contains("every other B-STIR figure are its committed CSV's"));
+    assert!(!doc.contains("### First fold"));
+    assert!(doc.contains("789 / 123 / 456"));
+    assert!(!pq_bench::report_whir::markdown(&whir, &a, &fri, &stir).contains("re-measurement"));
+}
+
+/// WHIR's CSV (`docs/benchmarks/<rows_whir::WHIR_CSV_STEM>.csv`), once
+/// committed with its document (skipped before). Calculator only, nothing
+/// proven: every row sized again from its key to the same status and
+/// calculator columns, no duplicate key; the main, PoQ, baseline, grinding
+/// and model-check sections hold the binary's rows by count; every measured
+/// row verified with a rebuilt key, reports the faster generator, and is
+/// within 5 % of the size model; every measured row has four-thread times
+/// or is skipped as over the budget, and is within budget exactly when its
+/// time is under it.
+#[test]
+fn whir_csv_matches_the_calculator() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../docs/benchmarks/{}.csv",
+        rows_whir::WHIR_CSV_STEM
+    ));
+    if !path.exists() {
+        eprintln!("{}: not committed yet, skipped", path.display());
+        return;
+    }
+    let records = table::read(&path).expect("WHIR's CSV");
+    let instances = BInstances::build();
+    let columns = table::columns_of(&records);
+    assert_eq!(columns, table::columns_for("b-whir|"));
+    let first_measured = columns
+        .iter()
+        .position(|c| *c == table::FIRST_MEASURED)
+        .unwrap();
+    let mut keys = BTreeSet::new();
+    let mut per_section = std::collections::BTreeMap::<String, usize>::new();
+    for rec in &records {
+        let key = rec.get("key");
+        assert!(keys.insert(key.clone()), "{key}: duplicate");
+        let spec = Spec::from_key(&key).unwrap_or_else(|| panic!("a row key: {key}"));
+        assert_eq!(spec.prover, Prover::BWhir, "{key}");
+        let row = rows_b::evaluate(&spec, instances.get(spec.suite_ext, spec.statement));
+        let fresh = row.record(None, None);
+        let unbuildable = rec.get("status") == "unbuildable";
+        if unbuildable {
+            assert!(row.status.is_proven(), "{key}");
+        }
+        for c in &columns[..first_measured] {
+            if unbuildable && (*c == "status" || *c == "reason") {
+                continue;
+            }
+            assert_eq!(rec.get(c), fresh.get(c), "{key}: column {c}");
+        }
+        if !rec.get("bytes_mean").is_empty() {
+            assert_eq!(rec.get("fresh_key_ok"), "true", "{key}");
+            let fast = BulkRng::from_name(&rec.get("fast_rng"))
+                .unwrap_or_else(|| panic!("{key}: fast_rng {:?}", rec.get("fast_rng")));
+            let pool = |b: BulkRng| {
+                rec.num(&format!("prove_ms_pool_{}", table::generator_suffix(b)))
+                    .unwrap_or_else(|| panic!("{key}: {} pool time", b.name()))
+            };
+            for b in BulkRng::ALL {
+                assert!(
+                    pool(fast) <= pool(b),
+                    "{key}: {} is not the faster",
+                    fast.name()
+                );
+            }
+            let err: f64 = rec.num("model_err_pct").expect("a model error");
+            assert!(err.abs() < 5.0, "{key}: model error {err} %");
+            if rec.get("measured_as").is_empty()
+                && rec.get("within_budget") != table::SKIPPED_OVER_BUDGET
+            {
+                let budget = table::wallet_budget_ms(&rec.get("statement"));
+                let four = rec
+                    .num("prove_ms_4t")
+                    .unwrap_or_else(|| panic!("{key}: no four-thread time"));
+                match budget {
+                    Some(b) => assert_eq!(rec.get("within_budget"), (four < b).to_string()),
+                    None => assert_eq!(rec.get("within_budget"), ""),
+                }
+            }
+        }
+        *per_section.entry(rec.get("section")).or_default() += 1;
+    }
+    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let grinding = rows_b::grinding_rows(&instances, &main).len();
+    let check = rows_whir::model_check_rows(&instances).len();
+    for (s, n) in [
+        ("main", 240),
+        ("poq", 9),
+        ("baseline", 40),
+        ("grinding", grinding),
+        ("model-check", check),
+    ] {
+        assert_eq!(per_section.get(s).copied().unwrap_or(0), n, "{s}");
+    }
+    assert!(per_section["whir-shape"] >= 40 * rows::TOP);
+    assert!(per_section["whir-extended"] >= 6 * rows::TOP);
+}
+
+/// `--sections` for B-WHIR: its own sections pass, B-FRI's and B-STIR's own
+/// are refused (and WHIR's are refused to them), in the library and in the
+/// binary.
+#[test]
+fn whir_sections_must_belong_to_the_prover() {
+    assert_eq!(Section::of(Prover::BWhir), &Section::WHIR);
+    assert_eq!(
+        Section::check_for(Prover::BWhir, Section::WHIR.iter().copied()),
+        Ok(())
+    );
+    let e = Section::check_for(Prover::BWhir, [Section::Main, Section::StirShape])
+        .expect_err("stir-shape is not WHIR's");
+    assert_eq!(
+        e,
+        "--sections: stir-shape is not a section of prover b-whir (its sections: \
+         main,poq,baseline,grinding,whir-shape,model-check,whir-extended)"
+    );
+    for (prover, section) in [
+        (Prover::BWhir, Section::FriShape),
+        (Prover::BWhir, Section::StirExtended),
+        (Prover::BWhir, Section::AirOpt),
+        (Prover::BStir, Section::WhirShape),
+        (Prover::BFri, Section::WhirExtended),
+        (Prover::A, Section::WhirShape),
+    ] {
+        assert!(
+            Section::check_for(prover, [section]).is_err(),
+            "{prover:?} {section:?}"
+        );
+    }
+    assert_eq!(Section::from_name("whir-shape"), Some(Section::WhirShape));
+    assert_eq!(
+        Section::from_name("whir-extended"),
+        Some(Section::WhirExtended)
+    );
+    for (prover, sections) in [("b-whir", "main,stir-shape"), ("b-stir", "whir-shape")] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_matrix"))
+            .args(["--prover", prover, "--sections", sections, "--dry-run"])
+            .output()
+            .expect("run the matrix binary");
+        assert_eq!(out.status.code(), Some(2), "{prover} {sections}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("is not a section of prover") && err.contains("its sections: main,"),
+            "{err}"
+        );
+        assert!(out.stdout.is_empty(), "nothing sized");
+    }
+}
+
+/// The WHIR document's first-fold table renders from size-model cells: per
+/// sweep and regime, the smallest shape with `k_0` = 2, 3, 4 over the
+/// smallest with `k_0 = 1`; `markdown_with` prints it after the shape sweep.
+/// Cells of two shapes per first fold keep the test quick; the binary ranks
+/// every shape (`rows_whir::first_fold_cells`).
+#[test]
+fn whir_first_fold_table_renders() {
+    let instances = BInstances::build();
+    let main = rows_b::evaluate_all(
+        &instances,
+        &[rows_b::main_spec(
+            Prover::BWhir,
+            Statement::Pol,
+            SuiteExt::GlP2Gl3,
+            Regime::Conjectured,
+            5,
+        )],
+    );
+    let shapes: Vec<_> = rows_whir::WHIR_LOG_FIRST_FOLDINGS
+        .flat_map(|ff| {
+            [
+                (ff, 3, 6, true, Batching::Independent),
+                (ff, 4, 6, true, Batching::Independent),
+            ]
+        })
+        .collect();
+    let cells = rows_b::shape_cells(&instances, &main, Section::WhirShape, &shapes);
+    assert_eq!(cells.len(), 1);
+    let table = pq_bench::report_whir::first_fold_table(&cells, &[]);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(
+        lines[0],
+        "| sweep | regime | cells | `k_0 = 2` | `k_0 = 3` | `k_0 = 4` |"
+    );
+    assert_eq!(lines.len(), 3, "{table}");
+    assert!(
+        lines[2].starts_with("| shape | conjectured | 1 |"),
+        "{table}"
+    );
+    let whir = vec![synthetic("b-whir", "PoL", "conjectured", 48_000.0, 480.0)];
+    let doc =
+        pq_bench::report_whir::markdown_with(&whir, &[], &[], &[], None, None, Some((&cells, &[])));
+    let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
+    assert!(at("## WHIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));
     assert!(doc.contains(lines[0]));
 }

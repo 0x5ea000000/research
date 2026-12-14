@@ -1,24 +1,24 @@
 //! The benchmark matrix of prover A in zero knowledge, and with
-//! `--prover b-fri` (`--prover b-stir`) that of prover B with FRI (with
-//! STIR): sizes every row with `pq-security`, proves and measures the
+//! `--prover b-fri` (`--prover b-stir`, `--prover b-whir`) that of prover B
+//! with FRI (with STIR, with WHIR): sizes every row with `pq-security`, proves and measures the
 //! feasible ones with both bulk generators, and appends each to
 //! `<out>/<csv>.csv` as it is done (a run resumes: rows already in the CSV
 //! are skipped). The CSV is `2026-12-10-prover-a-fast` (B-FRI:
-//! `pq_bench::rows_b::CSV_STEM`; B-STIR: `pq_bench::rows_stir::STIR_CSV_STEM`)
-//! unless `--csv` names another; the dated earlier CSVs are never written.
+//! `pq_bench::rows_b::CSV_STEM`; B-STIR: `pq_bench::rows_stir::STIR_CSV_STEM`;
+//! B-WHIR: `pq_bench::rows_whir::WHIR_CSV_STEM`) unless `--csv` names another; the dated earlier CSVs are never written.
 //!
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|b-fri|b-stir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
-//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended] \
+//!     [--prover a|b-fri|b-stir|b-whir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
+//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended,whir-shape,whir-extended] \
 //!     [--keys <row key>,… [--phase <name>]] [--pool-cpus 0-15|all] [--one-cpus 0-15|all] [--pool-only] \
 //!     [--child-timeout 1800] [--dry-run]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|b-fri|b-stir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3]
+//!     [--prover a|b-fri|b-stir|b-whir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     --repin <csv> [--dry-run]
-//! cargo run --release -p pq-bench --bin matrix -- [--prover a|b-fri|b-stir] --markdown [--csv <stem>] \
-//!     [--before <csv>] [--fri-recheck <csv>] [--out docs/benchmarks]
+//! cargo run --release -p pq-bench --bin matrix -- [--prover a|b-fri|b-stir|b-whir] --markdown [--csv <stem>] \
+//!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks]
 //! ```
 //!
 //! - Every proven row is measured with each bulk generator of prover A
@@ -130,6 +130,20 @@
 //!   `--fri-recheck <csv>` (a re-measurement of some of B-FRI's rows by
 //!   `--prover b-fri --keys …`) gives B-FRI's prove times for those rows,
 //!   and the document says so.
+//! - `--prover b-whir` runs prover B's sections with WHIR
+//!   (`pq_bench::spec::Section::WHIR`: main, PoQ, baseline and grinding by
+//!   `pq_bench::rows_b` at WHIR's main shape; the WHIR shape sweep, the model
+//!   check, the extended sweep and its frontier by `pq_bench::rows_whir`)
+//!   into its own CSV, each phase tagged `b-whir <section>`; with `--keys`
+//!   or `--wallet` its pass CSV is `target/pq-bench/b-whir-<phase>.csv`.
+//!   `--dry-run` prints the rows per section and the calibration's row keys
+//!   (`rows_whir::calibration_keys`). `--markdown` prints its document's
+//!   tables (`pq_bench::report_whir`) next to prover A's, B-FRI's and
+//!   B-STIR's committed CSVs, and the first-fold table
+//!   (`rows_whir::first_fold_cells`, nothing proven); `--fri-recheck <csv>`
+//!   and `--stir-recheck <csv>` (re-measurements of some of B-FRI's and
+//!   B-STIR's rows by `--prover b-fri --keys …`, `--prover b-stir --keys …`)
+//!   give their prove times for those rows, and the document says so.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
 //! - A `--sections` value the chosen prover's run does not build
@@ -149,10 +163,10 @@ use pq_bench::fast_report;
 use pq_bench::progress::{Done, Progress, phase_label};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_b::{self, BInstances, BRow};
-use pq_bench::rows_stir;
 use pq_bench::spec::Prover;
 use pq_bench::table::{self, GeneratorRun, Record};
 use pq_bench::{Instances, MatrixRow, Measured, Row, Section, Spec, measure};
+use pq_bench::{rows_stir, rows_whir};
 use pq_prover::BulkRng;
 
 /// The AIR-version-1 matrix: the markdown's source and the AIR
@@ -163,8 +177,8 @@ const AIR_OPT_STEM: &str = "2026-12-09-prover-a-air-opt";
 const FAST_STEM: &str = fast_report::CSV_STEM;
 
 struct Args {
-    /// `--prover`: A (default), B with FRI (`b-fri`) or B with STIR
-    /// (`b-stir`).
+    /// `--prover`: A (default), B with FRI (`b-fri`), B with STIR
+    /// (`b-stir`) or B with WHIR (`b-whir`).
     prover: Prover,
     out: PathBuf,
     csv: String,
@@ -195,6 +209,9 @@ struct Args {
     /// `--fri-recheck <csv>`: B-FRI's headline rows measured again, for
     /// B-STIR's `--markdown`.
     fri_recheck: Option<PathBuf>,
+    /// `--stir-recheck`: a re-measurement of some of B-STIR's rows (B-WHIR's
+    /// `--markdown`).
+    stir_recheck: Option<PathBuf>,
     child: Option<String>,
     rng: BulkRng,
     pin: Option<Vec<usize>>,
@@ -226,6 +243,7 @@ fn args() -> Args {
         repin: None,
         before: None,
         fri_recheck: None,
+        stir_recheck: None,
         child: None,
         rng: BulkRng::CounterPoseidon2,
         pin: None,
@@ -285,6 +303,7 @@ fn args() -> Args {
             "--repin" => a.repin = Some(PathBuf::from(value())),
             "--before" => a.before = Some(PathBuf::from(value())),
             "--fri-recheck" => a.fri_recheck = Some(PathBuf::from(value())),
+            "--stir-recheck" => a.stir_recheck = Some(PathBuf::from(value())),
             "--child" => a.child = Some(value()),
             "--rng" => {
                 let v = value();
@@ -299,7 +318,7 @@ fn args() -> Args {
                 "unknown flag {flag} (--prover, --out, --csv, --query-pow, --max-grinding, --reps, \
                  --sections, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
                  --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, \
-                 --fri-recheck, --repin, --progress)"
+                 --fri-recheck, --stir-recheck, --repin, --progress)"
             ),
         }
     }
@@ -318,6 +337,14 @@ fn args() -> Args {
             }
             if !a.sections_set {
                 a.sections = Section::STIR.into_iter().collect();
+            }
+        }
+        Prover::BWhir => {
+            if !a.csv_set {
+                a.csv = rows_whir::WHIR_CSV_STEM.to_string();
+            }
+            if !a.sections_set {
+                a.sections = Section::WHIR.into_iter().collect();
             }
         }
         Prover::A => {}
@@ -430,12 +457,16 @@ fn main() {
         } else {
             assert!(a.repin.is_none(), "--repin re-pins prover A's CSV only");
             let sets = row_sets_b(&a, &instances);
-            if run.dry_run && a.prover == Prover::BStir {
+            if run.dry_run && a.prover.has_rounds() {
                 let built: Vec<&BRow> = sets
                     .iter()
                     .flat_map(|(_, set)| built_rows(set, &run.records))
                     .collect();
-                let keys = rows_stir::calibration_keys(&built);
+                let keys = if a.prover == Prover::BWhir {
+                    rows_whir::calibration_keys(&built)
+                } else {
+                    rows_stir::calibration_keys(&built)
+                };
                 println!(
                     "calibration ({} rows): --keys {} --phase calibration",
                     keys.len(),
@@ -518,8 +549,9 @@ fn run_sets<R: MatrixRow>(run: &mut Runner, sets: Vec<(String, Set<R>)>) {
 }
 
 /// Prover B's phases, in order, for the candidate and the sections of `a`
-/// (`rows_b`, and STIR's own sweeps `rows_stir`), each tagged by the
-/// candidate (`b-fri main`, `b-stir main`).
+/// (`rows_b`, and STIR's and WHIR's own sweeps `rows_stir`, `rows_whir`),
+/// each tagged by the candidate (`b-fri main`, `b-stir main`, `b-whir
+/// main`).
 fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     let prover = a.prover;
     let has = |s: Section| a.sections.contains(&s);
@@ -555,6 +587,31 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
             tag(Section::Grinding),
             Set::All(rows_b::grinding_rows(instances, &main16)),
         ));
+    }
+    if prover == Prover::BWhir {
+        let cells = if has(Section::WhirShape) || has(Section::WhirExtended) {
+            rows_whir::whir_cells(instances, &main16)
+        } else {
+            Vec::new()
+        };
+        if has(Section::WhirShape) {
+            sets.push((tag(Section::WhirShape), Set::Top(ranked(&cells))));
+        }
+        if has(Section::ModelCheck) {
+            sets.push((
+                tag(Section::ModelCheck),
+                Set::All(rows_whir::model_check_rows(instances)),
+            ));
+        }
+        if has(Section::WhirExtended) {
+            let extended = rows_whir::whir_extended_cells(instances, &main16, &cells);
+            sets.push((tag(Section::WhirExtended), Set::Top(ranked(&extended))));
+            // The frontier within A's search range (rows of the extended
+            // section; a shape already among a cell's top ones is resumed).
+            let frontier: Vec<BRow> = extended.iter().flat_map(|c| c.frontier.clone()).collect();
+            sets.push((phase_label(prover, "frontier"), Set::All(frontier)));
+        }
+        return sets;
     }
     if prover == Prover::BStir {
         let cells = if has(Section::StirShape) || has(Section::StirExtended) {
@@ -997,8 +1054,8 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
 
 /// The tables of the document of `--csv` (module documentation): the
 /// 2026-12-10 document's by default, the AIR-version-1 document's with
-/// `--csv 2026-12-09-prover-a-matrix`, B-FRI's and B-STIR's with their
-/// `--prover`.
+/// `--csv 2026-12-09-prover-a-matrix`, B-FRI's, B-STIR's and B-WHIR's with
+/// their `--prover`.
 fn markdown(a: &Args) {
     let committed = |stem: &str| {
         table::read(
@@ -1007,6 +1064,33 @@ fn markdown(a: &Args) {
         )
         .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
     };
+    if a.prover == Prover::BWhir {
+        let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
+        // Prover A's, B-FRI's and B-STIR's committed CSVs, whatever `--out`
+        // is.
+        let read = |p: &Option<PathBuf>, what: &str| {
+            p.as_ref()
+                .map(|p| table::read(p).unwrap_or_else(|e| panic!("read the {what}: {e}")))
+        };
+        let fri_recheck = read(&a.fri_recheck, "B-FRI re-measurement");
+        let stir_recheck = read(&a.stir_recheck, "B-STIR re-measurement");
+        // The first-fold table: the size model's ranking of every shape of
+        // WHIR's shape and extended cells, sized again here (nothing proven).
+        let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build());
+        print!(
+            "{}",
+            pq_bench::report_whir::markdown_with(
+                &records,
+                &committed(FAST_STEM),
+                &committed(rows_b::CSV_STEM),
+                &committed(rows_stir::STIR_CSV_STEM),
+                fri_recheck.as_deref(),
+                stir_recheck.as_deref(),
+                Some((&shape, &extended)),
+            )
+        );
+        return;
+    }
     if a.prover == Prover::BStir {
         let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
         // Prover A's and B-FRI's committed CSVs, whatever `--out` is.
