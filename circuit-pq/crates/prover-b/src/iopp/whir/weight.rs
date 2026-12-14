@@ -116,15 +116,58 @@ impl<EF: Field> Weight<EF> {
     /// `X_l`.
     pub fn table(&self) -> Vec<EF> {
         let mut out = vec![EF::ZERO; 1 << self.vars];
-        for (c, a) in &self.terms {
-            add_eq_table(&mut out, a, *c);
-        }
+        let terms: Vec<(Vec<EF>, EF)> = self.terms.iter().map(|(c, a)| (a.clone(), *c)).collect();
+        add_eq_tables(&mut out, &terms);
         out
     }
 }
 
+/// The low variables of [`add_eq_tables`]' split: `eq(a, ·)` is the product
+/// of a table of the first `LOW_VARS` coordinates and one of the rest.
+const LOW_VARS: usize = 10;
+
+/// `table += Σ_j c_j·eq(a_j, ·)` on the hypercube for the terms `(a_j, c_j)`
+/// (`table.len() = 2^{a_j.len()}` for every `j`), in parallel with the
+/// `parallel` feature: with `b = (b_lo, b_hi)` split after the first
+/// [`LOW_VARS`] variables, `c·eq(a, b) = eq(a_lo, b_lo)·(c·eq(a_hi, b_hi))`,
+/// so each block of `2^LOW_VARS` entries of one `b_hi` adds every term's
+/// low table scaled by one value. The products are exact, so the table is
+/// [`add_eq_table`]'s, term after term, to the bit.
+pub(crate) fn add_eq_tables<EF: Field>(table: &mut [EF], terms: &[(Vec<EF>, EF)]) {
+    let Some((a0, _)) = terms.first() else {
+        return;
+    };
+    let vars = a0.len();
+    debug_assert_eq!(table.len(), 1 << vars);
+    let lo = vars.min(LOW_VARS);
+    // Per term: eq(a_lo, ·) on 2^lo entries, c·eq(a_hi, ·) on 2^{vars−lo}.
+    let split: Vec<(Vec<EF>, Vec<EF>)> = terms
+        .iter()
+        .map(|(a, c)| {
+            debug_assert_eq!(a.len(), vars);
+            (eq_table(&a[..lo], EF::ONE), eq_table(&a[lo..], *c))
+        })
+        .collect();
+    let block = |(h, out): (usize, &mut [EF])| {
+        for (low, high) in &split {
+            let scale = high[h];
+            for (o, &l) in out.iter_mut().zip(low) {
+                *o += l * scale;
+            }
+        }
+    };
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        table.par_chunks_mut(1 << lo).enumerate().for_each(block);
+    }
+    #[cfg(not(feature = "parallel"))]
+    table.chunks_mut(1 << lo).enumerate().for_each(block);
+}
+
 /// `table += c·eq(a, ·)` on the hypercube (`table.len() = 2^{a.len()}`), in
 /// parallel with the `parallel` feature.
+#[cfg(test)]
 pub(crate) fn add_eq_table<EF: Field>(table: &mut [EF], a: &[EF], c: EF) {
     let eq = eq_table(a, c);
     #[cfg(feature = "parallel")]
@@ -137,4 +180,40 @@ pub(crate) fn add_eq_table<EF: Field>(table: &mut [EF], a: &[EF], c: EF) {
     }
     #[cfg(not(feature = "parallel"))]
     table.iter_mut().zip(&eq).for_each(|(t, &e)| *t += e);
+}
+
+#[cfg(test)]
+mod tests {
+    use p3_field::PrimeCharacteristicRing;
+    use p3_field::extension::BinomialExtensionField;
+    use p3_goldilocks::Goldilocks;
+
+    use super::*;
+
+    type E = BinomialExtensionField<Goldilocks, 2>;
+
+    /// The split sum equals the terms added one by one, to the bit, at
+    /// variable counts below, at and above the split.
+    #[test]
+    fn add_eq_tables_is_add_eq_table_term_by_term() {
+        let e = |x: u64| E::from_u64(x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 7);
+        for vars in [0, 1, 3, LOW_VARS, LOW_VARS + 3] {
+            let terms: Vec<(Vec<E>, E)> = (0..5)
+                .map(|j| {
+                    (
+                        (0..vars).map(|l| e(100 * j + l as u64 + 1)).collect(),
+                        e(j + 7),
+                    )
+                })
+                .collect();
+            let start: Vec<E> = (0..1u64 << vars).map(|i| e(i + 1000)).collect();
+            let mut one_by_one = start.clone();
+            for (a, c) in &terms {
+                add_eq_table(&mut one_by_one, a, *c);
+            }
+            let mut split = start;
+            add_eq_tables(&mut split, &terms);
+            assert_eq!(split, one_by_one, "{vars} variables");
+        }
+    }
 }
