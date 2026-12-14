@@ -13,6 +13,10 @@
 //!   calculator also calls.
 //! - [`input_leaf_arity`], [`revealed_functionals`], [`tree_leaves`] and
 //!   [`config_elems_u64`]: WHIR's side of the IOPP contract (§12.6).
+//! - [`weight`]: the weight `W_i` and `pow`; [`sumcheck`]: the sumcheck
+//!   rounds and the fold in coefficient form. The out-of-domain samples are
+//!   STIR's sampler ([`crate::iopp::stir::ood`]) with WHIR's excluded set;
+//!   the coset folds are `iopp::fold`'s, one challenge per binary fold.
 
 use p3_field::{PrimeField64, TwoAdicField};
 use p3_koala_bear::KoalaBear;
@@ -21,6 +25,9 @@ use crate::iopp::fri::fold_schedule;
 use crate::stark::BParams;
 use crate::transcript::KB_MAX_INDEX_BITS;
 use crate::{ConfigError, Coset, ntt};
+
+pub mod sumcheck;
+pub mod weight;
 
 /// WHIR's parameters (spec §12.9; `iopp_params` of §12.2, in this order:
 /// [`config_elems_u64`]). `t_0` is also [`BParams::num_queries`], which
