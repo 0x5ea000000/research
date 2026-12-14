@@ -2,7 +2,7 @@
 //! benchmarks; without it the timers compile to nothing). The prover's
 //! orchestrating thread moves from phase to phase ([`switch`]); a few leaf
 //! routines (the salts, grinding, the Merkle openings, FRI's layer trees,
-//! STIR's round trees) open a nested phase ([`enter`]) wherever they are
+//! STIR's and WHIR's round trees) open a nested phase ([`enter`]) wherever they are
 //! called. Each phase's time is exclusive: a nested phase stops the
 //! enclosing one's clock. The timers are per thread; rayon's workers record
 //! nothing, the calling thread's phase covers the parallel section's wall
@@ -50,6 +50,16 @@ pub enum Phase {
     StirLde,
     /// STIR's round trees and the absorption of their caps.
     StirMerkle,
+    /// WHIR's folds: round 0's challenges and `f`'s fold into `f̂_1`, the
+    /// final polynomial's absorption and the final indices.
+    WhirFold,
+    /// WHIR's out-of-domain samples and replies, each shift message, the
+    /// weight and the sumcheck rounds.
+    WhirSumcheck,
+    /// WHIR's interpolation of `f̂_1` and each `f_i` on `L_i`.
+    WhirLde,
+    /// WHIR's round trees and the absorption of their caps.
+    WhirMerkle,
     /// Every proof-of-work search.
     Grinding,
     /// The Merkle multi-openings and the encoding.
@@ -60,7 +70,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in [`take`]'s order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::Witness,
         Self::Randomness,
         Self::TraceLde,
@@ -75,6 +85,10 @@ impl Phase {
         Self::StirQuotient,
         Self::StirLde,
         Self::StirMerkle,
+        Self::WhirFold,
+        Self::WhirSumcheck,
+        Self::WhirLde,
+        Self::WhirMerkle,
         Self::Grinding,
         Self::Openings,
         Self::Other,
@@ -97,6 +111,10 @@ impl Phase {
             Self::StirQuotient => "stir_quotient",
             Self::StirLde => "stir_lde",
             Self::StirMerkle => "stir_merkle",
+            Self::WhirFold => "whir_fold",
+            Self::WhirSumcheck => "whir_sumcheck",
+            Self::WhirLde => "whir_lde",
+            Self::WhirMerkle => "whir_merkle",
             Self::Grinding => "grinding",
             Self::Openings => "openings",
             Self::Other => "other",

@@ -4,7 +4,9 @@
 //! once ([`Prepared`]), with FRI (§12.7) as the default IOPP. With `I =`
 //! [`Stir`](crate::Stir) the same wrappers prove with STIR (§12.8):
 //! `BTransfer<S, EF, Stir>`, `BPol<S, EF, Stir>`, `BPoq<S, EF, Stir>`, with
-//! [`StirParams`](crate::StirParams) as the IOPP's parameters.
+//! [`StirParams`](crate::StirParams) as the IOPP's parameters, and with `I =`
+//! [`Whir`](crate::Whir) with WHIR (§12.9), with
+//! [`WhirParams`](crate::WhirParams).
 //!
 //! As prover A's wrappers do, the statement fixes the circuit, the ID and the
 //! byte inputs together: `msg` (ZKTransfer, PoL), `k_part_one` then
