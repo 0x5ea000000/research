@@ -1,6 +1,6 @@
-//! A fuzzer over prover B's proof bytes, FRI (spec §12.7) and STIR (spec
-//! §12.8; §12.4 for both): every mutant of an honest proof is rejected, and
-//! the verifier never panics.
+//! A fuzzer over prover B's proof bytes, FRI (spec §12.7), STIR (spec §12.8)
+//! and WHIR (spec §12.9; §12.4 for all): every mutant of an honest proof is
+//! rejected, and the verifier never panics.
 //!
 //! For ZKTransfer, PoL and PoQ on each suite (PoQ in its core role only:
 //! its three roles are one circuit, so one role covers its proof's
@@ -8,18 +8,23 @@
 //! encoding (the caps, the proof-of-work witnesses, the values at `ζ` and
 //! `ζ·g`; the IOPP's: FRI's caps, witnesses, final polynomial and layer
 //! openings, or STIR's first witness, round caps, out-of-domain replies,
-//! round witnesses, final polynomial, query witness and round openings;
-//! then the input trees' multi-openings), and verified after:
+//! round witnesses, final polynomial, query witness and round openings, or
+//! WHIR's round-0 witnesses, round caps, out-of-domain replies, round
+//! witnesses, sumcheck values, sumcheck witnesses, final polynomial, query
+//! witness and round openings; then the input trees' multi-openings), and
+//! verified after:
 //!
 //! - **single-bit flips**: per field, 20 000 distinct flipped bits (every
 //!   bit of a field of fewer bits);
 //! - **structural mutations**: truncation (at every field boundary and at
 //!   random lengths), appended bytes, a LEB128 length duplicated or changed
 //!   by one, two multi-openings swapped (and two leaves of one), two of the
-//!   IOPP's round caps swapped, an element set to `p` or to the largest
+//!   IOPP's round caps swapped, one of STIR's or WHIR's round messages
+//!   dropped, an element set to `p` or to the largest
 //!   integer of its width (each fixed-width element of the fixed fields, a
 //!   sample of the openings'), and each coordinate of the final polynomial
-//!   (and of STIR's replies) set to `p`.
+//!   (and of STIR's and WHIR's replies, and WHIR's sumcheck values) set to
+//!   `p`.
 //!
 //! Every mutant must be rejected (`Err`) without a panic; the counts are
 //! printed. Release builds, ignored by default:
@@ -34,7 +39,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use common::{Instance, entropy, fri, log_degree_of, params, statements, stir_fit_first};
+use common::{Instance, entropy, fri, log_degree_of, params, statements, stir_fit_first, whir_fit};
 use p3_field::{PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
@@ -43,6 +48,7 @@ use pq_prover_b::field::{BExt, Gl3, Kb5};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::{FriParams, FriProof};
 use pq_prover_b::iopp::stir::{Stir, StirParams, StirProof};
+use pq_prover_b::iopp::whir::{Whir, WhirParams, WhirProof};
 use pq_prover_b::merkle::{Cap, MultiOpening};
 use pq_prover_b::stark::{BParams, Prepared};
 use pq_prover_b::{Batching, Fri};
@@ -97,6 +103,8 @@ struct Layout {
     elems: Vec<usize>,
     /// The IOPP's round caps.
     caps: Vec<Range<usize>>,
+    /// The IOPP's round messages (STIR's and WHIR's), each whole.
+    rounds: Vec<Range<usize>>,
 }
 
 /// Adds `range` to the field `name`, the field created if new.
@@ -142,6 +150,7 @@ where
                 openings: Vec::new(),
                 elems: Vec::new(),
                 caps: Vec::new(),
+                rounds: Vec::new(),
             },
             _suite: PhantomData,
         }
@@ -285,14 +294,62 @@ where
         let k = EF::DIMENSION;
         c.elem("STIR first commit witness");
         for round in &stir.rounds {
+            let start = c.at;
             c.cap("STIR caps", &round.cap, true);
             c.exts("STIR replies", round.ood_answers.len(), k);
             c.elem("STIR commit witnesses");
+            c.lay.rounds.push(start..c.at);
         }
         c.exts("STIR final polynomial", stir.final_poly.len(), k);
         c.elem("STIR query witness");
         for o in &stir.openings {
             c.opening("STIR openings", o);
+        }
+    }
+}
+
+/// WHIR: blowup 2, 16 queries per round, independent batching, a first
+/// fold of 2, later folds of 8 to 8 coefficients, one out-of-domain sample
+/// (`whir_fit`: three to four folds).
+impl<S: AirSuite, EF: BExt<S::F>> Fuzzed<S, EF> for Whir
+where
+    S::F: TwoAdicField + Ord + PrimeField64,
+{
+    const NAME: &'static str = "WHIR";
+    const TO_P: &'static [&'static str] = &[
+        "WHIR replies",
+        "WHIR sumcheck values",
+        "WHIR final polynomial",
+    ];
+
+    fn config(log_degree: usize) -> (BParams, WhirParams) {
+        let mut b = params::<S>(Batching::Independent, 16);
+        b.pow.commit = 1;
+        let p = whir_fit(&mut b, log_degree, 1, 3, 3, 1, 16);
+        assert!(p.round_queries.len() >= 3 && p.ood_samples == 1, "{p:?}");
+        (b, p)
+    }
+
+    fn lay_out(whir: &WhirProof<S, EF>, c: &mut Cursor<S>) {
+        let k = EF::DIMENSION;
+        for _ in &whir.fold0_pows {
+            c.elem("WHIR round-0 commit witnesses");
+        }
+        for round in &whir.rounds {
+            let start = c.at;
+            c.cap("WHIR caps", &round.cap, true);
+            c.exts("WHIR replies", round.ood_answers.len(), k);
+            c.elem("WHIR commit witnesses");
+            for _ in &round.sumcheck {
+                c.exts("WHIR sumcheck values", 2, k);
+                c.elem("WHIR sumcheck witnesses");
+            }
+            c.lay.rounds.push(start..c.at);
+        }
+        c.exts("WHIR final polynomial", whir.final_poly.len(), k);
+        c.elem("WHIR query witness");
+        for o in &whir.openings {
+            c.opening("WHIR openings", o);
         }
     }
 }
@@ -574,8 +631,23 @@ where
             c.get(),
         ));
 
-        // Each coordinate of the final polynomial (and of STIR's replies)
-        // set to p.
+        // Each round message dropped whole.
+        let c = Counts::default();
+        c.run(
+            lay.rounds.len(),
+            |i| {
+                let r = &lay.rounds[i];
+                [&proof[..r.start], &proof[r.end..]].concat()
+            },
+            verify,
+        );
+        rows.push((
+            format!("drop a round ({} rounds)", lay.rounds.len()),
+            c.get(),
+        ));
+
+        // Each coordinate of the final polynomial (and of STIR's and WHIR's
+        // replies, and WHIR's sumcheck values) set to p.
         let to_p: Vec<usize> = lay
             .fields
             .iter()
@@ -646,6 +718,13 @@ macro_rules! suite {
             fn stir_every_mutant_rejected_without_panic() {
                 let (_, accepted, panicked) = fuzz::<$s, $ef, Stir>();
                 assert_eq!((accepted, panicked), (0, 0), "STIR {}", stringify!($s));
+            }
+
+            #[test]
+            #[ignore = "the proof fuzzer: release builds, run on demand"]
+            fn whir_every_mutant_rejected_without_panic() {
+                let (_, accepted, panicked) = fuzz::<$s, $ef, Whir>();
+                assert_eq!((accepted, panicked), (0, 0), "WHIR {}", stringify!($s));
             }
         }
     };
