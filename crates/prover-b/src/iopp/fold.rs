@@ -9,6 +9,9 @@
 //!
 //! - [`fold_coset`]: one fold coset's values folded (the verifier's side);
 //! - `fold_word`: a whole word folded (the prover's side);
+//! - [`fold_coset_with`], [`fold_word_with`]: the same with one challenge
+//!   per binary fold, `α_1, α_2, …` in place of `β, β², β⁴, …` (WHIR's fold,
+//!   ePrint 2024/1586, Definition 4.14, §12.9);
 //! - `flatten`, `unflatten`: extension words as base matrices and back;
 //!   `eval_at`: a polynomial at a base-field point; `rev`, `arity`.
 //!
@@ -110,6 +113,57 @@ pub fn fold_coset<F: TwoAdicField, EF: BExt<F>>(mut values: Vec<EF>, x: F, beta:
         beta = beta.square();
     }
     values[0]
+}
+
+/// A fold of `word` on `shift·⟨ω_N⟩` (`N = 2^log_height`, stored order) by
+/// `alphas`: binary fold `l` by `alphas[l]` (WHIR's `Fold`, ePrint
+/// 2024/1586, Definition 4.14, with Claim 4.15's order: the first variable
+/// first). The result is stored on `shift^{2^k}·⟨ω_N^{2^k}⟩`, `k =
+/// alphas.len()`.
+pub fn fold_word_with<F: TwoAdicField, EF: BExt<F>>(
+    word: Vec<EF>,
+    log_height: usize,
+    shift: F,
+    alphas: &[EF],
+) -> Vec<EF> {
+    let (mut word, mut shift) = (word, shift);
+    for (step, &alpha) in alphas.iter().enumerate() {
+        word = fold_binary(&word, log_height - step, shift, alpha);
+        shift = shift.square();
+    }
+    word
+}
+
+/// The fold by `alphas` of a fold coset's values in leaf-position order
+/// (§12.3: position `u` at `x·ω_a^{rev(u)}`, `a = 2^{alphas.len()}`, `x` the
+/// coset's point of position 0): binary fold `l` by `alphas[l]`, as
+/// [`fold_word_with`]. For `values` of another length than
+/// `2^{alphas.len()}` the result is unspecified (`0` if empty), never a
+/// panic; the verifiers check the lengths first.
+pub fn fold_coset_with<F: TwoAdicField, EF: BExt<F>>(
+    mut values: Vec<EF>,
+    x: F,
+    alphas: &[EF],
+) -> EF {
+    let one_half = F::TWO.inverse();
+    let mut x = x;
+    let mut len = values.len();
+    for &alpha in alphas {
+        if len < 2 {
+            break;
+        }
+        let half = len / 2;
+        let log_half = half.trailing_zeros() as usize;
+        let omega = F::two_adic_generator(log_half + 1);
+        for v in 0..half {
+            let point = x * omega.exp_u64(rev(v, log_half) as u64);
+            let (a, b) = (values[2 * v], values[2 * v + 1]);
+            values[v] = (a + b) * one_half + alpha * (a - b) * point.double().inverse();
+        }
+        len = half;
+        x = x.square();
+    }
+    values.first().copied().unwrap_or(EF::ZERO)
 }
 
 /// An extension word as a matrix of its base coordinates.
