@@ -20,7 +20,7 @@ use pq_prover::ProofRng;
 
 use super::proof::{WhirProof, WhirRound};
 use super::sumcheck::{fold_coeffs, fold_table, hypercube_evals, round_poly_tables};
-use super::weight::{add_eq_table, pow_point};
+use super::weight::{add_eq_tables, pow_point};
 use super::{Geometry, WhirParams};
 use crate::field::BExt;
 use crate::iopp::fold::{flatten, fold_word_with, unflatten};
@@ -174,16 +174,19 @@ where
         if weight.is_empty() {
             weight = vec![EF::ZERO; 1 << vars];
         }
+        let points = oods
+            .iter()
+            .copied()
+            .chain(idx.iter().map(|&j| EF::from(geo.folded_point(i - 1, j))));
         let mut coeff = gamma;
-        for &o in &oods {
-            add_eq_table(&mut weight, &pow_point(o, vars), coeff);
-            coeff *= gamma;
-        }
-        for &j in &idx {
-            let z = EF::from(geo.folded_point(i - 1, j));
-            add_eq_table(&mut weight, &pow_point(z, vars), coeff);
-            coeff *= gamma;
-        }
+        let terms: Vec<(Vec<EF>, EF)> = points
+            .map(|z| {
+                let term = (pow_point(z, vars), coeff);
+                coeff *= gamma;
+                term
+            })
+            .collect();
+        add_eq_tables(&mut weight, &terms);
 
         // The sumcheck rounds.
         let mut table = hypercube_evals(&coeffs);
