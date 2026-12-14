@@ -456,6 +456,7 @@ fn report(
         m,
         bciks20_bits,
         round_m,
+        bchks25_bits: None,
     };
     Report::new(at, terms, c.ctx.grinding(), hash, zk)
 }

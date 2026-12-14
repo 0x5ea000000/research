@@ -151,8 +151,13 @@ pub struct Report {
     /// (proven-JB on KoalaBear only).
     pub bciks20_bits: Option<f64>,
     /// STIR's multiplicities `m_1, …, m_M` of rounds `1, …, M` in proven-JB
-    /// ([`crate::prover_b_stir`]); empty otherwise (prover A, FRI).
+    /// ([`crate::prover_b_stir`]), WHIR's `m_1, …, m_{M−1}`
+    /// ([`crate::prover_b_whir`]); empty otherwise (prover A, FRI).
     pub round_m: Vec<usize>,
+    /// WHIR's proven-JB level with BCHKS25 (ePrint 2025/2055, Thm 4.6;
+    /// preprint, proof sketched) in place of BCGM26 for WHIR's folds, at the
+    /// same multiplicities ([`crate::prover_b_whir`]); `None` otherwise.
+    pub bchks25_bits: Option<f64>,
     /// The grinding bits per site of the configuration.
     pub per_site: Grinding,
     /// The quantum estimate ([`quantum::QUANTUM_LABEL`]); reported, not
@@ -170,8 +175,11 @@ pub(crate) struct Evaluation {
     pub(crate) field: BaseField,
     pub(crate) m: Option<usize>,
     pub(crate) bciks20_bits: Option<f64>,
-    /// STIR's round multiplicities (proven-JB); empty for A and FRI.
+    /// STIR's or WHIR's round multiplicities (proven-JB); empty for A and
+    /// FRI.
     pub(crate) round_m: Vec<usize>,
+    /// WHIR's BCHKS25 level (proven-JB); `None` otherwise.
+    pub(crate) bchks25_bits: Option<f64>,
 }
 
 impl Report {
@@ -212,6 +220,7 @@ impl Report {
             jb_bound: (at.regime == Regime::ProvenJb).then(|| JbBound::for_field(at.field)),
             bciks20_bits: at.bciks20_bits,
             round_m: at.round_m,
+            bchks25_bits: at.bchks25_bits,
             per_site,
             quantum_bits,
             zk: zk.clone(),
@@ -738,6 +747,7 @@ pub(crate) fn reports(
         m,
         bciks20_bits,
         round_m: Vec::new(),
+        bchks25_bits: None,
     };
     let bound = JbBound::for_field(ext.field);
     Regime::ALL
@@ -808,6 +818,7 @@ pub fn assess_jb_at_m(
             m: Some(m),
             bciks20_bits: ctx.bciks20_bits(&hash_term),
             round_m: Vec::new(),
+            bchks25_bits: None,
         },
         ctx.terms(Regime::ProvenJb, Some(m), JbBound::for_field(ext.field)),
         fri.grinding,

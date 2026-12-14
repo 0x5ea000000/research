@@ -48,7 +48,8 @@
 //!   its zero-knowledge terms (spec §12.6), its parameter search and its
 //!   proof size; with STIR ([`prover_b_stir`]): STIR's round-by-round
 //!   terms (ePrint 2024/390, Lemma 5.4) after the same STARK-level terms,
-//!   its search and, in [`prover_b_size`], its proof size.
+//!   its search and, in [`prover_b_size`], its proof size; with WHIR
+//!   ([`prover_b_whir`]): WHIR's (ePrint 2024/1586, Theorem 5.2), likewise.
 //!
 //! The calculator fails closed: a configuration below 128 bits is reported as
 //! failing whatever the margin (no bit count is rounded up), and an unknown
@@ -63,6 +64,7 @@ pub mod pow;
 pub mod prover_b;
 pub mod prover_b_size;
 pub mod prover_b_stir;
+pub mod prover_b_whir;
 pub mod quantum;
 pub mod regimes;
 pub mod size;
