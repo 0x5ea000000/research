@@ -3445,7 +3445,7 @@ univariate polynomial at `o_{i,j}`). The final polynomial is `f̂_M = f̂_{M−1
 1`'s shift indices, `f_{M−1}`'s at the final indices, each tree once at the sorted,
 deduplicated leaves (§12.3). The proof (§12.4, inside B's proof after the batch witness)
 is: the `k_0` commit witnesses of round 0; for each iteration `i = 1, …, M − 1`, `f_i`'s
-cap, the replies `y_{i,1..s}`, the query witness, then for each `ℓ = 1, …, k_i` the two
+cap, the replies `y_{i,1..s}`, the commit witness before `γ_i`, then for each `ℓ = 1, …, k_i` the two
 values `ĥ_{i,ℓ}(0)`, `ĥ_{i,ℓ}(2)` and the commit witness; the final polynomial's
 coefficients; the final query witness; then the multi-openings of `f_1`'s, …,
 `f_{M−1}`'s trees, in round order. The counts of rounds, caps, replies, sumcheck values,
