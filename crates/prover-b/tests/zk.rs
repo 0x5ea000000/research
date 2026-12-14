@@ -39,16 +39,28 @@
 //!   openings at `ζ`, the input openings (STIR's round-1 shift leaves),
 //!   round 1's out-of-domain replies and its opened `g_1` values are uniform
 //!   and indistinguishable (χ²).
+//! - `whir_transcript_is_a_function_of_the_codeword`: the same as STIR's
+//!   with WHIR as the IOPP, whose captured codeword is `f` on all of `K`
+//!   (WHIR's `codeword_len`).
+//! - `whir_revealed_values_are_uniform` (release, ignored by default): over
+//!   4 000 WHIR proofs each of two witnesses of the gate circuit, the
+//!   openings at `ζ`, the input openings (iteration 1's shift leaves),
+//!   iteration 1's out-of-domain reply and first sumcheck values, the first
+//!   opened leaf of `f_1`'s tree and the final polynomial's first
+//!   coefficient are uniform and indistinguishable (χ²).
 
 mod common;
 
-use common::{Direct, entropy, gate, gate_circuit, hash, log_degree_of, params, stir_fit_first};
+use common::{
+    Direct, entropy, gate, gate_circuit, hash, log_degree_of, params, stir_fit_first, whir_fit,
+};
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::{BulkRng, ProofRng};
 use pq_prover_b::arith::{LogUpLayout, Program};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::stark::{BParams, Hooks, Prepared, ProveError, Restart, configure};
 use pq_prover_b::zk::retry::MAX_ATTEMPTS;
 use pq_prover_b::zk::salt_rule;
@@ -678,6 +690,183 @@ where
     }
 }
 
+/// A prepared WHIR statement of the gate circuit on the bulk generator
+/// `bulk`, with its `BParams` and `WhirParams`: a first fold of 2, then
+/// later folds of 4 down to a final polynomial of 8 coefficients (on the
+/// gate circuit's degree `2^9`, folds of 2, 4, 4 and 2: three iterations),
+/// one out-of-domain sample, 8 queries for each of `t_0, …, t_3` (`t_0·2^{k_0}
+/// = 16` input points, within the masks' budget), powers batching and 1 bit
+/// of commit-site grinding.
+fn prepare_whir<S: AirSuite, EF: BExt<S::F>>(
+    bulk: BulkRng,
+) -> (Prepared<S, EF, Whir>, BParams, WhirParams)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let mut b = params::<S>(Batching::Powers, 8);
+    b.pow.commit = 1;
+    let log_degree = log_degree_of(&gate_circuit::<S>());
+    let p = whir_fit(&mut b, log_degree, 1, 2, 3, 1, 8);
+    assert_eq!((p.ood_samples, p.round_queries.len()), (1, 4), "{p:?}");
+    let prepared = Prepared::new(common::GATE, gate_circuit::<S>(), b.clone(), p.clone())
+        .expect("configuration")
+        .with_bulk_rng(bulk);
+    (prepared, b, p)
+}
+
+/// The WHIR proof in a STARK proof equals WHIR's prover run alone on the
+/// attempt's captured inputs, as `stir_replay`.
+fn whir_replay<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let (a, b) = (gate::<S>(3), gate::<S>(5));
+    for bulk in [BulkRng::CounterPoseidon2, BulkRng::ChaCha12] {
+        let (prepared, bp, wp) = prepare_whir::<S, EF>(bulk);
+        let dims = prepared.dims();
+        let (log_degree, log_lde) = (dims.log_t, dims.log_t + bp.log_blowup);
+        let run = |inst: &common::Instance<S>, seed: u64| {
+            let (proof, record) = prepared
+                .prove_with_hooks(
+                    &inst.publics,
+                    &inst.witness,
+                    &[],
+                    entropy(seed),
+                    &Hooks::default(),
+                )
+                .expect("prove");
+            prepared.verify(&inst.publics, &[], &proof).expect("verify");
+            let parts = prepared.parts(&proof).expect("parts");
+            let inputs = record.iopp.expect("the IOPP's inputs are captured");
+            (parts.iopp, record.positions, inputs)
+        };
+        let replay = |codeword: &[EF], transcript: &Transcript<S>, seed: [u8; 32]| {
+            let mut transcript = transcript.clone();
+            let mut salts = ProofRng::<S>::bulk_from_seed(seed, bulk);
+            <Whir as Iopp<S, EF>>::prove(
+                &bp,
+                &wp,
+                codeword,
+                log_degree,
+                &mut transcript,
+                &mut salts,
+            )
+        };
+        let (pa, pos_a, ia) = run(&a, 11);
+        let (pb, pos_b, ib) = run(&b, 12);
+        // The captured codeword is what WHIR reads: f on all of K.
+        for inputs in [&ia, &ib] {
+            assert_eq!(
+                inputs.codeword.len(),
+                1 << log_lde,
+                "{}: f on |K| points",
+                S::NAME
+            );
+        }
+        assert!(pa != pb, "{}: the two WHIR proofs differ", S::NAME);
+        assert_ne!(ia.codeword, ib.codeword);
+        assert_ne!(ia.salt_seed, ib.salt_seed);
+        for (proof, positions, inputs) in [(&pa, &pos_a, &ia), (&pb, &pos_b, &ib)] {
+            let (again, idx) = replay(&inputs.codeword, &inputs.transcript, inputs.salt_seed);
+            assert!(
+                again == *proof,
+                "{} {bulk:?}: the WHIR proof is not a function of the captured inputs",
+                S::NAME
+            );
+            assert_eq!(common::sorted(idx), *positions, "{}: positions", S::NAME);
+        }
+        let (ca, ta, sa) = (&ia.codeword, &ia.transcript, ia.salt_seed);
+        let (cb, tb, sb) = (&ib.codeword, &ib.transcript, ib.salt_seed);
+        assert!(replay(cb, ta, sa).0 != pa, "{}: the codeword", S::NAME);
+        assert!(replay(ca, tb, sa).0 != pa, "{}: the transcript", S::NAME);
+        assert!(replay(ca, ta, sb).0 != pa, "{}: the salts", S::NAME);
+    }
+}
+
+/// Over 4 000 WHIR proofs each of two witnesses of the gate circuit: the
+/// low 4 bits of (coordinate 0 of) each main column's value at `ζ` and at
+/// the first point of the first opened input leaf, the first quotient
+/// chunk's at both, iteration 1's out-of-domain reply `y_{1,1}`, its first
+/// sumcheck values `ĥ_{1,1}(0)` and `ĥ_{1,1}(2)`, each value of the first
+/// opened leaf of `f_1`'s tree and the final polynomial's first coefficient;
+/// uniform and the same for both witnesses (χ²).
+fn whir_uniform<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    const PROOFS: u64 = 4000;
+    const BUCKETS: usize = 16;
+    // χ² with 15 degrees of freedom: P[χ² > 37.70] = 0.001.
+    const CRITICAL: f64 = 37.70;
+    let (a, b) = (gate::<S>(3), gate::<S>(5));
+    let (prepared, _, wp) = prepare_whir::<S, EF>(BulkRng::default_for::<S>());
+    let w = prepared.program().main_width();
+    let k = EF::DIMENSION;
+    let k1 = 1usize << wp.log_folding;
+    let chunks_at = prepared.program().prep().width + w + prepared.layout().num_columns();
+    let bucket = |x: S::F| (x.as_canonical_u64() % BUCKETS as u64) as usize;
+    let coord0 = |x: EF| x.as_basis_coefficients_slice()[0];
+    let names: Vec<String> = (0..w)
+        .map(|c| format!("column {c} at ζ"))
+        .chain((0..w).map(|c| format!("column {c} at the input point")))
+        .chain([
+            "quotient chunk 0 at ζ".into(),
+            "quotient chunk 0 at the input point".into(),
+            "y_{1,1}".into(),
+            "ĥ_{1,1}(0)".into(),
+            "ĥ_{1,1}(2)".into(),
+        ])
+        .chain((0..k1).map(|u| format!("f_1 leaf value {u}")))
+        .chain(["final polynomial coefficient 0".into()])
+        .collect();
+    let histograms = |inst: &common::Instance<S>, seed: u64| {
+        let mut h = vec![vec![0u64; BUCKETS]; names.len()];
+        for i in 0..PROOFS {
+            let proof = prepared
+                .prove_with_entropy(&inst.publics, &inst.witness, &[], entropy(seed + i))
+                .expect("prove");
+            let parts = prepared.parts(&proof).expect("parts");
+            let input = &parts.round1.rows[0];
+            let round = &parts.iopp.rounds[0];
+            let f1 = &parts.iopp.openings[0].rows[0];
+            assert_eq!(f1.len(), k1 * k, "f_1's leaf: 2^{{k_1}} values");
+            let mut values: Vec<S::F> = Vec::with_capacity(names.len());
+            values.extend(parts.main_at_zeta.iter().map(|&v| coord0(v)));
+            values.extend(&input[..w]);
+            values.push(coord0(parts.zeta_values[chunks_at]));
+            values.push(parts.quotient.rows[0][0]);
+            values.push(coord0(round.ood_answers[0]));
+            values.push(coord0(round.sumcheck[0][0]));
+            values.push(coord0(round.sumcheck[0][1]));
+            values.extend(f1.iter().step_by(k));
+            values.push(coord0(parts.iopp.final_poly[0]));
+            for (hist, &v) in h.iter_mut().zip(&values) {
+                hist[bucket(v)] += 1;
+            }
+        }
+        h
+    };
+    let ha = histograms(&a, 7 << 32);
+    let hb = histograms(&b, 8 << 32);
+    for (name, (x, y)) in names.iter().zip(ha.iter().zip(&hb)) {
+        let (ua, ub, two) = (chi2_uniform(x), chi2_uniform(y), chi2_two(x, y));
+        println!(
+            "{} WHIR {name}: χ² {ua:.1} / {ub:.1} uniform, {two:.1} between",
+            S::NAME
+        );
+        assert!(
+            ua < CRITICAL && ub < CRITICAL,
+            "{} WHIR {name}: not uniform",
+            S::NAME
+        );
+        assert!(
+            two < CRITICAL,
+            "{} WHIR {name}: the witnesses differ",
+            S::NAME
+        );
+    }
+}
+
 macro_rules! suite {
     ($m:ident, $s:ty, $ef:ty) => {
         mod $m {
@@ -712,6 +901,11 @@ macro_rules! suite {
             fn stir_transcript_is_a_function_of_the_codeword() {
                 stir_replay::<$s, $ef>();
             }
+
+            #[test]
+            fn whir_transcript_is_a_function_of_the_codeword() {
+                whir_replay::<$s, $ef>();
+            }
         }
     };
 }
@@ -740,4 +934,11 @@ fn revealed_pairs_are_uniform() {
 fn stir_revealed_values_are_uniform() {
     stir_uniform::<GlP2, Gl3>();
     stir_uniform::<KbP2, Kb5>();
+}
+
+#[test]
+#[ignore = "release: 16 000 WHIR proofs; run once per change of the ZK layer or of WHIR"]
+fn whir_revealed_values_are_uniform() {
+    whir_uniform::<GlP2, Gl3>();
+    whir_uniform::<KbP2, Kb5>();
 }
