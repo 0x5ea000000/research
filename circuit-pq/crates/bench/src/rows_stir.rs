@@ -38,7 +38,7 @@ use core::ops::RangeInclusive;
 use pq_prover_b::Batching;
 use pq_security::Regime;
 
-use crate::rows::{CAPS, MAX_GRINDING, QUERY_POW, Status};
+use crate::rows::{CAPS, MAX_GRINDING, QUERY_POW};
 use crate::rows_b::{self, BATCHINGS, BFriCell, BInstances, BRow, Shape, main_spec};
 use crate::spec::{Prover, Section, Spec, Statement, SuiteExt};
 
@@ -174,73 +174,23 @@ pub fn model_check_rows(instances: &BInstances) -> Vec<BRow> {
     rows_b::evaluate_all(instances, &specs)
 }
 
-/// `n` rows of `rows` spread evenly over them (all of them if fewer).
-fn spread<'r>(rows: &[&'r BRow], n: usize) -> Vec<&'r BRow> {
-    if rows.len() <= n {
-        return rows.to_vec();
-    }
-    (0..n)
-        .map(|i| rows[i * (rows.len() - 1) / (n - 1).max(1)])
-        .collect()
-}
-
 /// The calibration's [`CALIBRATION_ROWS`] row keys, picked among the proven
-/// rows of `rows` (every row a full run builds, its section in its spec):
-/// in the main matrix, for each statement and field, the feasible row with
-/// the smallest blowup and the one with the largest (8 rows); then, spread
-/// evenly over each section's proven rows in order, 2 PoQ, 2 baseline, 2
-/// grinding, 3 STIR shape, 3 model-check and 4 extended rows (fewer where a
-/// section has fewer). Both statements, both fields and low and high
-/// blowups are among them; `matrix --prover b-stir --dry-run` prints them
-/// for `--keys … --phase calibration`.
+/// rows of `rows` (every row a full run builds, its section in its spec) by
+/// [`rows_b::calibration_keys`]: 8 main rows (each statement and field at its
+/// smallest and largest feasible blowup), then 2 PoQ, 2 baseline, 2
+/// grinding, 3 STIR shape, 3 model-check and 4 extended rows. `matrix
+/// --prover b-stir --dry-run` prints them for `--keys … --phase
+/// calibration`.
 pub fn calibration_keys(rows: &[&BRow]) -> Vec<String> {
-    let proven = |section: Section| -> Vec<&BRow> {
-        rows.iter()
-            .copied()
-            .filter(|r| r.spec.section == section && r.status.is_proven())
-            .collect()
-    };
-    let mut out: Vec<&BRow> = Vec::new();
-    let main = proven(Section::Main);
-    for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for field in [
-            pq_security::BaseField::Goldilocks,
-            pq_security::BaseField::KoalaBear,
-        ] {
-            let of: Vec<&BRow> = main
-                .iter()
-                .copied()
-                .filter(|r| {
-                    r.status == Status::Feasible
-                        && r.spec.statement == statement
-                        && r.spec.suite_ext.ext().field == field
-                })
-                .collect();
-            let low = of.iter().min_by_key(|r| r.spec.log_blowup);
-            let high = of.iter().max_by_key(|r| r.spec.log_blowup);
-            out.extend(low.into_iter().chain(high).copied());
-        }
-    }
-    for (section, n) in [
-        (Section::Poq, 2),
-        (Section::Baseline, 2),
-        (Section::Grinding, 2),
-        (Section::StirShape, 3),
-        (Section::ModelCheck, 3),
-        (Section::StirExtended, 4),
-    ] {
-        let picked: Vec<&BRow> = proven(section)
-            .into_iter()
-            .filter(|r| !out.iter().any(|o| o.spec == r.spec))
-            .collect();
-        out.extend(spread(&picked, n));
-    }
-    let mut keys: Vec<String> = Vec::new();
-    for r in out {
-        let key = r.spec.key();
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    keys
+    rows_b::calibration_keys(
+        rows,
+        &[
+            (Section::Poq, 2),
+            (Section::Baseline, 2),
+            (Section::Grinding, 2),
+            (Section::StirShape, 3),
+            (Section::ModelCheck, 3),
+            (Section::StirExtended, 4),
+        ],
+    )
 }

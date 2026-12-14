@@ -13,6 +13,8 @@ pub enum Prover {
     BFri,
     /// Prover B with its STIR candidate (`pq-prover-b`).
     BStir,
+    /// Prover B with its WHIR candidate (`pq-prover-b`).
+    BWhir,
 }
 
 impl Prover {
@@ -22,19 +24,28 @@ impl Prover {
             Self::A => "a",
             Self::BFri => "b-fri",
             Self::BStir => "b-stir",
+            Self::BWhir => "b-whir",
         }
     }
 
     /// The prover named `name`.
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::A, Self::BFri, Self::BStir]
+        [Self::A, Self::BFri, Self::BStir, Self::BWhir]
             .into_iter()
             .find(|p| p.name() == name)
     }
 
-    /// Whether it is prover B (either candidate).
+    /// Whether it is prover B (any candidate).
     pub const fn is_b(self) -> bool {
-        matches!(self, Self::BFri | Self::BStir)
+        matches!(self, Self::BFri | Self::BStir | Self::BWhir)
+    }
+
+    /// Whether it is a prover-B candidate with a first fold of its own and
+    /// out-of-domain samples per round (STIR, WHIR): its keys end with the
+    /// first fold, its records carry `log_first_folding`, `ood_samples`,
+    /// `round_queries`, `round_m` and the IOPP's parts as `b_iopp_*`.
+    pub const fn has_rounds(self) -> bool {
+        matches!(self, Self::BStir | Self::BWhir)
     }
 }
 
@@ -270,6 +281,13 @@ pub enum Section {
     /// STIR's shape sweep beyond the matrix's edge, with its frontier
     /// (`crate::rows_stir`). Not in [`Section::ALL`].
     StirExtended,
+    /// Prover B's WHIR shape sweep: first fold, later folds, final
+    /// polynomial, cap height, batching (`crate::rows_whir`). Not in
+    /// [`Section::ALL`]: prover B with WHIR only ([`Section::WHIR`]).
+    WhirShape,
+    /// WHIR's shape sweep beyond the matrix's edge, with its frontier
+    /// (`crate::rows_whir`). Not in [`Section::ALL`].
+    WhirExtended,
 }
 
 impl Section {
@@ -313,6 +331,7 @@ impl Section {
             Prover::A => &Self::A,
             Prover::BFri => &Self::FRI,
             Prover::BStir => &Self::STIR,
+            Prover::BWhir => &Self::WHIR,
         }
     }
 
@@ -350,6 +369,17 @@ impl Section {
         Self::StirExtended,
     ];
 
+    /// Prover B's sections with WHIR, in table order.
+    pub const WHIR: [Self; 7] = [
+        Self::Main,
+        Self::Poq,
+        Self::Baseline,
+        Self::Grinding,
+        Self::WhirShape,
+        Self::ModelCheck,
+        Self::WhirExtended,
+    ];
+
     /// The name in the CSV.
     pub const fn name(self) -> &'static str {
         match self {
@@ -363,6 +393,8 @@ impl Section {
             Self::AirOpt => "air-opt",
             Self::StirShape => "stir-shape",
             Self::StirExtended => "stir-extended",
+            Self::WhirShape => "whir-shape",
+            Self::WhirExtended => "whir-extended",
         }
     }
 
@@ -370,7 +402,13 @@ impl Section {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .chain([Self::AirOpt, Self::StirShape, Self::StirExtended])
+            .chain([
+                Self::AirOpt,
+                Self::StirShape,
+                Self::StirExtended,
+                Self::WhirShape,
+                Self::WhirExtended,
+            ])
             .find(|s| s.name() == name)
     }
 }
@@ -420,10 +458,11 @@ pub struct Spec {
     /// prover B either.
     pub batching: Batching,
     /// Whether the input trees' leaves are the first fold's cosets (prover
-    /// B's FRI; always `false` for A, always `true` for STIR, whose input
-    /// leaves are the first fold's cosets by construction).
+    /// B's FRI; always `false` for A, always `true` for STIR and WHIR, whose
+    /// input leaves are the first fold's cosets by construction).
     pub coset_leaves: bool,
-    /// `log2` of STIR's first fold (`log_first_folding`); 0 for A and FRI.
+    /// `log2` of STIR's or WHIR's first fold (`log_first_folding`); 0 for A
+    /// and FRI.
     pub log_first_folding: usize,
 }
 
@@ -462,8 +501,9 @@ impl Spec {
     }
 
     /// The row's identifier in the CSV: prover A's as before; prover B's
-    /// prefixed by its candidate (`b-fri|`, `b-stir|`), with its batching
-    /// and input coset leaves after, and STIR's first fold last (`ff1`).
+    /// prefixed by its candidate (`b-fri|`, `b-stir|`, `b-whir|`), with its
+    /// batching and input coset leaves after, and STIR's or WHIR's first fold
+    /// last (`ff1`).
     pub fn key(&self) -> String {
         let a = format!(
             "{}|{}|{}|{}|{}|lb{}|a{}|f{}|c{}|qp{}|mg{}",
@@ -490,7 +530,9 @@ impl Spec {
         match self.prover {
             Prover::A => a,
             Prover::BFri => b(Prover::BFri),
-            Prover::BStir => format!("{}|ff{}", b(Prover::BStir), self.log_first_folding),
+            p @ (Prover::BStir | Prover::BWhir) => {
+                format!("{}|ff{}", b(p), self.log_first_folding)
+            }
         }
     }
 
@@ -506,13 +548,17 @@ impl Spec {
             [b, ref a @ .., batching, c] if b == Prover::BFri.name() => {
                 (Prover::BFri, a, batching_from_name(batching)?, cl(c)?, 0)
             }
-            [b, ref a @ .., batching, c, ff] if b == Prover::BStir.name() => (
-                Prover::BStir,
-                a,
-                batching_from_name(batching)?,
-                cl(c)?,
-                ff.strip_prefix("ff")?.parse().ok()?,
-            ),
+            [b, ref a @ .., batching, c, ff]
+                if b == Prover::BStir.name() || b == Prover::BWhir.name() =>
+            {
+                (
+                    Prover::from_name(b)?,
+                    a,
+                    batching_from_name(batching)?,
+                    cl(c)?,
+                    ff.strip_prefix("ff")?.parse().ok()?,
+                )
+            }
             ref a => (Prover::A, a, Batching::Powers, false, 0),
         };
         let [section, statement, suite, ext, regime, lb, a, f, c, qp, mg] = a[..] else {

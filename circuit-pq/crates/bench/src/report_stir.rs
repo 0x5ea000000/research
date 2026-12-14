@@ -26,9 +26,9 @@ use crate::rows_stir::STIR_LOG_FIRST_FOLDINGS;
 use crate::spec::regime_name;
 use crate::table::{self, Record};
 
-const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
-const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
-const SUITES: [(&str, &str); 8] = [
+pub(crate) const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
+pub(crate) const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
+pub(crate) const SUITES: [(&str, &str); 8] = [
     ("gl-p2", "GL3"),
     ("gl-p2", "GL5"),
     ("gl-rpo", "GL3"),
@@ -152,8 +152,8 @@ pub fn recheck_words(fri: &[Record], keys: &[String]) -> String {
     and(&parts)
 }
 
-/// `t_0/t_1/…/t_M` of a STIR record.
-fn queries(r: &Record) -> String {
+/// `t_0/t_1/…/t_M` of a STIR record (WHIR's `t_0/…/t_{M−1}`).
+pub(crate) fn queries(r: &Record) -> String {
     match r.get("round_queries") {
         t if t.is_empty() => r.get("queries"),
         t => format!("{}/{t}", r.get("queries")),
@@ -188,8 +188,9 @@ pub fn stir_configuration(r: &Record) -> String {
     s
 }
 
-/// A compact STIR configuration: `ρ`, folds, final, cap, queries, `s`.
-fn short(r: &Record) -> String {
+/// A compact STIR (or WHIR) configuration: `ρ`, folds, final, cap,
+/// queries, `s`.
+pub(crate) fn short(r: &Record) -> String {
     format!(
         "ρ 1/{}, k {}/{} f{} c{}, t {}, s {}",
         pow2(r, "log_blowup"),
@@ -247,11 +248,11 @@ pub fn header(rechecked: Option<(usize, &str)>) -> String {
 /// A titled filter of records, and whether the table adds the like-for-like
 /// ratios (STIR's smallest that also lies within A's search range, against
 /// the same A and B-FRI cells) and marks a STIR choice beyond that range.
-type Keep = (&'static str, fn(&Record) -> bool, bool);
+pub(crate) type Keep = (&'static str, fn(&Record) -> bool, bool);
 
 /// The filters of the three headline tables: within A's search range,
 /// within the wallet budget, overall.
-fn headline_keeps() -> [Keep; 3] {
+pub(crate) fn headline_keeps() -> [Keep; 3] {
     [
         (
             "Smallest within prover A's search range (blowup and final length at most 128): like for like",
@@ -401,8 +402,8 @@ pub fn per_cell(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
     )
 }
 
-/// One row of a STIR full table.
-fn full_row(r: &Record) -> Vec<String> {
+/// One row of a STIR (or WHIR) full table.
+pub(crate) fn full_row(r: &Record) -> Vec<String> {
     let mut row = vec![
         r.get("statement"),
         format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
@@ -444,7 +445,7 @@ fn full_row(r: &Record) -> Vec<String> {
     row
 }
 
-const FULL_HEAD: [&str; 14] = [
+pub(crate) const FULL_HEAD: [&str; 14] = [
     "statement",
     "suite",
     "regime",
@@ -645,7 +646,7 @@ pub fn worst_model_errors(stir: &[Record], n: usize) -> String {
 }
 
 /// `min–max (median, n rows)` of the ratios `v`.
-fn range(v: &[f64]) -> String {
+pub(crate) fn range(v: &[f64]) -> String {
     if v.is_empty() {
         return "no row".into();
     }
@@ -657,7 +658,7 @@ fn range(v: &[f64]) -> String {
 
 /// The measured main-matrix record of `other` at `r`'s cell (statement,
 /// suite, extension, regime, blowup).
-fn same_cell<'o>(other: &'o [Record], r: &Record) -> Option<&'o Record> {
+pub(crate) fn same_cell<'o>(other: &'o [Record], r: &Record) -> Option<&'o Record> {
     other.iter().find(|o| {
         o.get("section") == "main"
             && measured(o)
