@@ -1,4 +1,5 @@
-//! Spec §2.6 N6 for prover B, FRI (spec §12.7) and STIR (spec §12.8), on
+//! Spec §2.6 N6 for prover B, FRI (spec §12.7), STIR (spec §12.8) and WHIR
+//! (spec §12.9), on
 //! the four suites: an honest proof verifies with its honest inputs, and
 //! is rejected (an `Err`, never a panic) when verified with
 //!
@@ -12,19 +13,22 @@
 //!   final length and the input coset leaves; `StirParams`: the first and
 //!   the later folds' arity, the final length, the out-of-domain samples
 //!   and each `t_i`, a change of the round count `M` made together with
-//!   `round_queries` of the new `M`, so that a verifier exists);
+//!   `round_queries` of the new `M`, so that a verifier exists;
+//!   `WhirParams`: the same, with `t_0` following `num_queries`, which WHIR
+//!   requires equal);
 //! - another byte input (`msg`, `k_part_one`, `k_part_two`), or one a byte
 //!   shorter (its last byte dropped) or longer (a zero byte appended): 31
 //!   or 33 bytes, 15 or 17 bytes;
 //! - a preprocessed commitment supplied with the proof (B's proof never
 //!   carries one: the verifier's own key is the only one it reads).
 //!
-//! STIR's `round_queries` of another length than `M` is a configuration
-//! refusal: `Prepared::new` returns an `Err`, without a panic.
+//! STIR's and WHIR's `round_queries` of another length than `M`, and WHIR's
+//! `t_0` other than `num_queries` or `s = 0`, are configuration refusals:
+//! `Prepared::new` returns an `Err`, without a panic.
 //!
-//! `fri_and_stir_proofs_do_not_cross`: a FRI proof given to STIR's verifier
-//! and a STIR proof given to FRI's, the same statement and `BParams`, are
-//! both rejected.
+//! `fri_and_stir_proofs_do_not_cross`, `whir_and_other_proofs_do_not_cross`:
+//! a proof of one candidate given to another's verifier, the same statement
+//! and `BParams`, is rejected, for every pair.
 //!
 //! Release builds run every statement (ZKTransfer, PoL, PoQ in its three
 //! roles); debug builds the gate circuit under a `msg`-like and the hash
@@ -37,7 +41,9 @@ mod common;
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use common::{Instance, fri, gate, hash, log_degree_of, params, statements, stir_fit_first};
+use common::{
+    Instance, fri, gate, hash, log_degree_of, params, statements, stir_fit_first, whir_fit,
+};
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
@@ -46,6 +52,7 @@ use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{Stir, StirParams};
+use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::iopp::{Input, Iopp};
 use pq_prover_b::stark::{BParams, Prepared, VerifyError};
 use pq_prover_b::{Batching, Candidate, ConfigError, Fri, Transcript};
@@ -90,6 +97,12 @@ where
 
     /// Parameters the candidate refuses at configuration time, named.
     fn refused(p: &Self::Params) -> Vec<(String, Self::Params)>;
+
+    /// The candidate's parameters under the changed `BParams` `b`: `p`
+    /// itself, but for WHIR, whose `t_0` follows `num_queries`.
+    fn follow(_b: &BParams, p: &Self::Params) -> Self::Params {
+        p.clone()
+    }
 }
 
 /// FRI: blowup 2, 16 queries, a few proof-of-work bits at every site,
@@ -226,6 +239,120 @@ where
             ("round_queries of M + 1 counts".to_owned(), longer),
             ("round_queries of M - 1 counts".to_owned(), shorter),
         ]
+    }
+}
+
+/// WHIR's honest shape: `(log_first_folding, log_folding, log_final_len,
+/// ood_samples, t)`: a first fold of 4, later folds of 8 to 8 coefficients,
+/// two out-of-domain samples (so that `s − 1` is accepted), 8 queries per
+/// round (`t_0·2^{k_0} = 32` input points, 64 with the first fold of 8).
+const WHIR_SHAPE: (usize, usize, usize, usize, usize) = (2, 3, 3, 2, 8);
+
+/// WHIR's parameters `(log_first_folding, log_folding, log_final_len)` with
+/// `round_queries` fitted to their round count (`whir_fit`), `t_0` and `s`
+/// those of `b` and `p`.
+fn whir_refit(
+    b: &BParams,
+    p: &WhirParams,
+    log_degree: usize,
+    folds: (usize, usize, usize),
+) -> WhirParams {
+    let mut b2 = b.clone();
+    let (first, folding, final_len) = folds;
+    let p2 = whir_fit(
+        &mut b2,
+        log_degree,
+        first,
+        folding,
+        final_len,
+        p.ood_samples,
+        WHIR_SHAPE.4,
+    );
+    assert_eq!(b2.num_queries, b.num_queries, "{p2:?}: t_0 kept");
+    assert_eq!(p2.ood_samples, p.ood_samples, "{p2:?}: s kept");
+    p2
+}
+
+impl<S: AirSuite, EF: BExt<S::F>> Tested<S, EF> for Whir
+where
+    S::F: TwoAdicField + Ord,
+{
+    const NAME: &'static str = "WHIR";
+
+    fn config(log_degree: usize) -> (BParams, WhirParams) {
+        let (first, folding, final_len, s, t) = WHIR_SHAPE;
+        let mut b = params::<S>(Batching::Independent, t);
+        b.pow.commit = 1;
+        let p = whir_fit(&mut b, log_degree, first, folding, final_len, s, t);
+        assert!(p.round_queries.len() >= 3, "{p:?}: at least two rounds");
+        assert_eq!(p.ood_samples, s, "{p:?}");
+        (b, p)
+    }
+
+    fn changed(b: &BParams, p: &WhirParams, log_degree: usize) -> Vec<(String, WhirParams)> {
+        let (first, folding, final_len) = (p.log_first_folding, p.log_folding, p.log_final_len);
+        let mut out = Vec::new();
+        // The fold arities and the final length: M may change, so
+        // round_queries is refitted with them.
+        for (name, folds) in [
+            ("log_first_folding + 1", (first + 1, folding, final_len)),
+            ("log_first_folding - 1", (first - 1, folding, final_len)),
+            ("log_folding + 1", (first, folding + 1, final_len)),
+            ("log_folding - 1", (first, folding - 1, final_len)),
+            ("log_final_len + 1", (first, folding, final_len + 1)),
+            ("log_final_len - 1", (first, folding, final_len - 1)),
+        ] {
+            let p2 = whir_refit(b, p, log_degree, folds);
+            let m = p2.round_queries.len();
+            out.push((format!("{name} (M = {m})"), p2));
+        }
+        for (name, s) in [
+            ("ood_samples + 1", p.ood_samples + 1),
+            ("ood_samples - 1", p.ood_samples - 1),
+        ] {
+            out.push((
+                name.to_owned(),
+                WhirParams {
+                    ood_samples: s,
+                    ..p.clone()
+                },
+            ));
+        }
+        // Each t_i, i = 1, …, M − 1 (t_0 follows num_queries, changed with
+        // BParams).
+        for i in 1..p.round_queries.len() {
+            for (sign, delta) in [("+", 1isize), ("-", -1)] {
+                let mut p2 = p.clone();
+                p2.round_queries[i] = p2.round_queries[i].wrapping_add_signed(delta);
+                out.push((format!("t_{i} {sign} 1"), p2));
+            }
+        }
+        out
+    }
+
+    fn refused(p: &WhirParams) -> Vec<(String, WhirParams)> {
+        let mut longer = p.clone();
+        longer.round_queries.push(WHIR_SHAPE.4);
+        let mut shorter = p.clone();
+        shorter.round_queries.pop();
+        let mut t0 = p.clone();
+        t0.round_queries[0] += 1;
+        let no_sample = WhirParams {
+            ood_samples: 0,
+            ..p.clone()
+        };
+        vec![
+            ("round_queries of M + 1 counts".to_owned(), longer),
+            ("round_queries of M - 1 counts".to_owned(), shorter),
+            ("t_0 other than num_queries".to_owned(), t0),
+            ("no out-of-domain sample".to_owned(), no_sample),
+        ]
+    }
+
+    fn follow(b: &BParams, p: &WhirParams) -> WhirParams {
+        let mut p = p.clone();
+        p.round_queries[0] = b.num_queries;
+        p
     }
 }
 
@@ -469,7 +596,10 @@ where
         });
         let changed = changed_bparams(&b)
             .into_iter()
-            .map(|(field, b2)| (field.to_owned(), b2, p.clone()))
+            .map(|(field, b2)| {
+                let p2 = <I as Tested<S, EF>>::follow(&b2, &p);
+                (field.to_owned(), b2, p2)
+            })
             .chain(
                 <I as Tested<S, EF>>::changed(&b, &p, log_degree)
                     .into_iter()
@@ -559,39 +689,62 @@ where
     assert!(with_prep > 0, "an instance with preprocessed columns");
 }
 
-/// A FRI proof given to STIR's verifier and a STIR proof given to FRI's,
-/// the same statement and `BParams` (STIR's), are rejected; each verifies
-/// under its own candidate.
-fn proofs_do_not_cross<S: AirSuite, EF: BExt<S::F>>()
+/// A proof of one candidate given to another's verifier, the same
+/// statement and `BParams` (STIR's, or WHIR's with `with_whir`), is
+/// rejected, for every pair of FRI, STIR and (with `with_whir`) WHIR; each
+/// verifies under its own candidate.
+fn proofs_do_not_cross<S: AirSuite, EF: BExt<S::F>>(with_whir: bool)
 where
     S::F: TwoAdicField + Ord,
 {
     for inst in instances::<S>() {
         let name = format!("{} {}", S::NAME, inst.name);
         let log_degree = log_degree_of(&(inst.circuit)());
-        let (b, sp) = <Stir as Tested<S, EF>>::config(log_degree);
+        let (b, sp) = if with_whir {
+            let (b, _) = <Whir as Tested<S, EF>>::config(log_degree);
+            let (_, sp) = <Stir as Tested<S, EF>>::config(log_degree);
+            (b, sp)
+        } else {
+            <Stir as Tested<S, EF>>::config(log_degree)
+        };
         let (_, fp) = <Fri as Tested<S, EF>>::config(log_degree);
-        let fri = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b.clone(), fp)
-            .unwrap_or_else(|e| panic!("{name}: FRI configuration: {e}"));
-        let stir = Prepared::<S, EF, Stir>::new(inst.id, (inst.circuit)(), b, sp)
-            .unwrap_or_else(|e| panic!("{name}: STIR configuration: {e}"));
         let bytes = inst.byte_inputs();
-        let by_fri = fri
-            .prove(&inst.publics, &inst.witness, &bytes)
-            .expect("FRI proves");
-        let by_stir = stir
-            .prove(&inst.publics, &inst.witness, &bytes)
-            .expect("STIR proves");
-        fri.verify(&inst.publics, &bytes, &by_fri)
-            .expect("FRI verifies");
-        stir.verify(&inst.publics, &bytes, &by_stir)
-            .expect("STIR verifies");
-        rejected(&format!("{name}: a FRI proof to STIR"), || {
-            stir.verify(&inst.publics, &bytes, &by_fri)
-        });
-        rejected(&format!("{name}: a STIR proof to FRI"), || {
-            fri.verify(&inst.publics, &bytes, &by_stir)
-        });
+        type Verify<'a> = Box<dyn Fn(&[u8]) -> Result<(), VerifyError> + 'a>;
+        let mut provers: Vec<(&str, Vec<u8>, Verify<'_>)> = Vec::new();
+        macro_rules! candidate {
+            ($label:literal, $i:ty, $p:expr) => {{
+                let prepared = Prepared::<S, EF, $i>::new(inst.id, (inst.circuit)(), b.clone(), $p)
+                    .unwrap_or_else(|e| panic!("{name}: {} configuration: {e}", $label));
+                let proof = prepared
+                    .prove(&inst.publics, &inst.witness, &bytes)
+                    .unwrap_or_else(|e| panic!("{name}: {} proves: {e}", $label));
+                let publics = inst.publics.clone();
+                let inputs = bytes.iter().map(|x| x.to_vec()).collect::<Vec<_>>();
+                provers.push((
+                    $label,
+                    proof,
+                    Box::new(move |proof: &[u8]| {
+                        prepared.verify(&publics, &slices(&inputs), proof)
+                    }),
+                ));
+            }};
+        }
+        candidate!("FRI", Fri, fp);
+        candidate!("STIR", Stir, sp.clone());
+        if with_whir {
+            let (_, wp) = <Whir as Tested<S, EF>>::config(log_degree);
+            candidate!("WHIR", Whir, wp);
+        }
+        for (label, proof, verify) in &provers {
+            verify(proof).unwrap_or_else(|e| panic!("{name}: {label} verifies: {e}"));
+        }
+        for (from, proof, _) in &provers {
+            for (to, _, verify) in &provers {
+                if from != to {
+                    rejected(&format!("{name}: a {from} proof to {to}"), || verify(proof));
+                }
+            }
+        }
     }
 }
 
@@ -611,8 +764,18 @@ macro_rules! suite {
             }
 
             #[test]
+            fn whir_honest_proof_rejected_with_other_inputs() {
+                n6::<$s, $ef, $ef2, $s2, Whir>();
+            }
+
+            #[test]
             fn fri_and_stir_proofs_do_not_cross() {
-                proofs_do_not_cross::<$s, $ef>();
+                proofs_do_not_cross::<$s, $ef>(false);
+            }
+
+            #[test]
+            fn whir_and_other_proofs_do_not_cross() {
+                proofs_do_not_cross::<$s, $ef>(true);
             }
         }
     };
