@@ -1,0 +1,28 @@
+TRC 2026-12-14 23:07:26.231+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*P5QeC2
+TRC 2026-12-14 23:07:26.231+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*P5QeC2
+TRC 2026-12-14 23:07:26.234+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:26.237+03:00 Sent bytes topics="storage restapi" cid=zDv*P5QeC2 bytes=1208
+TRC 2026-12-14 23:07:26.241+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*rULqeU
+TRC 2026-12-14 23:07:30.246+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*rULqeU
+TRC 2026-12-14 23:07:30.251+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:30.269+03:00 Sent bytes topics="storage restapi" cid=zDv*rULqeU bytes=1208
+TRC 2026-12-14 23:07:30.278+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*Z7Ue5B
+TRC 2026-12-14 23:07:34.283+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*Z7Ue5B
+TRC 2026-12-14 23:07:34.288+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:34.307+03:00 Sent bytes topics="storage restapi" cid=zDv*Z7Ue5B bytes=1208
+TRC 2026-12-14 23:07:34.327+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*GkpXKw
+TRC 2026-12-14 23:07:38.334+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*GkpXKw
+TRC 2026-12-14 23:07:38.339+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:38.357+03:00 Sent bytes topics="storage restapi" cid=zDv*GkpXKw bytes=1208
+TRC 2026-12-14 23:07:38.365+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*qHaEmk
+TRC 2026-12-14 23:07:42.371+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*qHaEmk
+TRC 2026-12-14 23:07:42.377+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:42.395+03:00 Sent bytes topics="storage restapi" cid=zDv*qHaEmk bytes=1208
+TRC 2026-12-14 23:07:42.402+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*JDX7ds
+TRC 2026-12-14 23:07:46.408+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*JDX7ds
+TRC 2026-12-14 23:07:46.414+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:46.432+03:00 Sent bytes topics="storage restapi" cid=zDv*JDX7ds bytes=1208
+TRC 2026-12-14 23:07:46.454+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*YMjew7
+TRC 2026-12-14 23:07:50.461+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*YMjew7
+TRC 2026-12-14 23:07:50.466+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+INF 2026-12-14 23:07:50.484+03:00 Sent bytes topics="storage restapi" cid=zDv*YMjew7 bytes=7248

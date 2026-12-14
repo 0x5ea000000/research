@@ -3,10 +3,12 @@
 
 Two logos-storage-nim nodes on this machine, a writer (the sender, or an archiver) and a reader
 (the recipient's wallet). `--network private` is the protocol floor: no relay, no live DHT, the
-reader bootstrapped from the writer. `--network logos.test` joins the live testnet from both.
+reader bootstrapped from the writer. Any other name joins a live network from both nodes, through the
+bootstrap records given with `--bootstrap` (v0.6) or the preset of that name (`--v05`).
 
     ./bench.py --network private --messages 200 1000 --parallel 16
-    ./bench.py --network logos.test --messages 20 --warmup 300
+    ./bench.py --network logos.test --bootstrap sprs.txt --messages 20 --warmup 300
+    ./bench.py --v05 --binary ../pseudo-da-storage/bin/logos-storage-darwin-arm64-v0.5.3 --network logos.test
 
 Writes results-<network>.csv (one row per fetch) and prints a summary.
 """
@@ -23,7 +25,7 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-BINARY = HERE.parent / "pseudo-da-storage" / "bin" / "logos-storage-darwin-arm64-v0.5.3"
+BINARY = HERE.parent / "pseudo-da-storage" / "bin" / "logos-storage-darwin-arm64-v0.6.1"
 MESSAGE = 1208  # a delivery message: commitment || note ciphertext
 WRITER, READER = "http://127.0.0.1:8180/api/storage/v1", "http://127.0.0.1:8190/api/storage/v1"
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -35,13 +37,13 @@ def http(method, url, data=None, timeout=120, headers=None):
         return response.status, response.read()
 
 
-def start(name, ports, extra):
+def start(binary, name, ports, extra):
     data = HERE / "data" / name
     shutil.rmtree(data, ignore_errors=True)
     data.mkdir(parents=True)
     api, listen = ports
     command = [
-        str(BINARY),
+        str(binary),
         f"--data-dir={data}",
         f"--api-port={api}",
         f"--listen-port={listen}",
@@ -113,20 +115,29 @@ def main():
     parser.add_argument("--settle", type=int, default=0, help="seconds between uploads and fetches")
     parser.add_argument("--part-messages", type=int, default=0, help="also store the batch in parts of this many messages")
     parser.add_argument("--batch-messages", type=int, default=0, help="size of the batch, default: the per-message count")
+    parser.add_argument("--binary", default=str(BINARY))
+    parser.add_argument("--bootstrap", help="file with one signed peer record per line, for a live network")
+    parser.add_argument("--v05", action="store_true", help="command line of v0.5: --no-bootstrap-node and --network")
     args = parser.parse_args()
 
     private = args.network == "private"
     nodes = []
     try:
         if private:
-            nodes.append(start("writer", (8180, 8181), ["--no-bootstrap-node", "--nat=extip:127.0.0.1"]))
+            alone = ["--no-bootstrap-node"] if args.v05 else []
+            nodes.append(start(args.binary, "writer", (8180, 8181), [*alone, "--nat=extip:127.0.0.1"]))
             spr = wait_api(WRITER)
             nodes.append(
-                start("reader", (8190, 8191), [f"--bootstrap-node={spr}", "--nat=extip:127.0.0.1"])
+                start(args.binary, "reader", (8190, 8191), [f"--bootstrap-node={spr}", "--nat=extip:127.0.0.1"])
             )
         else:
-            nodes.append(start("writer", (8180, 8181), [f"--network={args.network}", *args.node_arg]))
-            nodes.append(start("reader", (8190, 8191), [f"--network={args.network}", *args.node_arg]))
+            if args.v05:
+                join = [f"--network={args.network}"]
+            else:
+                records = pathlib.Path(args.bootstrap).read_text().split()
+                join = [f"--bootstrap-node={record}" for record in records]
+            nodes.append(start(args.binary, "writer", (8180, 8181), [*join, *args.node_arg]))
+            nodes.append(start(args.binary, "reader", (8190, 8191), [*join, *args.node_arg]))
             wait_api(WRITER)
         wait_api(READER)
         time.sleep(6 + args.warmup)

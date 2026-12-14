@@ -1,0 +1,114 @@
+WRN 2026-12-14 22:12:02.610+03:00 Data directory has insecure permissions. Correcting them. tid=4508370 data_dir=./data/writer current_permissions=0755 required_permissions=0700
+INF 2026-12-14 22:12:02.611+03:00 Creating a private key and saving it       tid=4508370
+INF 2026-12-14 22:12:02.611+03:00 AutoNAT client enabled                     topics="storage" tid=4508370 scheduleInterval=2m
+INF 2026-12-14 22:12:02.611+03:00 Threadpool started                         topics="storage" tid=4508370 numThreads=8
+WRN 2026-12-14 22:12:02.616+03:00 No key for a QueryResponse                 topics="storage repostore" tid=4508370
+INF 2026-12-14 22:12:02.616+03:00 Starting switch for peer                   topics="libp2p switch" tid=4508370 peerInfo="(peerId: 16Uiu2HAmLiTwvFcCRYgyapCAk8TysSoUA5YHhwCQWthYtAhu83tA, listenAddrs: [/ip4/0.0.0.0/tcp/8181], addrs: [], protocols: [/ipfs/id/1.0.0, /libp2p/circuit/relay/0.1.0, /libp2p/autonat/2/dial-back, /storage/blockexc/1.0.0, /storage/manifest/1.0.0, /ipfs/kad/1.0.0, /logos/service-discovery/1.0.0, /libp2p/dcutr], protoVersion: , agentVersion: Logos Storage)"
+INF 2026-12-14 22:12:02.616+03:00 Wildcard address resolver service started  topics="libp2p wildcard-addresses" tid=4508370
+INF 2026-12-14 22:12:02.616+03:00 TCP transport started                      topics="libp2p tcp" tid=4508370 addresses=[/ip4/0.0.0.0/tcp/8181]
+INF 2026-12-14 22:12:02.616+03:00 Starting Relay transport                   topics="libp2p relay" tid=4508370
+INF 2026-12-14 22:12:02.616+03:00 Transport connection acceptance started    topics="libp2p switch" tid=4508370 addresses=[/ip4/0.0.0.0/tcp/8181]
+INF 2026-12-14 22:12:02.616+03:00 Transport connection acceptance started    topics="libp2p switch" tid=4508370 addresses=[]
+INF 2026-12-14 22:12:02.616+03:00 Circuit relay service started              topics="libp2p relay" tid=4508370 protocols="[/libp2p/circuit/relay/0.1.0, /libp2p/circuit/relay/0.2.0/stop]"
+INF 2026-12-14 22:12:02.618+03:00 Kademlia DHT started                       topics="libp2p kademlia" tid=4508370
+INF 2026-12-14 22:12:02.618+03:00 Kademlia DHT started                       topics="libp2p kademlia" tid=4508370
+INF 2026-12-14 22:12:02.618+03:00 Service Discovery started                  topics="libp2p service-discovery" tid=4508370
+INF 2026-12-14 22:12:02.618+03:00 Libp2p node started                        topics="libp2p switch" tid=4508370 peerId=16Uiu2...hu83tA listenAddresses=[/ip4/0.0.0.0/tcp/8181] announcedAddresses=[] protocols="[/ipfs/id/1.0.0, /libp2p/circuit/relay/0.1.0, /libp2p/autonat/2/dial-back, /storage/blockexc/1.0.0, /storage/manifest/1.0.0, /ipfs/kad/1.0.0, /logos/service-discovery/1.0.0, /libp2p/dcutr]" transports=2 services=1
+NTC 2026-12-14 22:12:02.618+03:00 Started Storage node                       topics="storage node" tid=4508370 id=16Uiu2...hu83tA addrs=[]
+INF 2026-12-14 22:12:02.618+03:00 AutoNAT v2 service started                 topics="libp2p autonat" tid=4508370
+NTC 2026-12-14 22:12:02.619+03:00 REST service started                       tid=4508370 address=127.0.0.1:8180
+INF 2026-12-14 22:12:33.765+03:00 Network reachability changed               topics="libp2p address-manager" tid=4508370 previous=Unknown current=NotReachable
+INF 2026-12-14 22:12:34.513+03:00 Port mapping created successfully          topics="nat" tid=4508370 tcpPort=8181 protocol=UPnP
+INF 2026-12-14 22:12:34.514+03:00 Auto-relay service started                 topics="libp2p auto-relay" tid=4508370 maxRelays=2
+INF 2026-12-14 22:12:34.557+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/142.93.106.80/tcp/8080/p2p/16Uiu2HAm3tHjN4ph1iKoUSyRJgJQfPGTVgG58n9PtYHFbAj4MCcu/p2p-circuit, /ip4/142.93.106.80/tcp/8080/mix-transport/An2vBT3betqaxgB0ORyWflVyEgmfWKVVlYY3z3jUSlZ-JA8T3qnWpfE3fx78sWXvS1Uk4FpAfMB5_87evJ-D6GU=/p2p/16Uiu2HAm3tHjN4ph1iKoUSyRJgJQfPGTVgG58n9PtYHFbAj4MCcu/p2p-circuit]"
+INF 2026-12-14 22:12:34.557+03:00 Relay connectivity established             topics="libp2p auto-relay" tid=4508370 relayPid=16Uiu2...j4MCcu addresses=2
+INF 2026-12-14 22:12:34.679+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/34.70.60.201/tcp/8070/p2p/16Uiu2HAmQwb6YfBSXMaxnDjtzTMztM9KRrCXut8cDhBYZjhUfRPN/p2p-circuit, /ip4/34.70.60.201/tcp/8070/mix-transport/A7aM0sHSsXhCvRvl28m1WvcZ2KGQimKrgAh8iEMIPa2RnkV46t9yCKQCB-OuWEmcbS1T8sNXn_n1UosgLitwREU=/p2p/16Uiu2HAmQwb6YfBSXMaxnDjtzTMztM9KRrCXut8cDhBYZjhUfRPN/p2p-circuit, /ip4/142.93.106.80/tcp/8080/p2p/16Uiu2HAm3tHjN4ph1iKoUSyRJgJQfPGTVgG58n9PtYHFbAj4MCcu/p2p-circuit, /ip4/142.93.106.80/tcp/8080/mix-transport/An2vBT3betqaxgB0ORyWflVyEgmfWKVVlYY3z3jUSlZ-JA8T3qnWpfE3fx78sWXvS1Uk4FpAfMB5_87evJ-D6GU=/p2p/16Uiu2HAm3tHjN4ph1iKoUSyRJgJQfPGTVgG58n9PtYHFbAj4MCcu/p2p-circuit]"
+WRN 2026-12-14 22:13:34.516+03:00 Unable to find circuit relay servers       topics="storage" tid=4508370 err="Service lookup timed out after 1m"
+INF 2026-12-14 22:17:08.651+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.657+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*86wrJP treeCid=zDz*mbAsPS blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.661+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.664+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*Hrpt3E treeCid=zDz*iqqHMz blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.667+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.669+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*3dbyZ4 treeCid=zDz*v3xUxn blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.671+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.674+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*6omuie treeCid=zDz*JJaUuM blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.676+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.678+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*LqN3dz treeCid=zDz*LkRKiK blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.679+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.681+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*1c66dS treeCid=zDz*45Poji blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.682+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.684+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*k1K9Cs treeCid=zDz*uNgM6g blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.685+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.686+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*85K5qs treeCid=zDz*JoGPyy blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.687+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.689+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*8hjbED treeCid=zDz*2FrQcC blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.690+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.691+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*e8QyJs treeCid=zDz*gBhf5h blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.693+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.694+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*7VepGh treeCid=zDz*wfUpn8 blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:17:08.694+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:17:08.695+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*RRDwEw treeCid=zDz*B8RGK1 blocks=1 datasetSize=1208'NByte filename=none(string) mimetype=some("application/octet-stream")
+WRN 2026-12-14 22:18:17.183+03:00 Timed out providing cid                    topics="storage discovery" tid=4508370 cid=zDv*RRDwEw
+WRN 2026-12-14 22:20:44.261+03:00 Exception in blockexc read loop            topics="storage blockexcnetworkpeer" tid=4508370 msg="Stream Closed!"
+WRN 2026-12-14 22:20:44.262+03:00 Detaching read loop                        topics="storage blockexcnetworkpeer" tid=4508370 peer=16Uiu2...4GrAQX connId=6b20414bf7610a519673ac7e
+WRN 2026-12-14 22:20:44.263+03:00 Exception in blockexc read loop            topics="storage blockexcnetworkpeer" tid=4508370 msg="Stream Closed!"
+WRN 2026-12-14 22:20:44.263+03:00 Detaching read loop                        topics="storage blockexcnetworkpeer" tid=4508370 peer=16Uiu2...4GrAQX connId=6b20414bf7610a519673ac80
+WRN 2026-12-14 22:22:02.638+03:00 No key for a QueryResponse                 topics="storage repostore" tid=4508370
+INF 2026-12-14 22:29:43.103+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:29:43.110+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*kE93xP treeCid=zDz*i2rsqK blocks=4 datasetSize=236768'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:31:13.754+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:31:13.758+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*jjsbQX treeCid=zDz*JgiCJB blocks=1 datasetSize=59192'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:31:13.766+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:31:13.769+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*2jBdoa treeCid=zDz*W8Ko4p blocks=1 datasetSize=59192'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:31:13.772+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:31:13.774+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*y7NBTA treeCid=zDz*aMcHyG blocks=1 datasetSize=59192'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:31:13.777+03:00 Storing data                               topics="storage node" tid=4508370
+INF 2026-12-14 22:31:13.778+03:00 Stored data                                topics="storage node" tid=4508370 manifestCid=zDv*1bsNHN treeCid=zDz*gwuFgo blocks=1 datasetSize=59192'NByte filename=none(string) mimetype=some("application/octet-stream")
+INF 2026-12-14 22:31:13.789+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/34.70.60.201/tcp/8070/p2p/16Uiu2HAmQwb6YfBSXMaxnDjtzTMztM9KRrCXut8cDhBYZjhUfRPN/p2p-circuit, /ip4/34.70.60.201/tcp/8070/mix-transport/A7aM0sHSsXhCvRvl28m1WvcZ2KGQimKrgAh8iEMIPa2RnkV46t9yCKQCB-OuWEmcbS1T8sNXn_n1UosgLitwREU=/p2p/16Uiu2HAmQwb6YfBSXMaxnDjtzTMztM9KRrCXut8cDhBYZjhUfRPN/p2p-circuit]"
+WRN 2026-12-14 22:31:13.812+03:00 Last usable relay reservation lost         topics="libp2p auto-relay" tid=4508370 relayPid=16Uiu2...hUfRPN remainingRelays=0
+INF 2026-12-14 22:31:13.813+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs=[]
+INF 2026-12-14 22:31:14.156+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/34.59.82.115/tcp/8080/p2p/16Uiu2HAkzBp13ctcYh54e3YCQEZ9LvTx1quvxrNuLrrLABAcefqQ/p2p-circuit, /ip4/34.59.82.115/tcp/8080/mix-transport/Aka9X5Pcn-Dh7JYjXnuTxYelGlxLyk2mSuQO8KLc0ffnktyAIX1lkjaaYWKOLcQ4HM922F7AKeDsuxmQkOTCV2g=/p2p/16Uiu2HAkzBp13ctcYh54e3YCQEZ9LvTx1quvxrNuLrrLABAcefqQ/p2p-circuit]"
+INF 2026-12-14 22:31:14.156+03:00 Relay connectivity established             topics="libp2p auto-relay" tid=4508370 relayPid=16Uiu2...AcefqQ addresses=2
+INF 2026-12-14 22:31:14.171+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/34.59.82.115/tcp/8080/p2p/16Uiu2HAkzBp13ctcYh54e3YCQEZ9LvTx1quvxrNuLrrLABAcefqQ/p2p-circuit, /ip4/34.59.82.115/tcp/8080/mix-transport/Aka9X5Pcn-Dh7JYjXnuTxYelGlxLyk2mSuQO8KLc0ffnktyAIX1lkjaaYWKOLcQ4HM922F7AKeDsuxmQkOTCV2g=/p2p/16Uiu2HAkzBp13ctcYh54e3YCQEZ9LvTx1quvxrNuLrrLABAcefqQ/p2p-circuit, /ip4/165.22.219.157/tcp/8080/p2p/16Uiu2HAmF4VMRSEENzGUkUujkWbeAQ5KJHpW1QfZFde7QHdcmg3s/p2p-circuit, /ip4/165.22.219.157/tcp/8080/mix-transport/AyO8hoN8syOgt3rdLYN8-_JCyMTxIGpMbk2w2jrbRREyh0j7_krk139bC-iK7-PlpHVkxhkETxDxj8iU3LrFnkM=/p2p/16Uiu2HAmF4VMRSEENzGUkUujkWbeAQ5KJHpW1QfZFde7QHdcmg3s/p2p-circuit]"
+WRN 2026-12-14 22:32:02.712+03:00 No key for a QueryResponse                 topics="storage repostore" tid=4508370
+INF 2026-12-14 22:36:03.176+03:00 Network reachability changed               topics="libp2p address-manager" tid=4508370 previous=NotReachable current=Reachable
+INF 2026-12-14 22:36:03.177+03:00 Stopping auto-relay service                topics="libp2p auto-relay" tid=4508370
+INF 2026-12-14 22:36:03.179+03:00 Signed peer record updated                 topics="storage node" tid=4508370 addrs="[/ip4/<public-ip>/tcp/8181, /ip4/<public-ip>/tcp/27641]"
+INF 2026-12-14 22:36:03.192+03:00 Kad DHT changed mode                       topics="libp2p kademlia" tid=4508370 previousIsServer=false isServer=true
+INF 2026-12-14 22:36:03.192+03:00 Kad DHT changed mode                       topics="libp2p kademlia" tid=4508370 previousIsServer=false isServer=true
+NTC 2026-12-14 22:38:18.392+03:00 Shutting down after having received SIGTERM topics="storage" tid=4508370
+NTC 2026-12-14 22:38:18.392+03:00 Stopping Storage node                      topics="storage node" tid=4508370
+NTC 2026-12-14 22:38:18.643+03:00 Stopping Logos Storage                     topics="storage" tid=4508370
+INF 2026-12-14 22:38:18.643+03:00 Stopping switch                            topics="libp2p switch" tid=4508370
+INF 2026-12-14 22:38:18.643+03:00 Stopping AutonatV2Service                  topics="libp2p autonat" tid=4508370
+INF 2026-12-14 22:38:18.644+03:00 Network reachability changed               topics="libp2p address-manager" tid=4508370 previous=Unknown current=Reachable
+INF 2026-12-14 22:38:18.645+03:00 Timer loop has stopped                     tid=4508370 name=maintenance
+NTC 2026-12-14 22:38:18.645+03:00 REST service stopped                       tid=4508370 address=127.0.0.1:8180
+INF 2026-12-14 22:38:18.648+03:00 Stopping WildcardAddressResolverService    topics="libp2p wildcard-addresses" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise local store loop       topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task loop                topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.650+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.650+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.651+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.651+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.651+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.651+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.651+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.651+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:18.651+03:00 Cancelled advertise task runner            topics="storage discoveryengine advertiser" tid=4508370
+INF 2026-12-14 22:38:18.651+03:00 Exiting advertise task runner              topics="storage discoveryengine advertiser" tid=4508370
+WRN 2026-12-14 22:38:23.555+03:00 Exception in blockexc read loop            topics="storage blockexcnetworkpeer" tid=4508370 msg="Stream Closed!"
+WRN 2026-12-14 22:38:23.556+03:00 Detaching read loop                        topics="storage blockexcnetworkpeer" tid=4508370 peer=16Uiu2...4GrAQX connId=6b2041bff7610a519673ac8e
+WRN 2026-12-14 22:38:23.556+03:00 Exception in blockexc read loop            topics="storage blockexcnetworkpeer" tid=4508370 msg="Stream Closed!"
+WRN 2026-12-14 22:38:23.556+03:00 Detaching read loop                        topics="storage blockexcnetworkpeer" tid=4508370 peer=16Uiu2...4GrAQX connId=6b2041bff7610a519673ac90
+WRN 2026-12-14 22:38:23.646+03:00 Switch stop timed out, continuing          topics="storage node" tid=4508370 timeout=5s

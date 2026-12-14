@@ -1,0 +1,10 @@
+
+== 20 messages of 1208 bytes, network private
+CID: 52 characters, 38 bytes (zDvZRwzkyk2pBPjqnv6VPVtgwnMT5FT9nuf6RZWRzTgTsWv94MHY)
+upload, one object per message: 0.06 s total, 2.8 ms each, 67194 bytes on disk per message
+fetch sequential (10): 36.31 s total; 10/10 ok, per message median 4.033 s, max 4.042 s, first failure at None
+fetch parallel x16 (10): 40.09 s total; 10/10 ok, per message median 22.047 s, max 40.071 s, first failure at None
+batch of 236768 bytes: upload 0.01 s, 265954 bytes on disk, lookup 0.01 s, download 4.04 s, ok True
+same batch in 4 parts of 49 messages: 4/4 ok, 16.19 s total, per part median 4.04 s
+
+results-private.csv

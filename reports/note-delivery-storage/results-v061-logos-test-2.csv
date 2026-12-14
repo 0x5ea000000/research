@@ -1,0 +1,6 @@
+network,messages,layout,mode,object_bytes,lookup_s,download_s,ok
+logos.test,4,per-message,sequential,1208,180.30841970443726,,False
+logos.test,4,per-message,sequential,1208,60.12746000289917,47.62107014656067,True
+logos.test,4,per-message,parallel,1208,60.1278178691864,42.77037286758423,True
+logos.test,4,per-message,parallel,1208,150.3077368736267,63.827831983566284,True
+logos.test,4,batch,single,4832,120.23569989204407,37.11784029006958,True

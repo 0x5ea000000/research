@@ -1,0 +1,92 @@
+WRN 2026-12-14 22:56:11.654+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:56:40.370+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:56:41.709+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:57:11.774+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:57:14.664+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:57:41.835+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:57:43.381+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:57:44.720+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:58:11.897+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:58:14.786+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:58:17.675+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+TRC 2026-12-14 22:58:42.020+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*RZNp9W
+TRC 2026-12-14 22:58:42.021+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*RZNp9W
+TRC 2026-12-14 22:58:42.021+03:00 Starting tree download topics="storage node" treeCid=zDz*BA2btp totalBlocks=1
+TRC 2026-12-14 22:58:42.021+03:00 Creating store stream for manifest topics="storage node" manifestCid=zDv*RZNp9W
+WRN 2026-12-14 22:58:44.847+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:58:46.391+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:58:47.731+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:59:11.961+03:00 Direct lookup failed topics="storage discovery" cid=zDv*RZNp9W err="Error finding providers for block zDvZRwzkw8WN3Y1fg8WBTkkwN8RjrBSLDyYVJ2nMAiFnzARZNp9W: Timeout exceeded!"
+WRN 2026-12-14 22:59:14.911+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:59:17.799+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:59:20.688+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+TRC 2026-12-14 22:59:27.734+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+TRC 2026-12-14 22:59:27.734+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*RZNp9W
+TRC 2026-12-14 22:59:27.734+03:00 Requesting missing blocks topics="storage blockexcengine" treeCid=zDz*BA2btp originalRange="(0, 1)" missing=1 ranges=1 peer=16Uiu2...RBxMzs
+TRC 2026-12-14 22:59:29.635+03:00 Received batch response topics="storage blockexcengine" treeCid=zDz*BA2btp originalRange="(0, 1)" received=1 requested=1 peer=16Uiu2...RBxMzs
+INF 2026-12-14 22:59:29.640+03:00 Sent bytes topics="storage restapi" cid=zDv*RZNp9W bytes=1208
+WRN 2026-12-14 22:59:31.001+03:00 Timed out providing cid topics="storage discovery" cid=zDv*RZNp9W
+WRN 2026-12-14 22:59:47.858+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:59:49.401+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 22:59:50.743+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:17.920+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:20.808+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:23.699+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:27.944+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:00:27.944+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204a9fd36fffbcfe98f957
+WRN 2026-12-14 23:00:27.945+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:00:27.945+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204a9fd36fffbcfe98f955
+TRC 2026-12-14 23:00:29.782+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*Ld9SNF
+TRC 2026-12-14 23:00:29.782+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*Ld9SNF
+TRC 2026-12-14 23:00:29.782+03:00 Starting tree download topics="storage node" treeCid=zDz*atpjFT totalBlocks=1
+TRC 2026-12-14 23:00:29.782+03:00 Creating store stream for manifest topics="storage node" manifestCid=zDv*Ld9SNF
+WRN 2026-12-14 23:00:50.876+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:52.411+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:53.754+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:00:59.720+03:00 Direct lookup failed topics="storage discovery" cid=zDv*PeEnJc err="Error finding providers for block zDvZRwzkwRGQ7Z7fLwt3R8LXz2J4EbvpqdYh1BQYaamTjjPeEnJc: Timeout exceeded!"
+WRN 2026-12-14 23:01:08.121+03:00 Direct lookup failed topics="storage discovery" cid=zDv*PeEnJc err="Error finding providers for block zDvZRwzkwRGQ7Z7fLwt3R8LXz2J4EbvpqdYh1BQYaamTjjPeEnJc: Timeout exceeded!"
+TRC 2026-12-14 23:01:10.660+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+TRC 2026-12-14 23:01:10.660+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*Ld9SNF
+TRC 2026-12-14 23:01:10.660+03:00 Requesting missing blocks topics="storage blockexcengine" treeCid=zDz*atpjFT originalRange="(0, 1)" missing=1 ranges=1 peer=16Uiu2...RBxMzs
+TRC 2026-12-14 23:01:12.547+03:00 Received batch response topics="storage blockexcengine" treeCid=zDz*atpjFT originalRange="(0, 1)" received=1 requested=1 peer=16Uiu2...RBxMzs
+INF 2026-12-14 23:01:12.551+03:00 Sent bytes topics="storage restapi" cid=zDv*Ld9SNF bytes=1208
+WRN 2026-12-14 23:01:20.934+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:01:23.821+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:01:26.712+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:01:29.780+03:00 Direct lookup failed topics="storage discovery" cid=zDv*PeEnJc err="Error finding providers for block zDvZRwzkwRGQ7Z7fLwt3R8LXz2J4EbvpqdYh1BQYaamTjjPeEnJc: Timeout exceeded!"
+WRN 2026-12-14 23:01:53.890+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:01:55.422+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+WRN 2026-12-14 23:01:56.764+03:00 Direct lookup failed topics="storage discovery" cid=zDv*3LSujK err="Error finding providers for block zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK: Timeout exceeded!"
+TRC 2026-12-14 23:01:59.961+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*PeEnJc
+TRC 2026-12-14 23:01:59.961+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*PeEnJc
+TRC 2026-12-14 23:01:59.961+03:00 Starting tree download topics="storage node" treeCid=zDz*k8K53g totalBlocks=1
+TRC 2026-12-14 23:01:59.961+03:00 Creating store stream for manifest topics="storage node" manifestCid=zDv*PeEnJc
+TRC 2026-12-14 23:02:30.699+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+TRC 2026-12-14 23:02:30.700+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*PeEnJc
+TRC 2026-12-14 23:02:30.700+03:00 Requesting missing blocks topics="storage blockexcengine" treeCid=zDz*k8K53g originalRange="(0, 1)" missing=1 ranges=1 peer=16Uiu2...RBxMzs
+WRN 2026-12-14 23:02:31.244+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:02:31.244+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204b06d36fffbcfe98fb53
+WRN 2026-12-14 23:02:31.244+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:02:31.244+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204b06d36fffbcfe98fb52
+WRN 2026-12-14 23:02:31.244+03:00 Batch request failed topics="storage blockexcengine" peer=16Uiu2...RBxMzs error="Read loop exited"
+TRC 2026-12-14 23:03:01.383+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*PeEnJc
+TRC 2026-12-14 23:03:01.383+03:00 Broadcasting want-have for batch range topics="storage blockexcengine" treeCid=zDz*k8K53g start=0 count=1 peerCount=1 batchStart=0 batchCount=1
+TRC 2026-12-14 23:03:01.435+03:00 No peer with range, searching for new peers topics="storage blockexcengine" treeCid=zDz*k8K53g batchStart=0 batchCount=1
+TRC 2026-12-14 23:03:01.440+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+TRC 2026-12-14 23:03:01.440+03:00 Requesting missing blocks topics="storage blockexcengine" treeCid=zDz*k8K53g originalRange="(0, 1)" missing=1 ranges=1 peer=16Uiu2...RBxMzs
+TRC 2026-12-14 23:03:03.784+03:00 Received batch response topics="storage blockexcengine" treeCid=zDz*k8K53g originalRange="(0, 1)" received=1 requested=1 peer=16Uiu2...RBxMzs
+INF 2026-12-14 23:03:03.788+03:00 Sent bytes topics="storage restapi" cid=zDv*PeEnJc bytes=1208
+WRN 2026-12-14 23:04:36.789+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:04:36.789+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204b75d36fffbcfe98fe88
+WRN 2026-12-14 23:04:36.789+03:00 Exception in blockexc read loop topics="storage blockexcnetworkpeer" msg="Stream Closed!"
+WRN 2026-12-14 23:04:36.790+03:00 Detaching read loop topics="storage blockexcnetworkpeer" peer=16Uiu2...RBxMzs connId=6b204b74d36fffbcfe98fe73
+WRN 2026-12-14 23:04:42.409+03:00 Direct lookup failed topics="storage discovery" cid=zDv*Ua1zN5 err="Error finding providers for block zDvZRwzm6oUNo6j8q7dzzm1QxreRWoXtfBeeiqgb7VJPLyUa1zN5: Timeout exceeded!"
+TRC 2026-12-14 23:05:04.048+03:00 Retrieving blocks from manifest topics="storage node" manifestCid=zDv*Ua1zN5
+TRC 2026-12-14 23:05:04.048+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*Ua1zN5
+TRC 2026-12-14 23:05:04.049+03:00 Starting tree download topics="storage node" treeCid=zDz*PPcTKu totalBlocks=1
+TRC 2026-12-14 23:05:04.049+03:00 Creating store stream for manifest topics="storage node" manifestCid=zDv*Ua1zN5
+TRC 2026-12-14 23:05:39.866+03:00 Woke batch on peer availability topics="storage activedownload" start=0 count=1
+TRC 2026-12-14 23:05:39.867+03:00 Searching for new peers for topics="storage blockexcengine" cid=zDv*Ua1zN5
+TRC 2026-12-14 23:05:39.867+03:00 Requesting missing blocks topics="storage blockexcengine" treeCid=zDz*PPcTKu originalRange="(0, 1)" missing=1 ranges=1 peer=16Uiu2...RBxMzs
+TRC 2026-12-14 23:05:41.159+03:00 Received batch response topics="storage blockexcengine" treeCid=zDz*PPcTKu originalRange="(0, 1)" received=1 requested=1 peer=16Uiu2...RBxMzs
+INF 2026-12-14 23:05:41.164+03:00 Sent bytes topics="storage restapi" cid=zDv*Ua1zN5 bytes=4832

@@ -1,0 +1,38 @@
+writer peer id 16Uiu2HAm62dEni9nktUE7CNBu2AjC6Z4xYUzjvf76F4T33VvjTC3
+round 0: publish 0.004 s -> zE2PfUh7DFvfALCjqEC1USCvCf5THuoq75TeDMcosAAyf1czjWd6
+  resolve after 0 s more: 0.002 s, current True, zDvZRwzmBdt852AWvXUHBjNFhbcmFS1qjvCSSXwtmTtKSt14hWXD
+  fetch of the batch: lookup 0.003 s, download 0.11783504486083984, ok True
+round 1: publish 0.004 s -> zE2PfUh7DFvfALCjqEC1USCvCf5THuoq75TeDMcosAAyf1czjWd6
+  resolve after 0 s more: 0.002 s, current True, zDvZRwzm8vXgkfihqc9JXYGjqPCm4pagqz6LFwMFZrYG7MBUaMt7
+  fetch of the batch: lookup 0.003 s, download 4.123971939086914, ok True
+round 2: publish 0.003 s -> zE2PfUh7DFvfALCjqEC1USCvCf5THuoq75TeDMcosAAyf1czjWd6
+  resolve after 0 s more: 0.002 s, current True, zDvZRwzm1KKaupQupWzaddB4r89D9sWeauQny2hAszAz9pq3MB9D
+  fetch of the batch: lookup 0.003 s, download 4.123126983642578, ok True
+600 labels published in 2.5 s, 0 failed
+label batch-599: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-590: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-580: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-570: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-560: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-550: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-540: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-530: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-520: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-510: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-500: 0.001 s, correct False, HTTP 404 The DHT doesn't have a name record for the name
+label batch-490: 0.001 s, correct True
+label batch-480: 0.001 s, correct True
+label batch-470: 0.001 s, correct True
+label batch-460: 0.001 s, correct True
+label batch-450: 0.001 s, correct True
+label batch-440: 0.001 s, correct True
+label batch-400: 0.001 s, correct True
+label batch-350: 0.001 s, correct True
+label batch-300: 0.001 s, correct True
+label batch-250: 0.001 s, correct True
+label batch-200: 0.001 s, correct True
+label batch-150: 0.001 s, correct True
+label batch-100: 0.001 s, correct True
+label batch-50: 0.001 s, correct True
+label batch-0: 0.001 s, correct True
+after 30 s more: 11 of 11 still do not resolve

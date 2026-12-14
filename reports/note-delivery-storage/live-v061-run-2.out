@@ -1,0 +1,9 @@
+
+== 4 messages of 1208 bytes, network logos.test
+CID: 52 characters, 38 bytes (zDvZRwzmAezmPqSeTRt6CUM9WpZMNeSu3sWxTowyAFshQm3LSujK)
+upload, one object per message: 0.03 s total, 6.9 ms each, 68536 bytes on disk per message
+fetch sequential (2): 288.06 s total; 1/2 ok, per message median 107.749 s, max 107.749 s, first failure at 0
+fetch parallel x2 (2): 214.15 s total; 2/2 ok, per message median 158.517 s, max 214.136 s, first failure at None
+batch of 4832 bytes: upload 0.02 s, 91244 bytes on disk, lookup 120.24 s, download 37.12 s, ok True
+
+results-logos.test.csv
