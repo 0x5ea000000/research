@@ -3259,7 +3259,7 @@ are `f`'s univariate coefficients, ascending.
 | Items 3–4, the final polynomial `f̂_M` and the final points `r^fin ← L_{M−1}^{(2^{k_{M−1}})}` | *Transcript* 3 | `iopp/whir/prove.rs` |
 | Decision phase, checks 1–3, with `Fold` of Definition 4.14 | *Verifier* | `iopp/whir/verify.rs`, `iopp/fold.rs` |
 | Theorem 5.2, round-by-round soundness | The calculator (`pq_security::prover_b_whir`) | `crates/security` |
-| Corollary 4.11 (unique decoding), Conjecture 4.12 (Johnson bound, up to capacity) | *Regimes* | `crates/security` |
+| Corollary 4.11 (unique decoding), Conjecture 4.12 (Johnson bound, up to capacity); the Johnson bound proved by BCGM26 (ePrint 2025/2051, Theorem 9.2) | *Regimes* | `crates/security` |
 | *Complexity parameters*: `t_0` input queries over the alphabet `F^{2^{k_0}}` | *The IOPP contract* | `iopp/whir/mod.rs` (`input_leaf_arity`, `revealed_functionals`) |
 
 Where the paper leaves a choice open or the plan departs from it, B fixes it as follows;
@@ -3524,8 +3524,45 @@ refuses exactly the configurations WHIR refuses.
 - **proven-UDR:** Corollary 4.11: `δ_i < (1 − ρ_i)/2` with `ℓ = 1` and `err*(C, 2, δ) =
   2^m/(ρ·|F|)`. Proved.
 - **proven-JB:** mutual correlated agreement up to the Johnson bound is Conjecture 4.12,
-  item 1, in WHIR. Whether B's proven-JB rows rest on a later proof of it is decided
-  separately and stated here once decided.
+  item 1, in WHIR. B's proven-JB rests on its proof by Bordage, Chiesa, Guan, Manzur
+  (*BCGM26*: CCC 2026, LIPIcs 24; full version ePrint 2025/2051, revision of May 19,
+  2026), Theorem 9.2 with Lemma 9.3 and Definition 9.1. For `C = RS[F, D, k]` (degree
+  `< k`, Definition 3.8), `n = |D|`, `ρ = k/n` and an integer `m ≥ 3`, the univariate
+  powers generator `x ↦ (1, x, …, x^d)` has mutual correlated agreement (Definition
+  3.14) for `C` with error
+
+  `ε_MCA(δ) = (m + ½)^7/(3ρ^{3/2})·d·n²/|F|` for `δ ≤ 1 − (1 + 1/(2m))·√ρ`,
+
+  over any field and any domain `D ⊆ F`. WHIR's generator `Gen(2; α) = (1, α)` is the
+  case `d = 1`, so for fold `(i, s)`, `C^{(i,s)}_RS = RS[F, L_i^{(2^s)}, m_i − s]` with
+  `n = |L_i|/2^s` and `ρ = ρ_i = 2^{m_i}/|L_i|` for every `s`:
+
+  `err*(C^{(i,s)}_RS, 2, δ_i) = (m'_i + ½)^7/(3ρ_i^{3/2})·(|L_i|/2^s)²/|F|`,
+  `δ_i = 1 − (1 + 1/(2m'_i))·√ρ_i`,
+
+  `m'_i ∈ [3, 1000]` the round's multiplicity (`m'_0` the STARK's, as §12.8's `m_0`). The
+  error holds at `δ = 1 − (1 + 1/(2m))·√ρ` itself, so Theorem 5.2's requirement `δ_i < 1
+  − B*` is met with any `B*` in `((1 + 1/(2m'_i))·√ρ_i, 1)`. The list sizes `ℓ_{i,s}` at
+  `δ_i` are §12.8's Johnson list size `m'_i/ρ_i` (ePrint 2024/390, Theorem 3.4, at `η =
+  √ρ_i/(2m'_i)`), the same for every `s` of a round as the rate is. The STARK-level terms
+  are §12.8's (BCIKS20 on Goldilocks, DKT26 on KoalaBear). Proved and peer-reviewed.
+
+  Next to every proven-JB figure the calculator reports the level with Ben-Sasson,
+  Carmon, Haböck, Kopparty, Saraf (*BCHKS25*: ePrint 2025/2055, revision of November 6,
+  2025; ECCC TR25-169), Theorem 4.6, in place of BCGM26 for WHIR's folds, labelled
+  "preprint, proof sketched" (its proof is a sketch that defers to an unpublished
+  analysis), as the BCIKS20 level is shown next to DKT26's on KoalaBear. For
+  `RS_k[F, D, k]` of dimension `k + 1`, `ρ = k/n` and `γ ∈ (0, 1 − √ρ)`, the exceptional
+  set of `u_0 + z·u_1 + … + z^M·u_M` has
+
+  `|E| ≤ M·[(2(μ + ½)^5 + 3(μ + ½)·γρ)/(3ρ^{3/2})·n + (μ + ½)/√ρ]`,
+  `μ = max(⌈√ρ/(1 − √ρ − γ)⌉, 3)`,
+
+  so with `M = 1`, `k = 2^{m_i − s} − 1` (its `ρ` is `(2^{m_i−s} − 1)/n`, below `ρ_i`:
+  the bound grows as `ρ` falls, so the nominal rate would understate it), `n = |L_i|/2^s`
+  and `γ = δ_i`: `err*(C^{(i,s)}_RS, 2, δ_i) = |E|/|F|`. Radii and list sizes are
+  BCGM26's. For example, `|L_i| = 2^{21}`, `ρ_i = 2^{−4}`, `s = 1`, `m'_i = 3`: BCGM26
+  gives `err* = 2^{57.1}/|F|`, BCHKS25 (`μ = 6`) `2^{38.9}/|F|`.
 - **conjectured:** a random-words analogue of Theorem 5.2, derived as STIR's is (§12.8,
   `pq_security::prover_b_stir`). Not a proof.
 - **baseline:** STIR's baseline rule: rate 1/8, every query count 38, one out-of-domain
