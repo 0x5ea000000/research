@@ -83,6 +83,7 @@ pub use field::BExt;
 pub use iopp::Iopp;
 pub use iopp::fri::{Fri, FriParams};
 pub use iopp::stir::{Stir, StirParams};
+pub use iopp::whir::{Whir, WhirParams};
 pub use mat::Mat;
 pub use shape::ProofShape;
 pub use stark::{BParams, PowSites, Prepared, ProveError, VerifyError};

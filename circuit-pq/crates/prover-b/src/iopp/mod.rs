@@ -1,6 +1,6 @@
 //! The low-degree test of the DEEP polynomial (spec §12.6, *The IOPP
-//! contract*): each candidate of prover B (§12.7 FRI, §12.8 STIR) is one
-//! [`Iopp`].
+//! contract*): each candidate of prover B (§12.7 FRI, §12.8 STIR, §12.9
+//! WHIR) is one [`Iopp`].
 //!
 //! The STARK layer hands the IOPP the DEEP polynomial `f` as its values on
 //! the LDE coset `K = s·⟨ω⟩` (`s` = [`crate::ntt::default_shift`]), in the
@@ -25,6 +25,7 @@ use crate::{Candidate, ConfigError, Transcript};
 pub mod fold;
 pub mod fri;
 pub mod stir;
+pub mod whir;
 
 /// The verifier's input callback: `f` at the points of the positions given
 /// (`a` values per position, in leaf order), from the input openings.
