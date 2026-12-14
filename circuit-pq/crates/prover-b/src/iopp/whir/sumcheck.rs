@@ -20,17 +20,38 @@ use p3_field::Field;
 use super::weight::Weight;
 
 /// `f̂(b)` for every `b ∈ {0, 1}^m` from `f̂`'s `2^m` coefficients (index
-/// `e` with bit `l − 1` for `X_l`): `f̂(b) = Σ_{e ⊆ b} c_e`.
+/// `e` with bit `l − 1` for `X_l`): `f̂(b) = Σ_{e ⊆ b} c_e`, one variable
+/// after the other, each level's blocks (or, when they are few, each
+/// block's halves) in parallel with the `parallel` feature.
 pub fn hypercube_evals<EF: Field>(coeffs: &[EF]) -> Vec<EF> {
+    let add = |chunk: &mut [EF]| {
+        let half = chunk.len() / 2;
+        let (lo, hi) = chunk.split_at_mut(half);
+        for (h, &l) in hi.iter_mut().zip(lo.iter()) {
+            *h += l;
+        }
+    };
     let mut v = coeffs.to_vec();
     let mut half = 1;
     while half < v.len() {
-        for chunk in v.chunks_mut(2 * half) {
-            let (lo, hi) = chunk.split_at_mut(half);
-            for (h, &l) in hi.iter_mut().zip(lo.iter()) {
-                *h += l;
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            // Enough blocks to share out, or the halves of few large ones.
+            const MIN_BLOCKS: usize = 64;
+            if v.len() / (2 * half) >= MIN_BLOCKS {
+                v.par_chunks_mut(2 * half).for_each(add);
+            } else {
+                for chunk in v.chunks_mut(2 * half) {
+                    let (lo, hi) = chunk.split_at_mut(half);
+                    hi.par_iter_mut()
+                        .zip(lo.par_iter())
+                        .for_each(|(h, &l)| *h += l);
+                }
             }
         }
+        #[cfg(not(feature = "parallel"))]
+        v.chunks_mut(2 * half).for_each(add);
         half *= 2;
     }
     v
