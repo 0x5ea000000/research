@@ -15,8 +15,8 @@
 //! - `whir_conjectured_and_udr_have_no_ood_term`, `whir_kb_jb_reports_both`:
 //!   the regime rules.
 //! - `whir_refusals_agree_with_prover`, `whir_zk_budget_agrees_with_prover`:
-//!   the calculator refuses what the prover refuses (WHIR's `t_{i−1} + s <
-//!   2^{m_i}` only in the rounds that commit), and derives its sizes.
+//!   the calculator refuses what the prover refuses (and accepts `t_{i−1} +
+//!   s ≥ 2^{m_i}` in every round, as WHIR does), and derives its sizes.
 //! - `a_and_existing_b_figures_unchanged`: prover A's, B-FRI's and B-STIR's
 //!   figures, pinned before WHIR was added.
 //! - `whir_tuner_meets_128` (release): the parameter search on the main
@@ -570,7 +570,9 @@ fn same_dims(inst: &Instance, b: &BParams, p: &WhirParams, ext: Extension, shape
 
 /// The refusal grid of one suite and extension on the gate circuit
 /// (`log2 T = 9`): every WHIR check, the STARK layer's checks, the budget.
-fn refusal_grid<S, EF>(seen: &mut [usize; 4]) -> usize
+/// `over` counts the accepted configurations with `t_{i−1} + s ≥ 2^{m_i}`
+/// in a round that commits.
+fn refusal_grid<S, EF>(seen: &mut [usize; 4], over: &mut usize) -> usize
 where
     S: AirSuite,
     S::F: TwoAdicField + Ord,
@@ -584,7 +586,8 @@ where
     let two_adicity = S::F::TWO_ADICITY;
     let mut cases: Vec<(String, BParams, WhirParams)> = Vec::new();
     // The configuration grid: folds, final lengths, samples, queries, with
-    // and without fitting the counts to t_{i−1} + s < 2^{m_i}.
+    // and without fitting the counts to t_{i−1} + s < 2^{m_i} (WHIR accepts
+    // both).
     for k0 in [1, 2, 4] {
         for k in [1, 2, 3, 4] {
             for lfl in [0, 1, 3, ld - k0] {
@@ -775,7 +778,7 @@ where
             ("over the budget", b, p)
         },
     ];
-    // The final count is unbounded by 2^{m_i}: t_{M−1} + s ≥ 2^{m_{M−1}}.
+    // No count is bounded by 2^{m_i}: t_{M−1} + s ≥ 2^{m_{M−1}} too.
     let last_m = whir::rounds(ld + 2, ld, &base)[m - 1].log_degree;
     named.push((
         "t_{M−1} + s above 2^{m_{M−1}}",
@@ -805,27 +808,38 @@ where
             same_dims(&inst, b, p, ext, &shape);
         }
         seen[want as usize] += 1;
+        if want == Verdict::Accepted {
+            let r = whir::rounds(ld + b.log_blowup, ld, p);
+            *over += usize::from(
+                (1..r.len())
+                    .any(|i| p.round_queries[i - 1] + p.ood_samples >= 1 << r[i].log_degree),
+            );
+        }
     }
     cases.len()
 }
 
 #[test]
 fn whir_refusals_agree_with_prover() {
-    let mut seen = [0usize; 4];
+    let (mut seen, mut over) = ([0usize; 4], 0);
     let mut n = 0;
-    n += refusal_grid::<GlP2, Gl3>(&mut seen);
-    n += refusal_grid::<GlP2, Gl5>(&mut seen);
-    n += refusal_grid::<GlRpo, Gl3>(&mut seen);
-    n += refusal_grid::<GlRpo, Gl5>(&mut seen);
-    n += refusal_grid::<KbP2, Kb5>(&mut seen);
-    n += refusal_grid::<KbP2, Kb8>(&mut seen);
-    n += refusal_grid::<KbRpo, Kb5>(&mut seen);
-    n += refusal_grid::<KbRpo, Kb8>(&mut seen);
-    println!("{n} configurations: {seen:?} (accepted, budget, salt, other)");
+    n += refusal_grid::<GlP2, Gl3>(&mut seen, &mut over);
+    n += refusal_grid::<GlP2, Gl5>(&mut seen, &mut over);
+    n += refusal_grid::<GlRpo, Gl3>(&mut seen, &mut over);
+    n += refusal_grid::<GlRpo, Gl5>(&mut seen, &mut over);
+    n += refusal_grid::<KbP2, Kb5>(&mut seen, &mut over);
+    n += refusal_grid::<KbP2, Kb8>(&mut seen, &mut over);
+    n += refusal_grid::<KbRpo, Kb5>(&mut seen, &mut over);
+    n += refusal_grid::<KbRpo, Kb8>(&mut seen, &mut over);
+    println!(
+        "{n} configurations: {seen:?} (accepted, budget, salt, other), {over} accepted with \
+         t_(i-1) + s at or above 2^(m_i)"
+    );
     assert!(n >= 1000, "{n} configurations");
     assert!(seen[Verdict::Accepted as usize] >= 200, "{seen:?}");
-    assert!(seen[Verdict::Other as usize] >= 200, "{seen:?}");
+    assert!(seen[Verdict::Other as usize] >= 150, "{seen:?}");
     assert!(seen[Verdict::Budget as usize] >= 16, "{seen:?}");
+    assert!(over >= 100, "{over} accepted with t_(i-1) + s ≥ 2^(m_i)");
 }
 
 /// 25 configurations around the leakage budget `2·(k + t_0·2^{k_0}) ≤ |H|`

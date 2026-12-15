@@ -170,11 +170,6 @@ pub fn domain<F: TwoAdicField>(log_lde: usize, i: usize, rounds: &[RoundDims]) -
     Coset::new(log_lde - i, shift)
 }
 
-/// `x < 2^log`, without overflow.
-fn below_pow2(x: usize, log: usize) -> bool {
-    log >= usize::BITS as usize || x < 1 << log
-}
-
 /// `2^log`, `None` if it does not fit.
 fn pow2(log: usize) -> Option<usize> {
     u32::try_from(log).ok().and_then(|l| 1usize.checked_shl(l))
@@ -185,9 +180,11 @@ fn pow2(log: usize) -> Option<usize> {
 /// points, in this order: `k_0 ≥ 1`; `k ≥ 1`; `k ≤ log_degree`;
 /// `log_final_len ≤ log_degree`; `k_0 + log_final_len ≤ log_degree` (the
 /// first fold fits); `log_lde = log_degree + log_blowup` and `log_lde >
-/// log_degree`; `1 ≤ s ≤ 2^24`; `M` query counts, each in `1..=2^24`; `t_0
-/// = num_queries`; and `t_{i−1} + s < d_i` in every round `i = 1, …, M −
-/// 1`. The checks that depend on the field are [`check_for`]'s.
+/// log_degree`; `1 ≤ s ≤ 2^24`; `M` query counts, each in `1..=2^24`; and
+/// `t_0 = num_queries`. No bound ties `t_{i−1} + s` to `2^{m_i}`: WHIR
+/// divides by no vanishing polynomial (STIR's §12.8 rule is for its
+/// quotient), so a round may carry more constraints than `f̂_i` has
+/// coefficients. The checks that depend on the field are [`check_for`]'s.
 ///
 /// # Errors
 ///
@@ -267,14 +264,6 @@ pub fn check(
         return Err(ConfigError::Iopp(
             "WHIR's t_0 must equal num_queries, the input trees' opening bound",
         ));
-    }
-    for i in 1..m {
-        // t, s ≤ 2^24: no overflow.
-        if !below_pow2(t[i - 1] + p.ood_samples, rounds[i].log_degree) {
-            return Err(ConfigError::Iopp(
-                "WHIR needs t_{i-1} + s below d_i in every round",
-            ));
-        }
     }
     Ok(())
 }

@@ -26,9 +26,8 @@
 //!   ([`crate::rows_b::frontier`]);
 //! - **model check** ([`model_check_rows`]): shapes the top ranks never
 //!   reach (later folds of one or two variables, final lengths 8 to 16, caps
-//!   3 and 4, every first fold), proven only to check the size model there.
-//!   WHIR needs `t_{i−1} + s < 2^{m_i}` in every committing round, so the
-//!   blowup of 32 keeps the query counts low enough for these finals.
+//!   3 and 4, every first fold), proven only to check the size model there,
+//!   at a blowup of 32, which keeps every round's query count small.
 
 use core::ops::RangeInclusive;
 
@@ -65,8 +64,8 @@ pub const WHIR_BASELINE_COMMIT_POW: usize = 16;
 /// final lengths 8 to 16, caps 3 and 4, one per first fold at least.
 pub const WHIR_MODEL_CHECK_SHAPES: [(usize, usize, usize, usize); 4] =
     [(1, 1, 4, 3), (2, 1, 4, 4), (3, 2, 4, 3), (4, 2, 3, 4)];
-/// The model check's blowup (as `log2`): 32, so that every committing
-/// round's queries stay below `2^{m_i}` at final lengths of 8 and 16.
+/// The model check's blowup (as `log2`): 32, which keeps every round's
+/// query count small at final lengths of 8 and 16.
 pub const WHIR_MODEL_CHECK_LOG_BLOWUP: usize = 5;
 /// The calibration's rows ([`calibration_keys`]).
 pub const CALIBRATION_ROWS: usize = 24;

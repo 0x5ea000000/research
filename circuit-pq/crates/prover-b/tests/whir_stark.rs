@@ -19,7 +19,13 @@
 //!   hash smoke circuit per suite: a change of WHIR's proof bytes fails
 //!   here;
 //! - `whir_malformed_proofs_rejected`: truncation, a trailing byte, a
-//!   flipped bit anywhere: `Err`, never a panic.
+//!   flipped bit anywhere: `Err`, never a panic;
+//! - `whir_proves_with_more_constraints_than_coefficients`: PoL on gl-rpo
+//!   GL³ and kb-rpo KB⁵ at the configuration the calculator tunes for the
+//!   benchmark's proven-UDR row at blowup 2 (main shape), whose round 2
+//!   carries `t_1 + s` = 274 and 272 constraints on `2^{m_2} = 128`
+//!   coefficients: it proves and verifies, and a changed public value is
+//!   rejected (the grinding lowered in debug builds).
 
 mod common;
 
@@ -33,7 +39,7 @@ use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::merkle::MultiOpening;
 use pq_prover_b::stark::{BParams, Prepared, VerifyError};
 use pq_prover_b::statements::{BPol, BPoq, BTransfer};
-use pq_prover_b::{Batching, Fri, ProofShape, Stir};
+use pq_prover_b::{Batching, Fri, PowSites, ProofShape, Stir};
 
 const BATCHINGS: [Batching; 2] = [Batching::Powers, Batching::Independent];
 
@@ -431,6 +437,71 @@ where
         p[i] ^= 0x04;
         assert!(verify(&p).is_err(), "{}: flip at {i} accepted", S::NAME);
     }
+}
+
+/// PoL at `t_0 = t_1 = t` and `t_2 = t_final` on the main shape (first
+/// fold 2, later folds 16, final length 64), blowup 2, one out-of-domain
+/// sample, the root as the cap, `salt_elems` salt elements and 16 bits of
+/// commit and query grinding (2 in debug builds): with `log2 T = 12`, round
+/// 2 has `m_2 = 7`, and `t + 1 > 2^7`.
+fn more_constraints_than_coefficients<S: AirSuite, EF: BExt<S::F>>(
+    t: usize,
+    t_final: usize,
+    salt_elems: usize,
+) where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = common::statements::<S>().into_iter().nth(1).expect("PoL");
+    let log_degree = log_degree_of(&(inst.circuit)());
+    assert_eq!(log_degree, 12, "{}: PoL's tested degree", S::NAME);
+    let grinding = if cfg!(debug_assertions) { 2 } else { 16 };
+    let b = BParams {
+        log_blowup: 1,
+        num_queries: t,
+        pow: PowSites {
+            lookup: 0,
+            ood: 0,
+            batch: 0,
+            commit: grinding,
+            query: grinding,
+        },
+        batching: Batching::Independent,
+        cap_height: 0,
+        salt_elems,
+    };
+    let p = WhirParams {
+        log_first_folding: 1,
+        log_folding: 4,
+        log_final_len: 6,
+        ood_samples: 1,
+        round_queries: vec![t, t, t_final],
+    };
+    let rounds = pq_prover_b::iopp::whir::rounds(log_degree + 1, log_degree, &p);
+    assert_eq!(rounds.len(), 3);
+    assert_eq!(rounds[2].log_degree, 7);
+    assert!(t + p.ood_samples > 1 << rounds[2].log_degree);
+    let prepared = prepare::<S, EF>(&inst, b, p.clone());
+    let bytes = inst.byte_inputs();
+    let proof = prepared
+        .prove(&inst.publics, &inst.witness, &bytes)
+        .unwrap_or_else(|e| panic!("{} {p:?}: {e}", S::NAME));
+    prepared
+        .verify(&inst.publics, &bytes, &proof)
+        .unwrap_or_else(|e| panic!("{} {p:?}: {e}", S::NAME));
+    let mut changed = inst.publics.clone();
+    changed[0] += S::F::ONE;
+    assert!(
+        prepared.verify(&changed, &bytes, &proof).is_err(),
+        "{}: a changed public value",
+        S::NAME
+    );
+    println!("{} {p:?}: {} bytes", S::NAME, proof.len());
+}
+
+#[test]
+fn whir_proves_with_more_constraints_than_coefficients() {
+    more_constraints_than_coefficients::<GlRpo, Gl3>(273, 124, 3);
+    more_constraints_than_coefficients::<KbRpo, Kb5>(271, 123, 5);
 }
 
 macro_rules! suite {
