@@ -39,7 +39,7 @@ use crate::rows_b::{self, BATCHINGS, BFriCell, BInstances, BRow, Shape, main_spe
 use crate::spec::{Prover, Section, Spec, Statement, SuiteExt};
 
 /// The CSV of the WHIR matrix (in `docs/benchmarks`).
-pub const WHIR_CSV_STEM: &str = "2026-12-14-prover-b-whir";
+pub const WHIR_CSV_STEM: &str = "2026-12-15-prover-b-whir";
 /// The main shape's first fold, as `k_0` (variables, `log2` of the input
 /// leaves' rows).
 pub const WHIR_FIRST_MAIN: usize = 1;
