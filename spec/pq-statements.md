@@ -3262,8 +3262,8 @@ are `f`'s univariate coefficients, ascending.
 | Corollary 4.11 (unique decoding), Conjecture 4.12 (Johnson bound, up to capacity); the Johnson bound proved by BCGM26 (ePrint 2025/2051, Theorem 9.2) | *Regimes* | `crates/security` |
 | *Complexity parameters*: `t_0` input queries over the alphabet `F^{2^{k_0}}` | *The IOPP contract* | `iopp/whir/mod.rs` (`input_leaf_arity`, `revealed_functionals`) |
 
-Where the paper leaves a choice open or the plan departs from it, B fixes it as follows;
-each choice is restated in its paragraph below.
+Where the paper leaves a choice open or B departs from it, B fixes it as follows; each
+choice is restated in its paragraph below.
 
 - **No constraint.** B tests `RS[EF, K, m] = CRS[EF, K, m, 0, 0]` (Definition 4.5): the
   initial sumcheck sends nothing (*Round 0*).
@@ -3297,9 +3297,14 @@ each choice is restated in its paragraph below.
   sites (*Grinding sites*, below).
 - **The final check** evaluates the weight on the hypercube directly (decision phase,
   check 3c): `2^{log_final_len}` points.
-- **`t_{i−1} + s < 2^{m_i}`** in every round `i = 1, …, M − 1`, a refusal WHIR does not
-  need (it has no quotient); B keeps STIR's bound (§12.8) so that small instances are
-  refused alike by both candidates.
+- **No bound on `t_{i−1} + s`.** STIR refuses `t_{i−1} + s ≥ d_i` (§12.8) because it
+  divides by the vanishing polynomial of its answer set, which Lemma 4.4 needs of
+  degree below `d_i`. WHIR has no quotient: each out-of-domain and shift point is one
+  more term of the weight (item 2e), a constraint of the sumcheck, and neither
+  Construction 5.1 nor Theorem 5.2 ties `t_{i−1} + s` to `2^{m_i}`. B follows the paper
+  and refuses no such configuration: a round may carry more constraints than `f̂_i` has
+  coefficients, repeated shift points included (*Out-of-domain samples*, item 4: the
+  shift term's degree in `γ_i` is `s + t_{i−1}` whatever `2^{m_i}`).
 
 **Parameters** (`iopp_params`, §12.2, in this order):
 
@@ -3508,12 +3513,13 @@ polynomial, a virtual oracle over the STARK's trees, is not; B does not use it.
 - `1 ≤ s ≤ 2^24`;
 - the list holds `M` counts `t_0, …, t_{M−1}`, each in `1..=2^24`, far below `p`
   (§12.2), and `t_0 = num_queries`;
-- for every iteration `i = 1, …, M − 1`, `t_{i−1} + s < 2^{m_i}`;
 - the domains within the two-adicity of `F`, and on KoalaBear every tree's query
   indices, the input trees' and the round trees', of at most 24 bits (§12.6; since
   KoalaBear's two-adicity is 24, the second follows from the first).
 
-The proof-of-work cap, the salt rule, the leakage budget and `|K|`'s two-adicity are
+Unlike STIR (§12.8), WHIR refuses no configuration for `t_{i−1} + s ≥ 2^{m_i}`: it
+divides by no vanishing polynomial (*No bound on `t_{i−1} + s`*, above). The
+proof-of-work cap, the salt rule, the leakage budget and `|K|`'s two-adicity are
 §12.6's. `pq_prover_b::iopp::whir::check` makes the field-free checks and
 `pq_prover_b::iopp::whir::check_for` adds the field's; the calculator calls them, so it
 refuses exactly the configurations WHIR refuses.
