@@ -6,7 +6,8 @@
 //! - every `L_i` (`i ≥ 1`) is disjoint from `L_{i−1}^{2^{k_{i−1}}}`, by
 //!   enumeration on Goldilocks and KoalaBear;
 //! - `check` refuses each broken rule with `Err`, never a panic, and
-//!   accepts the configuration one step inside each limit;
+//!   accepts the configuration one step inside each limit; it accepts
+//!   `t_{i−1} + s ≥ d_i`, which WHIR, unlike STIR, does not refuse;
 //! - `input_leaf_arity = 2^{k_0}`, `revealed_functionals = t_0·2^{k_0}`,
 //!   and the round trees have `|L_i|/2^{k_i}` leaves, `i = 1, …, M − 1`;
 //! - the configuration elements are `[k_0, k, log_final_len, s, t_0, …,
@@ -197,21 +198,32 @@ fn whir_configuration_refused() {
         lde,
     );
     refused(&b, &params(1, 4, 6, usize::MAX, vec![20, 20, 20]), ld, lde);
-    // t_{i−1} + s reaching d_i: round 2 has d_2 = 2^8.
-    refused(&b, &params(1, 4, 6, 1, vec![20, 255, 20]), ld, lde);
+    // t_{i−1} + s at or above d_i is accepted: WHIR has no quotient (STIR's
+    // rule, §12.8), so a round may carry more constraints than f̂_i has
+    // coefficients. Round 2 has d_2 = 2^8: t_1 + s at d_2 − 1, d_2 and far
+    // above, through t_1 and through s.
+    for (s, t1) in [(1, 254), (1, 255), (1, 4096), (236, 20), (4096, 20)] {
+        assert_eq!(
+            whir::check(&b, &params(1, 4, 6, s, vec![20, t1, 20]), ld, lde),
+            Ok(()),
+            "s = {s}, t_1 = {t1}"
+        );
+    }
+    // Both counts at their 2^24 limit.
     assert_eq!(
-        whir::check(&b, &params(1, 4, 6, 1, vec![20, 254, 20]), ld, lde),
+        whir::check(
+            &b,
+            &params(1, 4, 6, MAX_QUERIES, vec![20, MAX_QUERIES, 20]),
+            ld,
+            lde
+        ),
         Ok(())
     );
-    refused(&b, &params(1, 4, 6, 236, vec![20, 20, 20]), ld, lde);
-    assert_eq!(
-        whir::check(&b, &params(1, 4, 6, 235, vec![20, 20, 20]), ld, lde),
-        Ok(())
-    );
-    // A small instance: log_degree 6, folds 1, 4, 1 (M = 3), d_2 = 2.
+    // A small instance: log_degree 6, folds 1, 4, 1 (M = 3), d_2 = 2, so
+    // t_1 + s = 2 = d_2.
     let small = params(1, 4, 0, 1, vec![1, 1, 1]);
     assert_eq!(whir::rounds(9, 6, &small).len(), 3);
-    refused(&bparams(3, 1), &small, 6, 9);
+    assert_eq!(whir::check(&bparams(3, 1), &small, 6, 9), Ok(()));
     // An LDE size that disagrees with the blowup; a blowup of 1.
     refused(&b, &ok, ld, lde + 1);
     refused(&bparams(0, 20), &ok, ld, ld);
@@ -272,7 +284,7 @@ fn whir_contract_values() {
             assert_eq!(l, 1 << (r.log_domain - r.log_fold), "{p:?}, tree {i}");
         }
     }
-    // The plan's main shape at log_degree 13, blowup 16.
+    // The main shape at log_degree 13, blowup 16.
     let p = params(1, 4, 6, 1, vec![20, 20, 20]);
     assert_eq!(whir::tree_leaves(&b, &p, 13), vec![1 << 12, 1 << 13]);
     // Saturating: a first fold that does not fit.

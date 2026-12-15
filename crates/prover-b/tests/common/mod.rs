@@ -317,7 +317,8 @@ pub fn stir_fit_first(
 /// `s = max(1, min(ood_samples, 2^{m_min} − 2))` out-of-domain samples
 /// (`m_min` the smallest `m_i`, `1 ≤ i ≤ M − 1`) and `t_{i−1} = min(t,
 /// 2^{m_i} − 1 − s)` shift queries in each iteration, so that `t_{i−1} + s <
-/// 2^{m_i}`, and `t_{M−1} = t` final queries. Sets `b.num_queries` to
+/// 2^{m_i}` (fewer constraints than coefficients, which §12.9 does not
+/// require), and `t_{M−1} = t` final queries. Sets `b.num_queries` to
 /// `t_0`. The schedule may still be one §12.9 refuses (the first fold does
 /// not fit, a domain too small).
 pub fn whir_fit(

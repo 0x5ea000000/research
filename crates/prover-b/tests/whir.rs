@@ -20,6 +20,13 @@
 //!   by one), at iteration 1 and at the last iteration, each continuing the
 //!   transcript consistently, is rejected; the same prover without a cheat
 //!   makes the honest proof;
+//! - `whir_accepts_more_constraints_than_coefficients`: schedules whose
+//!   rounds carry `t_{i−1} + s ≥ 2^{m_i}` constraints (more than `f̂_i` has
+//!   coefficients, which §12.9 does not refuse: WHIR has no quotient), in
+//!   the first round, the last or every late one, on GL³ and KB⁵: the
+//!   honest proof verifies; a wrong out-of-domain reply, a wrong sumcheck
+//!   value or a wrong committed word at such a round, a wrong final
+//!   coefficient, a word of degree `T` and a word 10 % away are rejected;
 //! - `whir_repeated_indices_verify`: shift and final indices that repeat
 //!   (read from the transcript log) verify, each repeat with its own power
 //!   of `γ_i`;
@@ -424,6 +431,119 @@ where
         S::NAME
     );
     assert!(finals > 0, "{}: no repeated final index", S::NAME);
+}
+
+/// Schedules at `T = 2^10` with `t_{i−1} + s ≥ 2^{m_i}` in some round `i`
+/// (`k_0`, `k`, `log_final_len`, `s`, `t_0, …, t_{M−1}`): folds 1, 4, 4
+/// with 41 constraints on round 2's 32 coefficients; folds 2, 4, 4 with 27
+/// on 16; folds 4, 3, 3 with 82 on round 1's 64 and 14 on round 2's 8 (80
+/// input queries among 128 leaves, so repeats); ten folds of one variable
+/// with 9 constraints on 8, 4 and 2 coefficients in the last three rounds.
+fn over_shapes() -> Vec<(usize, usize, usize, usize, Vec<usize>)> {
+    vec![
+        (1, 4, 1, 1, vec![16, 40, 16]),
+        (2, 4, 0, 3, vec![16, 24, 16]),
+        (4, 3, 0, 2, vec![80, 12, 16]),
+        (1, 1, 0, 1, vec![8; 10]),
+    ]
+}
+
+fn accepts_more_constraints_than_coefficients<S: Suite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let mut rng = StdRng::seed_from_u64(10);
+    for (first, log_folding, log_final_len, s, t) in over_shapes() {
+        let mut b = whir_bparams::<S>();
+        b.num_queries = t[0];
+        let p = WhirParams {
+            log_first_folding: first,
+            log_folding,
+            log_final_len,
+            ood_samples: s,
+            round_queries: t,
+        };
+        let log_lde = LOG_DEGREE + b.log_blowup;
+        let rounds = whir::rounds(log_lde, LOG_DEGREE, &p);
+        assert_eq!(rounds.len(), p.round_queries.len(), "{p:?}");
+        // The rounds with more constraints than coefficients.
+        let over: Vec<usize> = (1..rounds.len())
+            .filter(|&i| p.round_queries[i - 1] + s >= 1 << rounds[i].log_degree)
+            .collect();
+        assert!(!over.is_empty(), "{p:?}");
+        whir::check_for::<S::F>(&b, &p, LOG_DEGREE, log_lde)
+            .unwrap_or_else(|e| panic!("{} {p:?}: {e}", S::NAME));
+
+        let word = low_degree_word::<S, EF>(&mut rng, LOG_DEGREE, log_lde);
+        prove_and_verify::<S, EF>(&b, &p, &word)
+            .unwrap_or_else(|e| panic!("{} {p:?}: the honest proof: {e}", S::NAME));
+        let honest = prove::<S, EF>(&b, &p, &word, None).0;
+
+        let mut cheats = vec![WhirCheat {
+            final_offset: true,
+            ..WhirCheat::default()
+        }];
+        for &i in &over {
+            cheats.push(WhirCheat {
+                ood_offset: Some((i, 0)),
+                ..WhirCheat::default()
+            });
+            cheats.push(WhirCheat {
+                ood_offset: Some((i, s - 1)),
+                ..WhirCheat::default()
+            });
+            for l in [0, rounds[i].log_fold - 1] {
+                cheats.push(WhirCheat {
+                    sumcheck_offset: Some((i, l)),
+                    ..WhirCheat::default()
+                });
+            }
+            cheats.push(WhirCheat {
+                word_offset: Some(i),
+                ..WhirCheat::default()
+            });
+        }
+        for cheat in cheats {
+            let (proof, _, _) = prove::<S, EF>(&b, &p, &word, Some(&cheat));
+            assert!(proof != honest, "{cheat:?} changes the proof");
+            let (r, _, _) = verify::<S, EF>(&b, &p, &proof, &word);
+            assert!(
+                r.as_ref().is_err_and(|e| FAR.contains(e)),
+                "{} {p:?}: {cheat:?}: {r:?}",
+                S::NAME
+            );
+        }
+
+        // A word of degree T, and a low-degree word with 10 % of its points
+        // replaced.
+        let mut coeffs: Vec<EF> = (0..=1 << LOG_DEGREE)
+            .map(|_| random_ext::<S::F, EF>(&mut rng))
+            .collect();
+        coeffs[1 << LOG_DEGREE] = EF::ONE;
+        let high = codeword::<S, EF>(&coeffs, log_lde);
+        let mut far = low_degree_word::<S, EF>(&mut rng, LOG_DEGREE, log_lde);
+        let n = far.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        for i in 0..n / 10 {
+            let j = rng.random_range(i..n);
+            order.swap(i, j);
+            far[order[i]] = random_ext::<S::F, EF>(&mut rng);
+        }
+        for (what, w) in [("degree T", &high), ("10 % away", &far)] {
+            let r = prove_and_verify::<S, EF>(&b, &p, w);
+            assert!(
+                r.as_ref().is_err_and(|e| FAR.contains(e)),
+                "{} {p:?}: a word of {what}: {r:?}",
+                S::NAME
+            );
+        }
+    }
+}
+
+#[test]
+fn whir_accepts_more_constraints_than_coefficients() {
+    accepts_more_constraints_than_coefficients::<GlP2, Gl3>();
+    accepts_more_constraints_than_coefficients::<KbP2, Kb5>();
 }
 
 macro_rules! alone {

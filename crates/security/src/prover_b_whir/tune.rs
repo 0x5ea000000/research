@@ -95,8 +95,8 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// The fewest shift queries of round `i` reaching the target, with
-    /// `t_{i−1} + s < 2^{m_i}`.
+    /// The fewest shift queries of round `i` reaching the target, at most
+    /// `2^24` (WHIR bounds `t_{i−1} + s` by nothing else).
     fn shift_queries(
         &self,
         i: usize,
@@ -109,11 +109,9 @@ impl Search<'_> {
             return None;
         }
         let f = &self.c.folds;
-        let d = 1usize.checked_shl(f.rounds[i].log_degree as u32)?;
-        let most = MAX_QUERIES.min(d.checked_sub(s + 1)?);
         let bits = |a, t| f.shift_bits(self.regime, i, a, t, s, m, credit);
         let mut t = queries_alone(alpha, self.required - credit);
-        while t <= most {
+        while t <= MAX_QUERIES {
             if bits(alpha, t) >= self.required {
                 return Some(t);
             }
@@ -145,13 +143,7 @@ impl Search<'_> {
         let mut t = Vec::with_capacity(f.m());
         for i in 1..f.m() {
             let next = self.required - if i + 1 < f.m() { cc } else { cq };
-            let no_t = || {
-                format!(
-                    "round {i}: no t_{} with t_{} + s < 2^m_{i} reaches the target (s = {s})",
-                    i - 1,
-                    i - 1
-                )
-            };
+            let no_t = || format!("round {i}: no t_{} reaches the target (s = {s})", i - 1);
             let no_ood = || format!("round {i}: the out-of-domain term with s = {s} is short");
             let no_fold = || {
                 format!("round {i}: {WHIR_FOLD_LABEL} needs more than {commit} bits of grinding")
@@ -277,13 +269,8 @@ impl Search<'_> {
     /// The smallest `s ≥ 1` with a pass, at the commit grinding with the
     /// fewest queries, then the least.
     fn run(&self) -> Result<(usize, Found), String> {
-        let d_min = self.c.folds.rounds[1..].iter().map(|r| r.log_degree).min();
         let (mut first, mut last) = (None, None);
         for s in 1..=MAX_OOD_SAMPLES {
-            // t_{i−1} ≥ 1 and t_{i−1} + s < 2^{m_i}.
-            if d_min.is_some_and(|d| 1usize.checked_shl(d as u32).is_some_and(|d| s + 1 >= d)) {
-                break;
-            }
             let mut best: Option<Found> = None;
             for commit in (0..=self.cap).rev() {
                 match self.pass(s, commit) {
