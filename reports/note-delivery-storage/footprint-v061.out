@@ -1,0 +1,6 @@
+idle 60 s, nothing stored: wall 60.00 s, CPU writer 0.00 s, reader 0.01 s, peak memory writer 23 MB, reader 23 MB
+upload of 300 MiB: wall 1.83 s, CPU writer 1.82 s, reader 0.00 s, peak memory writer 24 MB, reader 23 MB
+fetch of 300 MiB: wall 28.15 s, CPU writer 2.82 s, reader 4.82 s, peak memory writer 31 MB, reader 29 MB
+upload of 400 messages: wall 0.68 s, CPU writer 0.52 s, reader 0.08 s, peak memory writer 30 MB, reader 29 MB
+fetch of 10 messages: wall 36.28 s, CPU writer 0.05 s, reader 0.10 s, peak memory writer 30 MB, reader 29 MB
+idle 60 s, 401 objects stored: wall 59.99 s, CPU writer 0.00 s, reader 0.01 s, peak memory writer 30 MB, reader 29 MB

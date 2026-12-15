@@ -1,0 +1,7 @@
+3 MiB: upload 0.03 s (115 MiB/s), fetch 0.28 s (10.8 MiB/s), ok True
+30 MiB: upload 0.20 s (151 MiB/s), fetch 2.79 s (10.8 MiB/s), ok True
+30 MiB: upload 0.20 s (153 MiB/s), fetch 2.80 s (10.7 MiB/s), ok True
+30 MiB: upload 0.19 s (157 MiB/s), fetch 2.79 s (10.8 MiB/s), ok True
+300 MiB: upload 1.87 s (160 MiB/s), fetch 28.16 s (10.7 MiB/s), ok True
+16 files of 30 MiB in parallel: 62.9 s, 7.6 MiB/s in total, ok True
+each file done after (s): 2.8 6.8 10.8 14.9 18.9 22.8 26.9 30.8 34.8 38.9 42.9 46.9 50.8 54.9 58.9 62.9
