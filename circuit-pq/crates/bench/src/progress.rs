@@ -6,8 +6,9 @@
 //! ```
 //!
 //! Prover B's phases are named by the candidate ([`phase_label`]: `[b-fri
-//! main]`, `[b-stir main]`); STIR's shape sweeps also show the first fold,
-//! the later folds, the final length, the cap and the batching.
+//! main]`, `[b-stir main]`, `[b-whir main]`); STIR's and WHIR's shape
+//! sweeps also show the first fold, the later folds, the final length, the
+//! cap and the batching.
 //!
 //! A pool-only pass ([`Progress::pool_label`], the wallet pass: `4t`) logs
 //! its pool times under that label, with its budget verdict:
@@ -225,7 +226,7 @@ impl Progress {
                     rec.get("max_grinding")
                 );
             }
-            "stir-shape" | "stir-extended" | "model-check"
+            "stir-shape" | "stir-extended" | "whir-shape" | "whir-extended" | "model-check"
                 if !rec.get("log_first_folding").is_empty() =>
             {
                 let pow = |c: &str| {

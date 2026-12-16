@@ -1,5 +1,5 @@
-//! The benchmark matrices of prover A and of prover B with FRI and with
-//! STIR, in zero knowledge.
+//! The benchmark matrices of prover A and of prover B with FRI, with STIR
+//! and with WHIR, in zero knowledge.
 //!
 //! Every row is a statement, a suite with its challenge extension, a
 //! soundness regime and a FRI shape. The calculator (`pq-security`) sizes it
@@ -15,15 +15,18 @@
 //! memory.
 //!
 //! - [`spec`]: the axes and the row identifiers (prover A's, and prover B's
-//!   prefixed `b-fri|` or `b-stir|`).
+//!   prefixed `b-fri|`, `b-stir|` or `b-whir|`).
 //! - [`rows`]: the row sets (the main matrix, PoQ, the baseline, the grinding
 //!   trade-off, the FRI shape sweep), built without proving anything.
 //! - [`mod@measure`]: one row's proofs, verifications and byte breakdown.
 //! - [`rows_b`], [`measure_b`], [`report_b`]: prover B's row sets (sized by
-//!   `pq_security::prover_b` and `pq_security::prover_b_stir`), its
-//!   measurement and its FRI document's tables.
+//!   `pq_security::prover_b`, `pq_security::prover_b_stir` and
+//!   `pq_security::prover_b_whir`), its measurement and its FRI document's
+//!   tables.
 //! - [`rows_stir`], [`report_stir`]: STIR's own sweeps and calibration rows,
 //!   and its document's tables, next to A's and B-FRI's.
+//! - [`rows_whir`], [`report_whir`]: WHIR's own sweeps and calibration rows,
+//!   and its document's tables, next to A's, B-FRI's and B-STIR's.
 //! - [`table`]: the resumable CSV.
 //! - [`repin`]: a CSV re-pinned on the current calculator (`--repin`).
 //! - [`report`]: the document's Markdown tables, from the CSV.
@@ -47,9 +50,11 @@ pub mod repin;
 pub mod report;
 pub mod report_b;
 pub mod report_stir;
+pub mod report_whir;
 pub mod rows;
 pub mod rows_b;
 pub mod rows_stir;
+pub mod rows_whir;
 pub mod spec;
 pub mod table;
 pub mod trace_map;

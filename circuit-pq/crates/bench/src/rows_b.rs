@@ -1,12 +1,14 @@
 //! Prover B's row sets, sized by its calculator (`pq_security::prover_b`,
-//! `pq_security::prover_b_stir`) without proving anything. A row's candidate
-//! is its spec's prover: FRI (`b-fri`) or STIR (`b-stir`, whose own sweeps
-//! are [`crate::rows_stir`]'s).
+//! `pq_security::prover_b_stir`, `pq_security::prover_b_whir`) without
+//! proving anything. A row's candidate is its spec's prover: FRI (`b-fri`),
+//! STIR (`b-stir`, whose own sweeps are [`crate::rows_stir`]'s) or WHIR
+//! (`b-whir`, whose own sweeps are [`crate::rows_whir`]'s).
 //!
-//! A row is feasible when the candidate's tuner (`tune_fri`, `tune_stir`)
-//! reaches 128 composed bits in its regime within the leakage budget and the
-//! salt rule (the prover accepts it), and its assessment (`assess_fri`,
-//! `assess_stir`) confirms the zero-knowledge target D4 for it. A
+//! A row is feasible when the candidate's tuner (`tune_fri`, `tune_stir`,
+//! `tune_whir`) reaches 128 composed bits in its regime within the leakage
+//! budget and the salt rule (the prover accepts it), and its assessment
+//! (`assess_fri`, `assess_stir`, `assess_whir`) confirms the zero-knowledge
+//! target D4 for it. A
 //! configuration the prover's checks refuse (the LDE coset beyond the
 //! field's two-adicity, query indices of more than 24 bits on KoalaBear, a
 //! fold the IOPP refuses) is recorded infeasible with the refusal as its
@@ -15,7 +17,7 @@
 //!
 //! The main, PoQ, baseline and grinding sections are built here for either
 //! candidate, at the candidate's main shape ([`main_spec`]: STIR's is
-//! [`crate::rows_stir::STIR_MAIN`]). FRI's sections follow prover A's
+//! [`crate::rows_stir::STIR_MAIN`], WHIR's [`crate::rows_whir::WHIR_MAIN`]). FRI's sections follow prover A's
 //! ([`crate::rows`]) with B's axes:
 //! - **main**: {ZKTransfer, PoL} × suite and extension × regime × blowup
 //!   2 to 32, binary folding to a constant, the root as the cap, no input
@@ -48,11 +50,13 @@ use pq_prover::ZkParams;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::{self, StirParams};
+use pq_prover_b::iopp::whir::{self, WhirParams};
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::{Batching, Fri, Prepared, ProofShape};
 use pq_security::prover_b::{self as calc, BTuneTarget, BTuned, Instance, IoppChoice, ZkShape};
 use pq_security::prover_b_size::{self, ProofSize};
 use pq_security::prover_b_stir::{self as calc_stir, BStirTuneTarget, BTunedStir};
+use pq_security::prover_b_whir::{self as calc_whir, BTunedWhir, BWhirTuneTarget};
 use pq_security::{BaseField, FriShape, Regime, Report, TuneTarget};
 
 use crate::MatrixRow;
@@ -61,9 +65,9 @@ use crate::rows::{
     CAPS, Figures, GRINDING_BUDGETS, LOG_ARITIES, LOG_BLOWUPS, LOG_FINALS, MAX_GRINDING, QUERY_POW,
     Status,
 };
-use crate::rows_stir;
 use crate::spec::{CircuitKind, Prover, Section, Spec, Statement, SuiteExt, batching_name};
 use crate::table::{self, Record, RowView};
+use crate::{rows_stir, rows_whir};
 
 /// The CSV of prover B's matrix (in `docs/benchmarks`).
 pub const CSV_STEM: &str = "2026-12-11-prover-b-fri";
@@ -173,14 +177,16 @@ pub struct BRow {
     pub params: Option<BParams>,
     /// The IOPP's parameters (none for a row without a configuration).
     pub iopp: Option<IoppChoice>,
-    /// The assessment's three reports (`assess_fri`, `assess_stir`).
+    /// The assessment's three reports (`assess_fri`, `assess_stir`,
+    /// `assess_whir`).
     pub reports: Vec<Report>,
     /// The expected bytes.
     pub model: Option<ProofSize>,
     /// `log2 T`, the tested degree.
     pub log_degree: usize,
-    /// The folds: those of the FRI schedule, or STIR's `M + 1` (each grinds
-    /// at the commit site).
+    /// The commit-site grindings: one per fold of the FRI schedule, STIR's
+    /// `M + 1`, WHIR's `k_0 + Σ_{i≥1} (1 + k_i)` (one per folding challenge
+    /// and one per round's combination).
     pub fold_rounds: usize,
     /// Whether the instance has lookups (the lookup grinding site).
     pub has_lookups: bool,
@@ -203,8 +209,16 @@ impl BRow {
         }
     }
 
-    /// The figures, if the calculator gave a configuration: STIR's
-    /// `queries` are `t_0`.
+    /// WHIR's parameters, if the row is a WHIR row with a configuration.
+    pub fn whir(&self) -> Option<&WhirParams> {
+        match &self.iopp {
+            Some(IoppChoice::Whir(w)) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// The figures, if the calculator gave a configuration: STIR's and
+    /// WHIR's `queries` are `t_0`.
     pub fn figures(&self) -> Option<Figures> {
         let params = self.params.as_ref()?;
         let shape = match self.iopp.as_ref()? {
@@ -217,16 +231,28 @@ impl BRow {
                 cap_height: params.cap_height,
                 grinding: calc::grinding(&params.pow),
             },
+            IoppChoice::Whir(w) => FriShape {
+                log_blowup: params.log_blowup,
+                num_queries: params.num_queries,
+                log_folding_factor: w.log_folding,
+                log_final_poly_len: w.log_final_len,
+                cap_height: params.cap_height,
+                grinding: calc::grinding(&params.pow),
+            },
         };
         (self.reports.len() == 3)
             .then(|| Figures::of(&self.reports, &shape, self.fold_rounds, self.has_lookups))
     }
 
-    /// STIR's own record columns: `ood_samples`, `round_queries` (`t_1/…/t_M`)
-    /// and `round_m` (proven-JB's `m_1/…/m_M`); none for FRI.
+    /// STIR's and WHIR's own record columns: `ood_samples`, `round_queries`
+    /// (STIR's `t_1/…/t_M`; WHIR's `t_1/…/t_{M−1}`, its `t_0` being
+    /// `queries`) and `round_m` (proven-JB's round multiplicities); none for
+    /// FRI.
     pub fn iopp_columns(&self) -> Vec<(&'static str, String)> {
-        let Some(s) = self.stir() else {
-            return Vec::new();
+        let (ood_samples, round_queries) = match &self.iopp {
+            Some(IoppChoice::Stir(s)) => (s.ood_samples, &s.round_queries[..]),
+            Some(IoppChoice::Whir(w)) => (w.ood_samples, w.round_queries.get(1..).unwrap_or(&[])),
+            _ => return Vec::new(),
         };
         let join = |v: &[usize]| {
             v.iter()
@@ -239,8 +265,8 @@ impl BRow {
             .get(1)
             .map_or(String::new(), |r| join(&r.round_m));
         vec![
-            ("ood_samples", s.ood_samples.to_string()),
-            ("round_queries", join(&s.round_queries)),
+            ("ood_samples", ood_samples.to_string()),
+            ("round_queries", join(round_queries)),
             ("round_m", round_m),
         ]
     }
@@ -257,7 +283,37 @@ pub fn iopp_params_string(params: &BParams, iopp: &IoppChoice) -> String {
     match iopp {
         IoppChoice::Fri(fri) => params_string(params, fri),
         IoppChoice::Stir(s) => stir_params_string(params, s),
+        IoppChoice::Whir(w) => whir_params_string(params, w),
     }
+}
+
+/// The compact form of a WHIR configuration: the shared parameters as
+/// FRI's (`q` is `t_0`), then `t<t_0>-…-<t_{M−1}> s<s> k<2^{k_0}>/<2^k>
+/// f<log2 final length> c<cap>`, prefixed `whir` to keep it apart from
+/// STIR's.
+pub fn whir_params_string(params: &BParams, w: &WhirParams) -> String {
+    let g = params.pow;
+    format!(
+        "whir lb{} q{} g{}/{}/{}/{}/{} {} t{} s{} k{}/{} f{} c{}",
+        params.log_blowup,
+        params.num_queries,
+        g.lookup,
+        g.ood,
+        g.batch,
+        g.commit,
+        g.query,
+        batching_name(params.batching),
+        w.round_queries
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("-"),
+        w.ood_samples,
+        1u64 << w.log_first_folding,
+        1u64 << w.log_folding,
+        w.log_final_len,
+        params.cap_height,
+    )
 }
 
 /// The compact form of a STIR configuration: the shared parameters as
@@ -372,8 +428,20 @@ pub fn stir_shape_of(spec: &Spec) -> StirParams {
     }
 }
 
+/// WHIR's parameters of `spec` without queries or samples (its shape).
+pub fn whir_shape_of(spec: &Spec) -> WhirParams {
+    WhirParams {
+        log_first_folding: spec.log_first_folding,
+        log_folding: spec.log_arity,
+        log_final_len: spec.log_final,
+        ood_samples: 0,
+        round_queries: Vec::new(),
+    }
+}
+
 /// The candidate's tuner for `spec` on `instance` (`tune_fri` for a FRI
-/// spec, `tune_stir` for a STIR one): the tuned parameters, or `Err` with
+/// spec, `tune_stir` for a STIR one, `tune_whir` for a WHIR one): the tuned
+/// parameters, or `Err` with
 /// the reason the row is infeasible (the prover's checks refuse the
 /// configuration, or no configuration reaches the target).
 pub fn tune(spec: &Spec, instance: &Instance) -> Result<(BParams, IoppChoice), String> {
@@ -418,6 +486,19 @@ pub fn tune(spec: &Spec, instance: &Instance) -> Result<(BParams, IoppChoice), S
                 BTunedStir::Infeasible { reason } => Err(reason),
             }
         }
+        Prover::BWhir => {
+            let target = BWhirTuneTarget {
+                base,
+                log_first_folding: spec.log_first_folding,
+                batching: spec.batching,
+            };
+            match calc_whir::tune_whir(instance, &target, se.ext(), &se.hash(), &zk)
+                .map_err(|e| format!("refused: {e}"))?
+            {
+                BTunedWhir::Feasible { params, whir, .. } => Ok((params, IoppChoice::Whir(whir))),
+                BTunedWhir::Infeasible { reason } => Err(reason),
+            }
+        }
         Prover::A => Err("a prover-A spec is not prover B's".into()),
     }
 }
@@ -434,7 +515,7 @@ pub fn evaluate(spec: &Spec, instance: &Instance) -> BRow {
 /// The baseline configuration of `spec` (module documentation of
 /// [`baseline_rows`]): FRI's with A's queries and query proof of work;
 /// STIR's with `t_0 = … = t_M` A's queries, its out-of-domain samples and
-/// its commit and query proof of work.
+/// its commit and query proof of work; WHIR's likewise, `t_0 = … = t_{M−1}`.
 fn baseline_of(spec: &Spec, instance: &Instance) -> (BParams, IoppChoice) {
     let se = spec.suite_ext;
     let a = ZkParams::baseline(se.ext().degree);
@@ -443,7 +524,7 @@ fn baseline_of(spec: &Spec, instance: &Instance) -> (BParams, IoppChoice) {
         num_queries: a.num_queries,
         pow: PowSites {
             query: spec.query_pow,
-            commit: if spec.prover == Prover::BStir {
+            commit: if spec.prover.has_rounds() {
                 spec.max_grinding
             } else {
                 0
@@ -467,13 +548,24 @@ fn baseline_of(spec: &Spec, instance: &Instance) -> (BParams, IoppChoice) {
                 ..shape
             })
         }
+        Prover::BWhir => {
+            let shape = whir_shape_of(spec);
+            let log_degree = instance.log_degree();
+            let m = whir::rounds(log_degree + spec.log_blowup, log_degree, &shape).len();
+            IoppChoice::Whir(WhirParams {
+                ood_samples: rows_whir::WHIR_BASELINE_OOD_SAMPLES,
+                round_queries: vec![a.num_queries; m],
+                ..shape
+            })
+        }
         _ => IoppChoice::Fri(fri_of(spec)),
     };
     (params, iopp)
 }
 
-/// The folds of `spec`'s IOPP on `instance` (FRI's schedule; STIR's `M + 1`
-/// folds, none for a shape STIR refuses).
+/// The commit-site grindings of `spec`'s IOPP on `instance` (FRI's
+/// schedule; STIR's `M + 1` folds; WHIR's `k_0 + Σ_{i≥1} (1 + k_i)`; none
+/// for a shape STIR or WHIR refuses).
 fn folds_of(spec: &Spec, instance: &Instance) -> usize {
     let log_degree = instance.log_degree();
     match spec.prover {
@@ -483,6 +575,16 @@ fn folds_of(spec: &Spec, instance: &Instance) -> usize {
             &stir_shape_of(spec),
         )
         .len(),
+        Prover::BWhir => {
+            let rounds = whir::rounds(
+                log_degree + spec.log_blowup,
+                log_degree,
+                &whir_shape_of(spec),
+            );
+            rounds.first().map_or(0, |r0| {
+                r0.log_fold + rounds[1..].iter().map(|r| 1 + r.log_fold).sum::<usize>()
+            })
+        }
         _ => fold_schedule(log_degree, spec.log_arity, spec.log_final).len(),
     }
 }
@@ -530,6 +632,7 @@ pub(crate) fn evaluate_tuned(
     let assessed = match &iopp {
         IoppChoice::Fri(fri) => calc::assess_fri(instance, &params, fri, ext, &hash),
         IoppChoice::Stir(s) => calc_stir::assess_stir(instance, &params, s, ext, &hash),
+        IoppChoice::Whir(w) => calc_whir::assess_whir(instance, &params, w, ext, &hash),
     };
     let reports = match assessed {
         Ok(r) => r,
@@ -560,6 +663,7 @@ pub(crate) fn evaluate_tuned(
     row.model = match &iopp {
         IoppChoice::Fri(fri) => prover_b_size::size(instance, &params, fri, ext, &hash),
         IoppChoice::Stir(s) => prover_b_size::size_stir(instance, &params, s, ext, &hash),
+        IoppChoice::Whir(w) => prover_b_size::size_whir(instance, &params, w, ext, &hash),
     }
     .ok();
     row.params = Some(params);
@@ -571,7 +675,8 @@ pub(crate) fn evaluate_tuned(
 /// The main matrix's spec of `prover`'s candidate for `statement`,
 /// `suite_ext`, `regime` at `log_blowup` (module documentation): FRI folds
 /// by 2 to a constant without input coset leaves; STIR takes its main shape
-/// ([`rows_stir::STIR_FIRST_MAIN`], [`rows_stir::STIR_MAIN`]), its input
+/// ([`rows_stir::STIR_FIRST_MAIN`], [`rows_stir::STIR_MAIN`]), WHIR its own
+/// ([`rows_whir::WHIR_FIRST_MAIN`], [`rows_whir::WHIR_MAIN`]), their input
 /// leaves the first fold's cosets.
 ///
 /// # Panics
@@ -590,6 +695,12 @@ pub fn main_spec(
             rows_stir::STIR_FIRST_MAIN,
             rows_stir::STIR_MAIN.0,
             rows_stir::STIR_MAIN.1,
+            true,
+        ),
+        Prover::BWhir => (
+            rows_whir::WHIR_FIRST_MAIN,
+            rows_whir::WHIR_MAIN.0,
+            rows_whir::WHIR_MAIN.1,
             true,
         ),
         Prover::A => panic!("prover A's main matrix is crate::rows'"),
@@ -704,6 +815,9 @@ pub fn poq_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
 ///   main shape, 16 bits at the commit and query sites (every query phase
 ///   ground, as A's one query phase is; `max_grinding` names the commit
 ///   site's), nothing elsewhere.
+/// - WHIR: likewise, `t_0 = … = t_{M−1}` = 38,
+///   [`rows_whir::WHIR_BASELINE_OOD_SAMPLES`] out-of-domain sample, WHIR's
+///   main shape, 16 bits at the commit and query sites.
 ///
 /// # Panics
 ///
@@ -725,6 +839,11 @@ pub fn baseline_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
                     main.log_arity,
                     main.log_final,
                     rows_stir::STIR_BASELINE_COMMIT_POW,
+                ),
+                Prover::BWhir => (
+                    main.log_arity,
+                    main.log_final,
+                    rows_whir::WHIR_BASELINE_COMMIT_POW,
                 ),
                 _ => (p.max_log_arity, p.log_final_poly_len, 0),
             };
@@ -1041,4 +1160,67 @@ pub fn fri_extended_cells(
         Section::FriExtended,
         &folds,
     )
+}
+
+/// `n` rows of `rows` spread evenly over them (all of them if fewer).
+fn spread<'r>(rows: &[&'r BRow], n: usize) -> Vec<&'r BRow> {
+    if rows.len() <= n {
+        return rows.to_vec();
+    }
+    (0..n)
+        .map(|i| rows[i * (rows.len() - 1) / (n - 1).max(1)])
+        .collect()
+}
+
+/// A calibration's row keys, picked among the proven rows of `rows` (every
+/// row a full run builds, its section in its spec): in the main matrix, for
+/// each statement and field, the feasible row with the smallest blowup and
+/// the one with the largest (8 rows); then, for each `(section, n)` of
+/// `picks` in order, `n` rows spread evenly over the section's proven rows
+/// not yet picked (fewer where a section has fewer). Both statements, both
+/// fields and low and high blowups are among them
+/// (`rows_stir::calibration_keys`, `rows_whir::calibration_keys`).
+pub fn calibration_keys(rows: &[&BRow], picks: &[(Section, usize)]) -> Vec<String> {
+    let proven = |section: Section| -> Vec<&BRow> {
+        rows.iter()
+            .copied()
+            .filter(|r| r.spec.section == section && r.status.is_proven())
+            .collect()
+    };
+    let mut out: Vec<&BRow> = Vec::new();
+    let main = proven(Section::Main);
+    for statement in [Statement::ZkTransfer, Statement::Pol] {
+        for field in [
+            pq_security::BaseField::Goldilocks,
+            pq_security::BaseField::KoalaBear,
+        ] {
+            let of: Vec<&BRow> = main
+                .iter()
+                .copied()
+                .filter(|r| {
+                    r.status == Status::Feasible
+                        && r.spec.statement == statement
+                        && r.spec.suite_ext.ext().field == field
+                })
+                .collect();
+            let low = of.iter().min_by_key(|r| r.spec.log_blowup);
+            let high = of.iter().max_by_key(|r| r.spec.log_blowup);
+            out.extend(low.into_iter().chain(high).copied());
+        }
+    }
+    for &(section, n) in picks {
+        let picked: Vec<&BRow> = proven(section)
+            .into_iter()
+            .filter(|r| !out.iter().any(|o| o.spec == r.spec))
+            .collect();
+        out.extend(spread(&picked, n));
+    }
+    let mut keys: Vec<String> = Vec::new();
+    for r in out {
+        let key = r.spec.key();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
 }

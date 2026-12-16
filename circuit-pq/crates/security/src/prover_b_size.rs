@@ -30,9 +30,20 @@
 //! batch, the first fold, each round and the queries; the final polynomial's
 //! `2^{log_final_len}` coefficients. The input trees are opened at `t_0`
 //! uniform indices of `|K|/k_0` coset leaves.
+//!
+//! With WHIR ([`size_whir`], spec §12.9, *Openings and proof*) likewise: round
+//! `i`'s tree (`i = 1, …, M − 1`) has its cap and a multi-opening at `t_i`
+//! uniform indices of its `|L_i|/2^{k_i}` leaves (round `i + 1`'s shift
+//! queries, the final queries for round `M − 1`), each leaf `2^{k_i}`
+//! points of `k` coordinates and a salt; the replies are the `s·(M − 1)`
+//! out-of-domain replies and the `2·(k_1 + … + k_{M−1})` sumcheck values;
+//! the proof of work is lookup, ood, batch, the `k_0` witnesses of round 0,
+//! `1 + k_i` per round, the queries. The input trees are opened at `t_0`
+//! uniform indices of `|K|/2^{k_0}` coset leaves.
 
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, StirParams};
+use pq_prover_b::iopp::whir::{self, WhirParams};
 use pq_prover_b::merkle::expected_siblings;
 use pq_prover_b::stark::BParams;
 
@@ -65,7 +76,8 @@ pub struct ProofSize {
     pub fri_merkle: f64,
     /// The final polynomial.
     pub final_poly: f64,
-    /// STIR's out-of-domain replies (0 with FRI).
+    /// STIR's and WHIR's out-of-domain replies, and WHIR's sumcheck values
+    /// (0 with FRI).
     pub iopp_replies: f64,
     /// The multi-openings' LEB128 counts.
     pub lengths: f64,
@@ -263,6 +275,64 @@ pub fn size_stir(
     // Round i's tree, opened at t_i indices (round i + 1's shift queries,
     // the final queries for round M).
     for (r, &t) in rounds[1..].iter().zip(&stir.round_queries) {
+        let cap = r.cap_height(params.cap_height);
+        s.fri_caps += (cap as f64).exp2() * digest;
+        let o = opening(r.log_leaves(), cap, t, k << r.log_fold, salt, e, digest);
+        s.add_iopp(&o);
+    }
+    Ok(s)
+}
+
+/// The expected size of a proof of `instance` under `params` and WHIR's
+/// `whir` (module documentation), with `ext` and the proof hash `hash`.
+///
+/// # Errors
+///
+/// As [`size`], with [`Instance::dims_for`]'s errors.
+pub fn size_whir(
+    instance: &Instance,
+    params: &BParams,
+    whir: &WhirParams,
+    ext: Extension,
+    hash: &HashConfig,
+) -> Result<ProofSize, Error> {
+    prover_b::hash_term(hash, ext)?;
+    let d = instance.dims_for(params, &IoppChoice::Whir(whir.clone()), ext)?;
+    let e = ext.field.element_bytes() as f64;
+    let k = ext.degree;
+    let ee = ext.element_bytes() as f64;
+    let digest = hash.digest as f64 * e;
+    let salt = params.salt_elems;
+    let rounds = whir::rounds(d.log_lde, d.log_degree, whir);
+    let later = &rounds[1..];
+    let sumcheck: usize = later.iter().map(|r| r.log_fold).sum();
+    let commit_pows = rounds[0].log_fold + later.len() + sumcheck;
+    let trees = instance.input_trees(k, d.chunks, salt);
+    let private = trees.iter().filter(|t| t.salt_elems > 0).count();
+    let mut s = ProofSize {
+        caps: private as f64 * (d.cap_height as f64).exp2() * digest,
+        // Lookup, ood, batch, the commit witnesses, the queries.
+        pow: (4 + commit_pows) as f64 * e,
+        ood: d.n_batched as f64 * ee,
+        final_poly: (whir.log_final_len as f64).exp2() * ee,
+        iopp_replies: (whir.ood_samples * later.len() + 2 * sumcheck) as f64 * ee,
+        ..ProofSize::default()
+    };
+    for tree in trees {
+        let o = opening(
+            d.log_leaves,
+            d.cap_height,
+            params.num_queries,
+            d.arity * tree.width,
+            tree.salt_elems,
+            e,
+            digest,
+        );
+        s.add_input(&o);
+    }
+    // Round i's tree, opened at t_i indices (round i + 1's shift queries,
+    // the final queries for round M − 1).
+    for (r, &t) in later.iter().zip(&whir.round_queries[1..]) {
         let cap = r.cap_height(params.cap_height);
         s.fri_caps += (cap as f64).exp2() * digest;
         let o = opening(r.log_leaves(), cap, t, k << r.log_fold, salt, e, digest);

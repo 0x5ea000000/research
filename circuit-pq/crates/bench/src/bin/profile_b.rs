@@ -42,6 +42,15 @@
 //! `B-FRI`, the CSV `docs/benchmarks/2026-12-13-prover-b-stir-profile.csv`
 //! and the progress phase `stir-profile` by default. Its ETA weighs each
 //! remaining row by its blowup and thread count.
+//!
+//! `--iopp whir` profiles B's WHIR candidate next to B-STIR and B-FRI, each
+//! at its main shape: WHIR folds 1 variable first, then 4, down to a final
+//! polynomial of 64 coefficients (`k_0 = 1`, `k = 4`), with the query counts
+//! and samples `pq_security::prover_b_whir::tune_whir` gives. The cells are
+//! PoL and ZKTransfer on kb-p2 KB⁵, kb-rpo KB⁵ and gl-p2 GL³, proven-UDR at
+//! log blowup 1 to 3 and conjectured at log blowup 5 to 7; the provers are
+//! `B-WHIR`, `B-STIR` and `B-FRI`, the progress phase `whir-profile`. Its
+//! figures are exploratory: the CSV goes to `target/pq-bench/` by default.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -61,11 +70,15 @@ use pq_primitives::{GlP2, KbP2, KbRpo};
 use pq_prover::{BulkRng, StatementId};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
 use pq_prover_b::iopp::fri::FriParams;
+use pq_prover_b::iopp::whir::WhirParams;
 use pq_prover_b::profile::{self, Phase};
 use pq_prover_b::stark::{BParams, PowSites};
-use pq_prover_b::{BPol, BTransfer, Batching, Fri, Iopp, Prepared, ProofShape, Stir, StirParams};
+use pq_prover_b::{
+    BPol, BTransfer, Batching, Fri, Iopp, Prepared, ProofShape, Stir, StirParams, Whir,
+};
 use pq_security::prover_b::{self as calc_b, BTuneTarget, BTuned, ZkShape};
 use pq_security::prover_b_stir::{BStirTuneTarget, BTunedStir, tune_stir};
+use pq_security::prover_b_whir::{BTunedWhir, BWhirTuneTarget, tune_whir};
 use pq_security::{Regime, TuneTarget};
 use pq_statements::vectors::{SEED, generate};
 use serde::{Deserialize, Serialize};
@@ -83,6 +96,11 @@ const STIR_LOG_BLOWUPS_LIST: [usize; 3] = [5, 6, 7];
 const STIR_LOG_FIRST_FOLDING: usize = 1;
 const STIR_LOG_FOLDING: usize = 4;
 const STIR_LOG_FINAL: usize = 6;
+/// WHIR's main shape: `k_0`, `k` (variables per fold), `log2` of the final
+/// length.
+const WHIR_LOG_FIRST_FOLDING: usize = 1;
+const WHIR_LOG_FOLDING: usize = 4;
+const WHIR_LOG_FINAL: usize = 6;
 
 /// What a run profiles (`--iopp`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +109,9 @@ enum Run {
     Fri,
     /// B with STIR next to B with FRI, both at their main shape.
     Stir,
+    /// B with WHIR next to B with STIR and B with FRI, each at its main
+    /// shape.
+    Whir,
 }
 
 impl Run {
@@ -98,6 +119,7 @@ impl Run {
         let p: &[&str] = match self {
             Self::Fri => &["B", "A"],
             Self::Stir => &["B-STIR", "B-FRI"],
+            Self::Whir => &["B-WHIR", "B-STIR", "B-FRI"],
         };
         p.iter().map(|s| (*s).to_string()).collect()
     }
@@ -106,6 +128,7 @@ impl Run {
         match self {
             Self::Fri => "2026-12-11-prover-b-profile.csv",
             Self::Stir => "2026-12-13-prover-b-stir-profile.csv",
+            Self::Whir => "prover-b-whir-profile.csv",
         }
     }
 
@@ -113,6 +136,7 @@ impl Run {
         match self {
             Self::Fri => "b-profile",
             Self::Stir => "stir-profile",
+            Self::Whir => "whir-profile",
         }
     }
 }
@@ -126,6 +150,8 @@ enum BKind {
     FriMain,
     /// `B-STIR`: STIR at its main shape.
     StirMain,
+    /// `B-WHIR`: WHIR at its main shape.
+    WhirMain,
 }
 
 impl BKind {
@@ -134,6 +160,7 @@ impl BKind {
             "B" => Some(Self::FriPowers),
             "B-FRI" => Some(Self::FriMain),
             "B-STIR" => Some(Self::StirMain),
+            "B-WHIR" => Some(Self::WhirMain),
             _ => None,
         }
     }
@@ -152,7 +179,7 @@ impl Cell {
     fn grid(run: Run) -> Vec<Self> {
         let suites: &[SuiteExt] = match run {
             Run::Fri => &[SuiteExt::KbP2Kb5, SuiteExt::GlP2Gl3],
-            Run::Stir => &[SuiteExt::KbP2Kb5, SuiteExt::KbRpoKb5, SuiteExt::GlP2Gl3],
+            Run::Stir | Run::Whir => &[SuiteExt::KbP2Kb5, SuiteExt::KbRpoKb5, SuiteExt::GlP2Gl3],
         };
         let mut out = Vec::new();
         for statement in [Statement::Pol, Statement::ZkTransfer] {
@@ -160,8 +187,9 @@ impl Cell {
                 for regime in Regime::ALL {
                     let blowups = match (run, regime) {
                         (Run::Fri, _) => LOG_BLOWUPS,
-                        (Run::Stir, Regime::ProvenUdr) => STIR_LOG_BLOWUPS_UDR,
-                        (Run::Stir, _) => STIR_LOG_BLOWUPS_LIST,
+                        (Run::Whir, Regime::ProvenJb) => continue,
+                        (_, Regime::ProvenUdr) => STIR_LOG_BLOWUPS_UDR,
+                        (_, _) => STIR_LOG_BLOWUPS_LIST,
                     };
                     for log_blowup in blowups {
                         out.push(Self {
@@ -179,7 +207,10 @@ impl Cell {
 
     fn all() -> Vec<Self> {
         let mut out = Self::grid(Run::Fri);
-        for c in Self::grid(Run::Stir) {
+        for c in Self::grid(Run::Stir)
+            .into_iter()
+            .chain(Self::grid(Run::Whir))
+        {
             if !out.contains(&c) {
                 out.push(c);
             }
@@ -228,6 +259,7 @@ impl Cell {
 enum BIopp {
     Fri(FriParams),
     Stir(StirParams),
+    Whir(WhirParams),
 }
 
 /// B's configuration of a cell, by its calculator.
@@ -283,6 +315,33 @@ where
         query_pow: QUERY_POW,
         max_grinding: MAX_GRINDING,
     };
+    if kind == BKind::WhirMain {
+        let target = BWhirTuneTarget {
+            base: base(WHIR_LOG_FOLDING, WHIR_LOG_FINAL),
+            log_first_folding: WHIR_LOG_FIRST_FOLDING,
+            batching: Batching::Independent,
+        };
+        return match tune_whir(
+            &instance,
+            &target,
+            se.ext(),
+            &se.hash(),
+            &ZkShape { salt_elems },
+        )
+        .map_err(|e| format!("tune: {e:?}"))?
+        {
+            BTunedWhir::Feasible {
+                params,
+                whir,
+                report,
+            } => Ok(BConfigured {
+                params,
+                iopp: BIopp::Whir(whir),
+                composed_bits: report.composed_bits,
+            }),
+            BTunedWhir::Infeasible { reason } => Err(format!("infeasible: {reason}")),
+        };
+    }
     if kind == BKind::StirMain {
         let target = BStirTuneTarget {
             base: base(STIR_LOG_FOLDING, STIR_LOG_FINAL),
@@ -370,6 +429,18 @@ fn b_params_string(c: &BConfigured) -> String {
             1usize << s.log_folding,
             s.log_final_len
         ),
+        BIopp::Whir(w) => format!(
+            "whir t{} s{} k{}/{} f{}",
+            w.round_queries
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("-"),
+            w.ood_samples,
+            1usize << w.log_first_folding,
+            1usize << w.log_folding,
+            w.log_final_len
+        ),
     };
     format!(
         "lb{} q{} g{}/{}/{}/{}/{} {iopp} c{} {}",
@@ -451,6 +522,7 @@ where
     match c.iopp {
         BIopp::Fri(fri) => measure_b_with::<S, EF, Fri>(cell, c.params, fri, reps, bulk),
         BIopp::Stir(stir) => measure_b_with::<S, EF, Stir>(cell, c.params, stir, reps, bulk),
+        BIopp::Whir(whir) => measure_b_with::<S, EF, Whir>(cell, c.params, whir, reps, bulk),
     }
 }
 
@@ -760,7 +832,8 @@ fn main() {
                 run = match val().as_str() {
                     "fri" => Run::Fri,
                     "stir" => Run::Stir,
-                    other => panic!("--iopp {other}: fri or stir"),
+                    "whir" => Run::Whir,
+                    other => panic!("--iopp {other}: fri, stir or whir"),
                 }
             }
             "--csv" => csv = Some(PathBuf::from(val())),
@@ -788,10 +861,19 @@ fn main() {
         return;
     }
     let csv = csv.unwrap_or_else(|| {
+        // WHIR's figures are exploratory (PR descriptions only).
+        let dir = if run == Run::Whir {
+            "../../target/pq-bench"
+        } else {
+            "../../docs/benchmarks"
+        };
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/benchmarks")
+            .join(dir)
             .join(run.csv())
     });
+    if let Some(d) = csv.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
     let provers = provers.unwrap_or_else(|| run.provers());
     let phase = phase.unwrap_or_else(|| run.phase().to_string());
 

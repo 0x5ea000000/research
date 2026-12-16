@@ -1,8 +1,9 @@
 //! Shared fixtures of the STARK-layer tests (`tests/stark.rs`, `tests/zk.rs`,
-//! `tests/fri.rs`, `tests/stir.rs`, `tests/stir_stark.rs`,
-//! `tests/statements.rs`, `tests/negative.rs`, `tests/fuzz.rs`): the
-//! circuits and their honest instances, the parameters (FRI's and STIR's),
-//! STIR's query draws read from a transcript log, and [`Direct`], a
+//! `tests/fri.rs`, `tests/stir.rs`, `tests/stir_stark.rs`, `tests/whir.rs`,
+//! `tests/whir_stark.rs`, `tests/statements.rs`, `tests/negative.rs`,
+//! `tests/fuzz.rs`): the circuits and their honest instances, the
+//! parameters (FRI's, STIR's and WHIR's), STIR's and WHIR's query draws
+//! read from a transcript log, and [`Direct`], a
 //! test-only low-degree test that stands in for a real IOPP.
 //!
 //! [`Direct`] sends the coefficients of the tested
@@ -30,6 +31,7 @@ use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::BExt;
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::StirParams;
+use pq_prover_b::iopp::whir::{self, WhirParams};
 use pq_prover_b::iopp::{Input, Iopp};
 use pq_prover_b::stark::{BParams, PowSites, VerifyError};
 use pq_prover_b::transcript::Op;
@@ -307,6 +309,67 @@ pub fn stir_fit_first(
         log_first_folding,
         ..stir(log_folding, log_final_len, s, queries[1..].to_vec())
     }
+}
+
+/// A WHIR schedule fitted to the tested degree `2^log_degree` (spec §12.9,
+/// *Rounds*): a first fold of `2^log_first_folding`, later folds of
+/// `2^log_folding`, a final polynomial of `2^log_final_len` coefficients,
+/// `s = max(1, min(ood_samples, 2^{m_min} − 2))` out-of-domain samples
+/// (`m_min` the smallest `m_i`, `1 ≤ i ≤ M − 1`) and `t_{i−1} = min(t,
+/// 2^{m_i} − 1 − s)` shift queries in each iteration, so that `t_{i−1} + s <
+/// 2^{m_i}` (fewer constraints than coefficients, which §12.9 does not
+/// require), and `t_{M−1} = t` final queries. Sets `b.num_queries` to
+/// `t_0`. The schedule may still be one §12.9 refuses (the first fold does
+/// not fit, a domain too small).
+pub fn whir_fit(
+    b: &mut BParams,
+    log_degree: usize,
+    log_first_folding: usize,
+    log_folding: usize,
+    log_final_len: usize,
+    ood_samples: usize,
+    t: usize,
+) -> WhirParams {
+    let mut p = WhirParams {
+        log_first_folding,
+        log_folding,
+        log_final_len,
+        ood_samples,
+        round_queries: Vec::new(),
+    };
+    let rounds = whir::rounds(log_degree + b.log_blowup, log_degree, &p);
+    let d_min = rounds
+        .iter()
+        .skip(1)
+        .map(|r| 1usize << r.log_degree)
+        .min()
+        .unwrap_or(usize::MAX);
+    let s = ood_samples.min(d_min.saturating_sub(2)).max(1);
+    let mut queries: Vec<usize> = rounds
+        .iter()
+        .skip(1)
+        .map(|r| t.min((1usize << r.log_degree).saturating_sub(1 + s)).max(1))
+        .collect();
+    queries.push(t);
+    b.num_queries = queries[0];
+    p.ood_samples = s;
+    p.round_queries = queries;
+    p
+}
+
+/// The query indices of a WHIR transcript, split by iteration: iteration
+/// 1's shift indices (`t_0`), …, iteration `M − 1`'s (`t_{M−2}`), the final
+/// ones (`t_{M−1}`).
+pub fn whir_split_draws(p: &WhirParams, draws: &[(usize, usize)]) -> Vec<Vec<(usize, usize)>> {
+    assert_eq!(draws.len(), p.round_queries.iter().sum::<usize>());
+    let mut out = Vec::new();
+    let mut rest = draws;
+    for &c in &p.round_queries {
+        let (head, tail) = rest.split_at(c);
+        out.push(head.to_vec());
+        rest = tail;
+    }
+    out
 }
 
 /// The index draws of a transcript log: `(log_n, index)` in order.
