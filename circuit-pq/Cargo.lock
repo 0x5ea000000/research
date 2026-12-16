@@ -772,6 +772,7 @@ dependencies = [
  "pq-primitives",
  "pq-prover",
  "pq-prover-b",
+ "pq-security",
  "pq-statements",
  "rand",
  "rayon",

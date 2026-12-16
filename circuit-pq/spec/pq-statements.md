@@ -3304,7 +3304,12 @@ choice is restated in its paragraph below.
   Construction 5.1 nor Theorem 5.2 ties `t_{i−1} + s` to `2^{m_i}`. B follows the paper
   and refuses no such configuration: a round may carry more constraints than `f̂_i` has
   coefficients, repeated shift points included (*Out-of-domain samples*, item 4: the
-  shift term's degree in `γ_i` is `s + t_{i−1}` whatever `2^{m_i}`).
+  shift term's degree in `γ_i` is `s + t_{i−1}` whatever `2^{m_i}`). B therefore no
+  longer implies Construction 5.1's `t_i ≤ |L_i|`, nor `t_{i−1} ≤ |L_{i−1}|/2^{k_{i−1}}`
+  (the points the shift indices are drawn from), and needs neither: the shift indices
+  are drawn independently, with replacement (*Transcript* 2.4), so the shift term's
+  `(1 − δ_{i−1})^{t_{i−1}}` holds as written (a tuned proven-UDR row, PoL at blowup 2 on
+  gl-rpo GL³, draws `t_1 = 273` shift indices from `f_1`'s 256 leaves).
 
 **Parameters** (`iopp_params`, §12.2, in this order):
 
