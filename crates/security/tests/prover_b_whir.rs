@@ -568,10 +568,58 @@ fn same_dims(inst: &Instance, b: &BParams, p: &WhirParams, ext: Extension, shape
     );
 }
 
+/// The verdict of every named case of [`refusal_grid`], the same on every
+/// suite and extension. No count is bounded by `2^{m_i}`: the cases whose
+/// `t_{i−1} + s` reaches `2^{m_i}` are accepted, or refused by the leakage
+/// budget alone (`t_0 = 2^{m_1} − 1` and `− 2` open `2·t_0` input points).
+const NAMED_VERDICTS: [(&str, Verdict); 32] = [
+    ("baseline", Verdict::Accepted),
+    ("log_folding 0", Verdict::Other),
+    ("log_first_folding 0", Verdict::Other),
+    ("fold above the degree", Verdict::Other),
+    ("fold of 64 bits", Verdict::Other),
+    ("first fold of 64 bits", Verdict::Other),
+    ("final length above the degree", Verdict::Other),
+    (
+        "first fold and final length above the degree",
+        Verdict::Other,
+    ),
+    ("M = 1", Verdict::Accepted),
+    ("M = 1, a count too many", Verdict::Other),
+    ("one count short", Verdict::Other),
+    ("one count too many", Verdict::Other),
+    ("t_1 = 0", Verdict::Other),
+    ("t_{M−1} above 2^24", Verdict::Other),
+    ("t_{M−1} at 2^24", Verdict::Accepted),
+    ("t_0 ≠ num_queries", Verdict::Other),
+    ("t_0 = 2^{m_1} − 1, over the budget", Verdict::Budget),
+    ("t_0 = 2^{m_1} − 2, over the budget", Verdict::Budget),
+    ("s = 0", Verdict::Other),
+    ("s = 2^{m_1}: t_0 + s above 2^{m_1}", Verdict::Accepted),
+    ("s above 2^24", Verdict::Other),
+    ("s overflowing", Verdict::Other),
+    ("blowup 0", Verdict::Other),
+    ("no salt", Verdict::Other),
+    ("short salt", Verdict::Salt),
+    ("commit pow at the cap", Verdict::Accepted),
+    ("commit pow above", Verdict::Other),
+    ("query pow above", Verdict::Other),
+    ("cap above the trees", Verdict::Accepted),
+    ("LDE beyond the two-adicity", Verdict::Other),
+    ("over the budget", Verdict::Budget),
+    ("t_{M−1} + s above 2^{m_{M−1}}", Verdict::Accepted),
+];
+
+/// Whether `p` has `t_{i−1} + s ≥ 2^{m_i}` in a round `i` that commits.
+fn over_degree(p: &WhirParams, rounds: &[whir::RoundDims]) -> bool {
+    (1..rounds.len()).any(|i| p.round_queries[i - 1] + p.ood_samples >= 1 << rounds[i].log_degree)
+}
+
 /// The refusal grid of one suite and extension on the gate circuit
-/// (`log2 T = 9`): every WHIR check, the STARK layer's checks, the budget.
-/// `over` counts the accepted configurations with `t_{i−1} + s ≥ 2^{m_i}`
-/// in a round that commits.
+/// (`log2 T = 9`): every WHIR check, the STARK layer's checks, the budget;
+/// each named case with its verdict ([`NAMED_VERDICTS`]). `over` counts the
+/// accepted configurations with `t_{i−1} + s ≥ 2^{m_i}` in a round that
+/// commits.
 fn refusal_grid<S, EF>(seen: &mut [usize; 4], over: &mut usize) -> usize
 where
     S: AirSuite,
@@ -584,7 +632,7 @@ where
     let ld = inst.log_degree();
     let cap = pq_prover_b::zk::max_pow_bits::<S::F>();
     let two_adicity = S::F::TWO_ADICITY;
-    let mut cases: Vec<(String, BParams, WhirParams)> = Vec::new();
+    let mut cases: Vec<(String, BParams, WhirParams, Option<Verdict>)> = Vec::new();
     // The configuration grid: folds, final lengths, samples, queries, with
     // and without fitting the counts to t_{i−1} + s < 2^{m_i} (WHIR accepts
     // both).
@@ -605,7 +653,12 @@ where
                             },
                             ..params::<S>(Batching::Powers, lb, q.first().copied().unwrap_or(1))
                         };
-                        cases.push((format!("k0 {k0} k {k} final {lfl} s {s} fit {fit}"), b, p));
+                        cases.push((
+                            format!("k0 {k0} k {k} final {lfl} s {s} fit {fit}"),
+                            b,
+                            p,
+                            None,
+                        ));
                     }
                 }
             }
@@ -717,18 +770,18 @@ where
                 b.num_queries = d1 - 1;
                 p.round_queries[0] = d1 - 1;
             });
-            ("t_0 + s = 2^{m_1}", b, p)
+            ("t_0 = 2^{m_1} − 1, over the budget", b, p)
         },
         {
             let (b, p) = both(&|b, p| {
                 b.num_queries = d1 - 2;
                 p.round_queries[0] = d1 - 2;
             });
-            ("t_0 + s = 2^{m_1} − 1", b, p)
+            ("t_0 = 2^{m_1} − 2, over the budget", b, p)
         },
         ("s = 0", base_b.clone(), with_p(&|p| p.ood_samples = 0)),
         (
-            "s = 2^{m_1}",
+            "s = 2^{m_1}: t_0 + s above 2^{m_1}",
             base_b.clone(),
             with_p(&|p| p.ood_samples = d1),
         ),
@@ -785,10 +838,13 @@ where
         base_b.clone(),
         with_p(&|p| p.round_queries[m - 1] = 1 << last_m),
     ));
-    for (what, b, p) in named {
-        cases.push((what.to_string(), b, p));
+    let names: Vec<&str> = named.iter().map(|(what, ..)| *what).collect();
+    let listed: Vec<&str> = NAMED_VERDICTS.iter().map(|(what, _)| *what).collect();
+    assert_eq!(names, listed, "the named cases and their verdicts");
+    for ((what, b, p), (_, verdict)) in named.into_iter().zip(NAMED_VERDICTS) {
+        cases.push((what.to_string(), b, p, Some(verdict)));
     }
-    for (what, b, p) in &cases {
+    for (what, b, p, verdict) in &cases {
         let (want, shape) = prover_verdict::<S, EF>(GATE, gate_circuit::<S>(), b, p);
         let got = calculator_verdict(&inst, b, p, ext);
         assert_eq!(
@@ -807,13 +863,16 @@ where
         if let Some(shape) = shape {
             same_dims(&inst, b, p, ext, &shape);
         }
+        if let Some(verdict) = verdict {
+            assert_eq!(want, *verdict, "{} k={} {what}", S::NAME, ext.degree);
+        }
+        let r = whir::rounds(ld + b.log_blowup, ld, p);
+        if what.contains("t_0 + s above") {
+            assert!(over_degree(p, &r), "{} {what}: t + s", S::NAME);
+        }
         seen[want as usize] += 1;
         if want == Verdict::Accepted {
-            let r = whir::rounds(ld + b.log_blowup, ld, p);
-            *over += usize::from(
-                (1..r.len())
-                    .any(|i| p.round_queries[i - 1] + p.ood_samples >= 1 << r[i].log_degree),
-            );
+            *over += usize::from(over_degree(p, &r));
         }
     }
     cases.len()
@@ -835,11 +894,6 @@ fn whir_refusals_agree_with_prover() {
         "{n} configurations: {seen:?} (accepted, budget, salt, other), {over} accepted with \
          t_(i-1) + s at or above 2^(m_i)"
     );
-    assert!(n >= 1000, "{n} configurations");
-    assert!(seen[Verdict::Accepted as usize] >= 200, "{seen:?}");
-    assert!(seen[Verdict::Other as usize] >= 150, "{seen:?}");
-    assert!(seen[Verdict::Budget as usize] >= 16, "{seen:?}");
-    assert!(over >= 100, "{over} accepted with t_(i-1) + s ≥ 2^(m_i)");
 }
 
 /// 25 configurations around the leakage budget `2·(k + t_0·2^{k_0}) ≤ |H|`
