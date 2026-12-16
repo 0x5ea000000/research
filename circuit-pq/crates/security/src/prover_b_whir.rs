@@ -91,11 +91,12 @@
 //! STARK-level sites ground as FRI's search grinds them, `m_0` over the
 //! admissible multiplicities, then for each round `i = 1, …, M − 1` the pair
 //! `(m_i, t_{i−1})`, `t_{i−1}` the fewest shift queries with round `i`'s terms
-//! at the target and `t_{i−1} + s < 2^{m_i}`, `m_i` (proven-JB) the one
-//! minimising `t_{i−1}` plus the queries its agreement alone would need next,
-//! then the fewest final queries `t_{M−1}` at the query proof of work. The
-//! commit grinding takes the most the cap allows, then less while no query
-//! is added. The configuration found is confirmed by [`assess_whir`].
+//! at the target, at most `2^24` (unlike STIR's, not bounded by the round's
+//! degree: WHIR has no quotient), `m_i` (proven-JB) the one minimising
+//! `t_{i−1}` plus the queries its agreement alone would need next, then the
+//! fewest final queries `t_{M−1}` at the query proof of work. The commit
+//! grinding takes the most the cap allows, then less while no query is
+//! added. The configuration found is confirmed by [`assess_whir`].
 
 use p3_security::proximity::LDR_M_CAP;
 use pq_prover_b::iopp::whir::{self, RoundDims, WhirParams};

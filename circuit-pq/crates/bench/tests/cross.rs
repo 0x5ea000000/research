@@ -124,9 +124,10 @@ where
 /// B-WHIR's parameters of the cross-check for the tested degree
 /// `2^log_degree`, with `b`'s blowup and `t_0 = b.num_queries`: a first fold
 /// of 2, later folds of 4 to 8 coefficients, one out-of-domain sample,
-/// `t_{i−1} = min(t, 2^{m_i} − 2)` in the rounds that commit (spec §12.9:
-/// `t_{i−1} + s < 2^{m_i}`) and `t_{M−1} = t`, `t` = `b.num_queries`. Not a
-/// secure configuration either.
+/// `t_{i−1} = min(t, 2^{m_i} − 2)` in the rounds that commit (fewer
+/// constraints than coefficients, which §12.9 allows but does not require)
+/// and `t_{M−1} = t`, `t` = `b.num_queries`. Not a secure configuration
+/// either.
 fn whir_params(b: &BParams, log_degree: usize) -> WhirParams {
     let t = b.num_queries;
     let mut p = WhirParams {
