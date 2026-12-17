@@ -582,37 +582,37 @@ suite!(kb_rpo_p2, KbRpoP2, Kb5, 24, 9, 5);
 // ---------------------------------------------------------------------------
 // A mixed suite and its RPO parent.
 
-/// A PoL proof of `From` given to the verifier of `To`, the same prover and
+/// A PoL proof of `Src` given to the verifier of `Dst`, the same prover and
 /// configuration, the same instance (the two suites share the statement):
 /// rejected, never with a panic, for A, B-FRI, B-STIR and B-WHIR. Each
 /// proof first verifies under its own suite.
 macro_rules! pol_does_not_cross {
     ($from:ty => $to:ty, $ef:ty, $w:literal, $d:literal, $salt:literal) => {{
-        type From = $from;
-        type To = $to;
+        type Src = $from;
+        type Dst = $to;
         type EF = $ef;
-        let v = read_vectors::<From>(&vectors_dir::<From>()).expect("vectors");
+        let v = read_vectors::<Src>(&vectors_dir::<Src>()).expect("vectors");
         let c = &v.pol;
-        let k = <EF as p3_field::BasedVectorSpace<<From as Suite>::F>>::DIMENSION;
-        let what = |prover: &str| format!("{} PoL: {prover}'s proof to {}", From::NAME, To::NAME);
+        let k = <EF as p3_field::BasedVectorSpace<<Src as Suite>::F>>::DIMENSION;
+        let what = |prover: &str| format!("{} PoL: {prover}'s proof to {}", Src::NAME, Dst::NAME);
 
-        let a = ZkPol::<From, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
+        let a = ZkPol::<Src, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
         let (proof, outputs) = a.prove(&c.public, &c.witness).expect("A proves");
         a.verify(&c.public, &outputs, &proof).expect("A verifies");
         let bytes = postcard::to_allocvec(&proof).expect("serialize");
-        let a_to = ZkPol::<To, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
+        let a_to = ZkPol::<Dst, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
         a_rejects_bytes(&what("A"), &bytes, |p| {
             a_to.verify(&c.public, &c.outputs, p)
         });
 
-        let (b, p) = b_zk_params::<From>();
-        let bf = BPol::<From, EF>::new(b.clone(), p).expect("B-FRI");
-        let bf_to = BPol::<To, EF>::new(b.clone(), p).expect("B-FRI");
+        let (b, p) = b_zk_params::<Src>();
+        let bf = BPol::<Src, EF>::new(b.clone(), p).expect("B-FRI");
+        let bf_to = BPol::<Dst, EF>::new(b.clone(), p).expect("B-FRI");
         let (sp, wp) = (stir_like(bf.prepared(), &b), whir_like(bf.prepared(), &b));
-        let bs = BPol::<From, EF, Stir>::new(b.clone(), sp.clone()).expect("B-STIR");
-        let bs_to = BPol::<To, EF, Stir>::new(b.clone(), sp).expect("B-STIR");
-        let bw = BPol::<From, EF, Whir>::new(b.clone(), wp.clone()).expect("B-WHIR");
-        let bw_to = BPol::<To, EF, Whir>::new(b, wp).expect("B-WHIR");
+        let bs = BPol::<Src, EF, Stir>::new(b.clone(), sp.clone()).expect("B-STIR");
+        let bs_to = BPol::<Dst, EF, Stir>::new(b.clone(), sp).expect("B-STIR");
+        let bw = BPol::<Src, EF, Whir>::new(b.clone(), wp.clone()).expect("B-WHIR");
+        let bw_to = BPol::<Dst, EF, Whir>::new(b, wp).expect("B-WHIR");
         macro_rules! b_case {
             ($label:literal, $from_prover:expr, $to_prover:expr) => {{
                 let (proof, outputs) = $from_prover

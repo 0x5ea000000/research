@@ -32,10 +32,12 @@ test vectors (§9), from `gl-rpo` and `kb-rpo`; their proof permutation is the P
 permutation of `gl-p2` and `kb-p2` (Plonky3's default constants of the same field and
 width). Field, width, rate, capacity, digest, `SECRET_LEN` and `TICKET_LIMBS` are the
 parent's. Their names are their own, so their bindings (§2.6 O6, §12.2), and with the
-proof permutation their circuit digests, differ from the parent's. The statement-level
-checks and tests (§2–§10) run on the four suites with one permutation; the statement
-layer of a mixed suite is its parent's by construction
-(`crates/primitives/tests/hashing.rs`, `mixed_suites_hash_statements_with_rpo`). Every
+proof permutation their circuit digests, differ from the parent's. The vectors and
+tables of §2–§10 are the four suites' with one permutation; the statement layer of a
+mixed suite is its parent's by construction, and is tested as such: the mixed suites
+read and reproduce their parent's vectors, and the statement-level tests run on them
+(`crates/primitives/tests/hashing.rs`, `mixed_suites_hash_statements_with_rpo`;
+`crates/statements/tests/vectors.rs`, `mixed_suites_read_the_parent_vectors`). Every
 other suite's proof permutation is its `P`.
 
 `gl-p2`, `gl-rpo` and `kb-p2` are the upstream Plonky3 instances at revision

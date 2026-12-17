@@ -228,7 +228,14 @@ impl SuiteExt {
             Self::GlRpoP2Gl5 => Self::GlRpoGl5,
             Self::KbRpoP2Kb5 => Self::KbRpoKb5,
             Self::KbRpoP2Kb8 => Self::KbRpoKb8,
-            other => other,
+            Self::GlP2Gl3 => Self::GlP2Gl3,
+            Self::GlP2Gl5 => Self::GlP2Gl5,
+            Self::GlRpoGl3 => Self::GlRpoGl3,
+            Self::GlRpoGl5 => Self::GlRpoGl5,
+            Self::KbP2Kb5 => Self::KbP2Kb5,
+            Self::KbP2Kb8 => Self::KbP2Kb8,
+            Self::KbRpoKb5 => Self::KbRpoKb5,
+            Self::KbRpoKb8 => Self::KbRpoKb8,
         }
     }
 
