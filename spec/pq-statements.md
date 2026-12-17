@@ -112,8 +112,8 @@ a unit test of `rpo.rs`).
 *Caveat*: no published third-party cryptanalysis of RPO over KoalaBear with `α = 3`
 exists. The 8 rounds are the generic Rescue-Prime count for `λ = 128`, not the result
 of an analysis specific to KoalaBear. `kb-rpo-p2` hashes its statements with this
-permutation, so the caveat applies to it as well. What the published bounds, evaluated
-at these parameters, do give:
+permutation, so the caveat applies to it as well. What the published bounds and results
+say at these parameters:
 
 - *Statistical attacks* are out of reach from the first round. `x^3` is 2-uniform, so
   an active S-box has differential probability at most `2/p = 2^-29.99` and (Weil

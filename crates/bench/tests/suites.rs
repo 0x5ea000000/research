@@ -135,7 +135,15 @@ fn select_names_suites_in_table_order() {
     );
 }
 
-/// The specs of `rows` with each mixed suite replaced by its parent.
+/// Asserts that every spec of `specs` is of a mixed suite.
+fn assert_mixed(specs: impl IntoIterator<Item = Spec>) {
+    for s in specs {
+        assert!(SuiteExt::MIXED.contains(&s.suite_ext), "{}", s.key());
+    }
+}
+
+/// The specs of `specs` with each mixed suite replaced by its statement
+/// suite (its RPO parent); every spec must be of a mixed suite.
 fn as_parents(specs: impl IntoIterator<Item = Spec>) -> Vec<Spec> {
     specs
         .into_iter()
@@ -173,7 +181,7 @@ fn prover_a_sections_on_the_mixed_suites() {
     );
     let poq = rows::poq_rows(&instances, &SuiteExt::MIXED);
     assert_eq!(poq.len(), 9);
-    as_parents(poq.iter().map(|r| r.spec));
+    assert_mixed(poq.iter().map(|r| r.spec));
     let check = rows::model_check_rows(&instances, &SuiteExt::MIXED);
     assert_eq!(check.len(), 10);
     assert_eq!(
@@ -185,7 +193,7 @@ fn prover_a_sections_on_the_mixed_suites() {
     );
     let grinding = rows::grinding_rows(&instances, &main);
     assert!(!grinding.is_empty());
-    as_parents(grinding.iter().map(|r| r.spec));
+    assert_mixed(grinding.iter().map(|r| r.spec));
     // One cell: the shape sweep follows its main rows' suites.
     let one: Vec<_> = main
         .iter()
@@ -228,10 +236,10 @@ fn prover_b_sections_on_the_mixed_suites() {
         );
         let baseline = rows_b::baseline_rows(&instances, prover, &SuiteExt::MIXED);
         assert_eq!(baseline.len(), 20, "{prover:?}");
-        as_parents(baseline.iter().map(|r| r.spec));
+        assert_mixed(baseline.iter().map(|r| r.spec));
         let poq = rows_b::poq_rows(&instances, prover, &SuiteExt::MIXED);
         assert_eq!(poq.len(), 9, "{prover:?}");
-        as_parents(poq.iter().map(|r| r.spec));
+        assert_mixed(poq.iter().map(|r| r.spec));
     }
     assert_eq!(
         pq_bench::rows_stir::stir_main_specs(&SuiteExt::MIXED).len(),
@@ -273,12 +281,13 @@ fn prover_b_sections_on_the_mixed_suites() {
     assert_eq!(cells[0].base.suite_ext, SuiteExt::GlRpoP2Gl3);
     let grinding = rows_b::grinding_rows(&instances, &main);
     assert!(!grinding.is_empty());
-    as_parents(grinding.iter().map(|r| r.spec));
+    assert_mixed(grinding.iter().map(|r| r.spec));
 }
 
 /// Without `--suites`, every prover's run builds exactly the rows of its
 /// committed CSV: a dry run of the main, PoQ, baseline and grinding sections
-/// (and prover A's model check) finds every row it builds done there, and
+/// (and the model checks of prover A, B-STIR and B-WHIR; B-FRI's run has
+/// none) finds every row it builds done there, and
 /// builds the committed counts. With `--suites kb-rpo-p2,gl-rpo-p2` and a
 /// CSV of its own, the run builds those suites' rows only and writes
 /// nothing.
@@ -288,8 +297,8 @@ fn default_runs_build_the_committed_rows() {
     let runs: Vec<(Prover, &str, std::process::Child, std::process::Child)> = [
         (Prover::A, "main,poq,baseline,grinding,model-check"),
         (Prover::BFri, "main,poq,baseline,grinding"),
-        (Prover::BStir, "main,poq,baseline,grinding"),
-        (Prover::BWhir, "main,poq,baseline,grinding"),
+        (Prover::BStir, "main,poq,baseline,grinding,model-check"),
+        (Prover::BWhir, "main,poq,baseline,grinding,model-check"),
     ]
     .into_iter()
     .map(|(prover, sections)| {
@@ -356,8 +365,8 @@ fn default_runs_build_the_committed_rows() {
 /// `--suites` errors exit with status 2 before sizing any row: an unknown
 /// name (listing the valid ones); a mixed suite on the default CSV or on a
 /// committed CSV named by `--csv`, which hold the four suites' rows (for a
-/// run, the wallet pass and the markdown alike); a selection with
-/// `--repin`.
+/// run, the wallet pass and the markdown alike), and a `--keys` row of a
+/// mixed suite there; a selection with `--repin`.
 #[test]
 fn suites_errors_exit_before_sizing() {
     for args in [
@@ -435,6 +444,47 @@ fn suites_errors_exit_before_sizing() {
         let (stdout, stderr) = text(&out);
         assert!(
             stderr.contains("needs --csv <stem> of its own")
+                && stderr.contains("holds the rows of"),
+            "{args:?}: {stderr}"
+        );
+        assert!(stdout.is_empty());
+    }
+    // A `--keys` row of a mixed suite on a committed CSV, the prover's own
+    // or another's: the keys name their suites.
+    let a_key = rows::main_specs(&SuiteExt::MIXED, QUERY_POW, MAX_GRINDING)[0].key();
+    let b_key =
+        rows_b::main_specs(Prover::BStir, &SuiteExt::MIXED, QUERY_POW, MAX_GRINDING)[0].key();
+    for args in [
+        vec![
+            "--keys",
+            a_key.as_str(),
+            "--csv",
+            pq_bench::fast_report::CSV_STEM,
+            "--dry-run",
+        ],
+        vec![
+            "--keys",
+            a_key.as_str(),
+            "--csv",
+            pq_bench::rows_whir::WHIR_CSV_STEM,
+            "--dry-run",
+        ],
+        vec![
+            "--prover",
+            "b-stir",
+            "--keys",
+            b_key.as_str(),
+            "--csv",
+            pq_bench::rows_stir::STIR_CSV_STEM,
+            "--dry-run",
+        ],
+    ] {
+        let out = matrix(&args).output().expect("run the matrix binary");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let (stdout, stderr) = text(&out);
+        assert!(
+            stderr.contains("--keys: ")
+                && stderr.contains("needs --csv <stem> of its own")
                 && stderr.contains("holds the rows of"),
             "{args:?}: {stderr}"
         );

@@ -83,7 +83,9 @@ pub trait Suite: private::Sealed + Clone + Copy + Send + Sync + 'static {
     /// constants (Poseidon2-GL-12 or Poseidon2-KB-24), whatever the suite's
     /// own permutation: the permutation of the prover's counter-mode bulk
     /// randomness (spec §1.5, `PROOF_RNG_CTR_V1`). On `gl-p2` and `kb-p2` it
-    /// is [`Self::permute`]. Panics unless `state.len() == WIDTH`.
+    /// is [`Self::permute`], and on the mixed suites (`gl-rpo-p2`,
+    /// `kb-rpo-p2`) [`Self::proof_permute`]. Panics unless
+    /// `state.len() == WIDTH`.
     fn poseidon2_permute(state: &mut [Self::F]);
 
     /// [`Self::poseidon2_permute`] on every lane of a state of the field's

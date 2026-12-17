@@ -728,7 +728,7 @@ mod tests {
     /// A mixed suite's AIR is its statement suite's: the same serialization
     /// (the circuit digest differs only by the proof hash that absorbs it).
     #[test]
-    fn mixed_suite_air_is_the_statement_suite_s() {
+    fn mixed_suite_air_is_its_statement_suites() {
         assert_eq!(
             circuit::<GlRpoP2>().air().digest_input(),
             circuit::<GlRpo>().air().digest_input()

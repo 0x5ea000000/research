@@ -167,7 +167,8 @@
 //!   (the error lists the valid ones). The wallet pass measures the selected
 //!   suites' rows of its CSV only, every row without `--suites`; `--repin`
 //!   refuses it (status 2); `--keys` ignores it (the keys name their
-//!   suites).
+//!   suites), and a key of a mixed suite with `--csv` a committed CSV's
+//!   stem exits with status 2 as well.
 //! - `--markdown` on a CSV that holds rows of a mixed suite
 //!   (`pq_bench::report_mixed`) prints the prover's tables with every
 //!   comparator (prover A's for B-FRI; A's and B-FRI's for B-STIR; A's,
@@ -432,6 +433,22 @@ fn args() -> Args {
                 .into_iter()
                 .collect::<Vec<_>>()
                 .join(", ")
+        );
+        std::process::exit(2);
+    }
+    // `--keys` names its rows' suites: a key of another suite never lands
+    // in a committed CSV either.
+    if a.csv_set
+        && COMMITTED_STEMS.contains(&a.csv.as_str())
+        && let Some(key) = a
+            .keys
+            .iter()
+            .find(|k| Spec::from_key(k).is_some_and(|s| !SuiteExt::ALL.contains(&s.suite_ext)))
+    {
+        eprintln!(
+            "error: --keys: {key} is a row of {}, which needs --csv <stem> of its own (the committed CSV {} holds the rows of the four suites)",
+            Spec::from_key(key).map_or("?", |s| s.suite_ext.suite()),
+            a.csv
         );
         std::process::exit(2);
     }
