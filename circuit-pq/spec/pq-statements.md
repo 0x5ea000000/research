@@ -12,7 +12,10 @@ Reference implementation: `crates/primitives` (§1–§4) and `crates/statements
 
 A *suite* fixes a prime field `F_p`, a permutation `P` of `F_p^W`, and the derived
 sponge (§1.2) and compression (§1.4). `D` is the digest length; it is also the sponge
-capacity. `R = W − D` is the sponge rate.
+capacity. `R = W − D` is the sponge rate. `P` is the *statement permutation*: every
+hash of §1–§8 applies it. A suite also fixes the *proof permutation* of proof-system
+hashing (§1.5), a permutation of `F_p^W` too: `P` itself in the first four suites below,
+Poseidon2 in the two mixed suites.
 
 | Suite | Field, `p` | Permutation | `α` | `W` | `R` | `D` | `SECRET_LEN` | `TICKET_LIMBS` | Rounds | Instance and source of the rounds |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -20,6 +23,22 @@ capacity. `R = W − D` is the sponge rate.
 | `gl-rpo` | Goldilocks, `2^64 − 2^32 + 1` | RPO       | 7 | 12 | 8  | 4 | 3 | 3 | 7 | Plonky3 `RpoGoldilocks::from_standard_constants` = RPO of eprint 2022/1577 with `(c = 4, λ = 128)`; interoperable with Miden-crypto. |
 | `kb-p2`  | KoalaBear, `2^31 − 2^24 + 1`  | Poseidon2 | 3 | 24 | 15 | 9 | 6 | 5 | `R_F = 8`, `R_P = 23` | Plonky3 `default_koalabear_poseidon2_24`. `R_P`: Gröbner bound `⌈20.23⌉ = 21`, `⌈1.075 · 21⌉ = 23`; `R_F`: statistical bound 6, +2. |
 | `kb-rpo` | KoalaBear, `2^31 − 2^24 + 1`  | RPO (with concluding linear step) | 3 | 24 | 15 | 9 | 6 | 5 | 8 | `KbRpoPermutation` (`crates/primitives/src/rpo.rs`): the structure, MDS matrix and S-box of Plonky3 `RpoKoalaBear` (layout of RPO-M31, eprint 2024/1635, with the smallest valid S-box of KoalaBear), 8 rounds, constants from the seed `"RPO(2130706433,24,9,128)"` (derivation below). |
+| `gl-rpo-p2` | Goldilocks, `2^64 − 2^32 + 1` | statements: RPO; proofs: Poseidon2 | 7 | 12 | 8  | 4 | 3 | 3 | 7; `R_F = 8`, `R_P = 22` | `P`: the permutation of `gl-rpo`; proof permutation: the permutation of `gl-p2` (§1.5). |
+| `kb-rpo-p2` | KoalaBear, `2^31 − 2^24 + 1`  | statements: RPO (with concluding linear step); proofs: Poseidon2 | 3 | 24 | 15 | 9 | 6 | 5 | 8; `R_F = 8`, `R_P = 23` | `P`: the permutation of `kb-rpo`; proof permutation: the permutation of `kb-p2` (§1.5). |
+
+**Mixed suites.** `gl-rpo-p2` and `kb-rpo-p2` take their statement permutation `P`,
+and with it the tags (§1.3), the sponge, Jive, every statement, its AIR (§2.6) and its
+test vectors (§9), from `gl-rpo` and `kb-rpo`; their proof permutation is the Poseidon2
+permutation of `gl-p2` and `kb-p2` (Plonky3's default constants of the same field and
+width). Field, width, rate, capacity, digest, `SECRET_LEN` and `TICKET_LIMBS` are the
+parent's. Their names are their own, so their bindings (§2.6 O6, §12.2), and with the
+proof permutation their circuit digests, differ from the parent's. The vectors and
+tables of §2–§10 are the four suites' with one permutation; the statement layer of a
+mixed suite is its parent's by construction, and is tested as such: the mixed suites
+read and reproduce their parent's vectors, and the statement-level tests run on them
+(`crates/primitives/tests/hashing.rs`, `mixed_suites_hash_statements_with_rpo`;
+`crates/statements/tests/vectors.rs`, `mixed_suites_read_the_parent_vectors`). Every
+other suite's proof permutation is its `P`.
 
 `gl-p2`, `gl-rpo` and `kb-p2` are the upstream Plonky3 instances at revision
 `0d803737b681774186cd283b1fd2d8e493655c82`, unmodified; the test suite pins each to the
@@ -92,7 +111,46 @@ a unit test of `rpo.rs`).
 
 *Caveat*: no published third-party cryptanalysis of RPO over KoalaBear with `α = 3`
 exists. The 8 rounds are the generic Rescue-Prime count for `λ = 128`, not the result
-of an analysis specific to KoalaBear.
+of an analysis specific to KoalaBear. `kb-rpo-p2` hashes its statements with this
+permutation, so the caveat applies to it as well. What the published bounds and results
+say at these parameters:
+
+- *Statistical attacks* are out of reach from the first round. `x^3` is 2-uniform, so
+  an active S-box has differential probability at most `2/p = 2^-29.99` and (Weil
+  bound, eprint 2020/820 §3.1) linear correlation at most `2/√p`; the MDS matrix forces
+  at least `m + 1 = 25` active S-boxes per round (eprint 2019/426, Appendix H). One
+  round bounds a differential trail by `2^-749.7` and a linear correlation by
+  `2^-362.4`. The differential round count of eprint 2020/1143 §4.1 is `ℓ0 = 0.341`.
+  The bounds assume the matrix is MDS; its 1 × 1 to 3 × 3 minors are non-zero, as are
+  samples of the larger ones, which is evidence and not a proof.
+- *The Gröbner-basis estimate* of eprint 2020/1143 §2.4 first exceeds `2^128` at 3
+  rounds (`2^216.4`, against `2^119.6` at 2); at 8 rounds it is `2^696.2`.
+- *Degree arguments give no security at this field size.* The inverse S-box gives
+  the univariate degree its maximum `p − 1` within the first round, at any field size
+  (the design intent of Rescue, eprint 2019/426). Over KoalaBear (`p ≈ 2^31`), as over
+  Goldilocks (`p ≈ 2^64`), that maximum is far below `2^128`, so degree arguments give
+  no security of their own, for `kb-rpo` as for `gl-rpo`; univariate interpolation is
+  no better than generic search. The margin rests on the multivariate algebraic
+  bounds.
+- *Published algebraic attacks on Rescue-type permutations.* Eprint 2024/347 §4.3
+  reports that the FreeLunch technique does not directly apply to RPO and
+  Rescue-Prime, which invert in every branch. The resultant attacks of eprint
+  2024/886, 2025/259 and 2026/1281 report results on width-3 Rescue instances over
+  large fields; the deepest practical solution they report is 6 rounds (19 variables
+  of the folded system, against 193 at 8 rounds of `kb-rpo`). Their complexities have
+  not been re-derived for a width-24 permutation over a 31-bit field. The Bézout
+  bound on the ideal degree of the folded system, `α^{m·N}`, is `2^114.1` at 3 rounds
+  and `2^304.3` at 8; it is an upper bound, so a cost estimate taken from it holds
+  only if the true ideal degree is close to it.
+- *The circulant MDS commutes with the cyclic rotation and the S-box layer is
+  element-wise*, so for every divisor `d` of 24 the subspace of period-`d` states is
+  preserved by both layers; as both S-boxes are odd, so is the subspace of
+  anti-periodic states (`v_{i+d} = −v_i`, `d ∈ {1, 2, 3, 4, 6, 12}`). The round
+  constants break all of them in every round: each `ARK` vector has minimal rotation
+  period 24 and lies in no anti-periodic subspace.
+
+None of this is specific cryptanalysis of `α = 3` over KoalaBear, and no external
+review of the instance has been published.
 
 **Poseidon2 margins.** Minimum round numbers for 128 bits (bounds of the Poseidon2
 paper, as in its round-number script) against the deployed ones:
@@ -186,7 +244,10 @@ hash of the three checkers).
    no length).
 3. The tag is `state[D..2D−1]`, the first `D − 1` squeezed elements.
 
-The tags are constants of the suite (computed once). The derivation has no length
+The tags are constants of the suite (computed once), derived with the statement
+permutation `P` in every suite, the four proof-system tags included (in the mixed suites
+they are the parent's, although proof-system hashing applies the proof permutation,
+§1.5). The derivation has no length
 encoding; it is only applied to the 18 fixed names, none of which ends in a NUL byte,
 and the resulting 18 tags are checked pairwise distinct and non-zero for every suite. A
 non-zero tag also separates the main sponge (capacity `[n, tag]`) from the tag
@@ -238,8 +299,18 @@ collisions on different inputs are generic collisions with the bounds above.
 
 ### 1.5 Domain separation from proof-system hashing
 
-The proof systems that prove these statements (§12 and prover A) hash with the same permutation
-`P`: Merkle commitments (leaves and 2-to-1 nodes) and the Fiat–Shamir sponge. Generic
+The proof systems that prove these statements (§12 and prover A) hash with the suite's
+*proof permutation* (§1.1): Merkle commitments (leaves and 2-to-1 nodes), the
+Fiat–Shamir sponge and its proofs of work, and the prover's RNG hedge. In `gl-p2`,
+`gl-rpo`, `kb-p2` and `kb-rpo` it is the statement permutation `P`; in `gl-rpo-p2` and
+`kb-rpo-p2` it is the Poseidon2 permutation of `gl-p2` and `kb-p2`, not `P`. Below, `P`
+applied by proof-system hashing denotes the proof permutation; the statement inputs
+(S1–S3, J) are inputs of the statement permutation. The rules of this section apply in
+every suite, the mixed ones included (normative): there the two uses apply different
+permutations, which separates them further, but the separation does not rest on it,
+and the tags of the proof-system DSTs are those of §1.3 (derived with the statement
+permutation). Where the proof permutation is `P`, the statements and the proofs hash
+with the same permutation. Generic
 collision and preimage bounds would survive a shared input space, but a zero-knowledge
 proof in the random-oracle model programs the Fiat–Shamir oracle, and a simulator
 cannot program `P` on inputs that the relation also evaluates. The two uses must
@@ -282,8 +353,9 @@ Proof-system hashing applies `P` only to inputs built as follows:
   `[i, tag(PROOF_RNG_CTR_V1)]` with `i` a block index, a secret key `k` of `D` elements
   over lanes `D..2D`, lanes `2D..W−1` zero and lane `W − 1` the reserved `1`. Its
   permutation is Poseidon2 of the suite's field and width (Plonky3's default constants)
-  in every suite, so on `gl-p2` and `kb-p2` it is `P`, and on `gl-rpo` and `kb-rpo` it is
-  not `P` and these inputs are no inputs of `P`.
+  in every suite, so on `gl-p2` and `kb-p2` it is `P`, on `gl-rpo` and `kb-rpo` it is
+  not `P` and these inputs are no inputs of `P`, and on `gl-rpo-p2` and `kb-rpo-p2` it is
+  the proof permutation, as on `gl-p2` and `kb-p2`.
 
 **Leaf and RNG-hedge sponges** (fixed length `len`, bound by the capacity). Split the
 input into blocks of `R − 1` elements, the last one zero-filled. For each block,
@@ -459,7 +531,8 @@ below, one per bulk generator of a proof, i.e. three per attempt):
   counter lane (chosen, structured inputs under a secret key: the assumption of keyed
   counter or Farfalle-style modes on a permutation). On `gl-rpo` and `kb-rpo` it adds
   Poseidon2 to the suite's trust base, for the prover's randomness only (soundness and
-  the verifier use RPO alone).
+  the verifier use RPO alone). On `gl-rpo-p2` and `kb-rpo-p2` Poseidon2 is already the
+  proof permutation.
 - *ChaCha12*: ChaCha12 is a pseudorandom generator, the assumption already made for the
   hiding PCS's masks (below).
 
@@ -556,8 +629,8 @@ reveals nothing more than one proof. `e` and the generators' states are never ab
 by the transcript or a Merkle tree; generator outputs enter the proof only as the random
 values they are drawn for (salts, masks). The hedge's permutation inputs are apart from
 the transcript's and the trees' by its tag (first blocks), lane `W − 1` (nodes) and the
-IV-hit term (below), and so are the counter-mode blocks' by theirs (on the RPO suites
-they are not inputs of `P` at all). No other hash uses either tag.
+IV-hit term (below), and so are the counter-mode blocks' by theirs (on `gl-rpo` and
+`kb-rpo` they are not inputs of `P` at all). No other hash uses either tag.
 
 Disjoint by construction, for every block and every node:
 
@@ -589,8 +662,11 @@ for the statements (`[n, tag]` for the 13 statement tags and the wallet tag and 
 and the zero capacity of S2, which is not a tag), `p + 1` for the public proof hashing
 (`[len, tag(PROOF_LEAF_V1)]` for any `len`, and `[0, tag(PROOF_TRANSCRIPT_V1)]`) and `2p`
 for the secret inputs (`[len, tag(PROOF_RNG_V1)]` for any `len`, and
-`[i, tag(PROOF_RNG_CTR_V1)]` for any block index `i`; on the RPO suites the latter are
-not inputs of `P`, which only lowers the count). A query of one group can hit the
+`[i, tag(PROOF_RNG_CTR_V1)]` for any block index `i`; on `gl-rpo` and `kb-rpo` the latter
+are not inputs of `P`, which only lowers the count; in the mixed suites the statement
+inputs are inputs of the statement permutation and the other two groups' of the proof
+permutation, so a query of one permutation meets only the starting capacities of its
+own, which lowers the counts too). A query of one group can hit the
 starting capacities of the other two: `(p + 1) + 2p = 3p + 1` for a statement query,
 `(14p + 1) + 2p = 16p + 1` for a public proof query, `(14p + 1) + (p + 1) = 15p + 2` for
 a secret query (a node's `l` meets only the `14p + 1` statement capacities: a node and a
@@ -1115,8 +1191,9 @@ followed by the elements.
 
 1. The statement ID, a byte string (ASCII): `"logos-pq/ZKTransfer/v2"`,
    `"logos-pq/PoL/v2"` or `"logos-pq/PoQ/v2"`.
-2. The suite name, a byte string (ASCII): `"gl-p2"`, `"gl-rpo"`, `"kb-p2"` or
-   `"kb-rpo"` (§1.1).
+2. The suite name, a byte string (ASCII): `"gl-p2"`, `"gl-rpo"`, `"kb-p2"`,
+   `"kb-rpo"`, `"gl-rpo-p2"` or `"kb-rpo-p2"` (§1.1): a mixed suite's own name, not its
+   statement suite's.
 3. The configuration, a list of 13 elements in this order: the extension degree `k`;
    `log2` of the blowup; the number of queries; the proof-of-work bits of each
    grinding site in transcript order (lookup, out-of-domain, batch, commit, query); the
@@ -1150,7 +1227,8 @@ followed by the elements.
 4. the count bounds: the four gate-cell weights, then the input-port weights in port
    order, then the output-port weights in port order (the last two absent without a
    hash part);
-5. the suite's constraint constants outside the periodic columns: on kb-rpo, `c_fin`
+5. the suite's constraint constants outside the periodic columns: on kb-rpo (and
+   kb-rpo-p2, whose AIR is kb-rpo's), `c_fin`
    (`W` elements), then round 0's forward and inverse constants (`W` each: the
    permutation's first round is checked against its input in the sponge and Jive
    constraints, and its concluding step is the output expression); nothing on the
@@ -1217,11 +1295,11 @@ the revision of §1.1, Plonky3 computes the 32-byte pattern fingerprint of item 
 Keccak-256 in every prove and every verify, and its seeds (item 6 and the FRI layer's)
 carry such a fingerprint. Apart from the prover's randomness (§1.5: the hiding PCS's
 ChaCha12, accepted above, and the bulk generator, ChaCha12 or Poseidon2 in counter
-mode, which on the RPO suites is not the suite permutation), this is the only primitive
-other than the suite permutation in proving and verifying, and it is accepted, not patched, as a constant of the protocol's shape: its
+mode, which on `gl-rpo` and `kb-rpo` is not the suite permutation), this is the only primitive
+other than the suite's permutations in proving and verifying, and it is accepted, not patched, as a constant of the protocol's shape: its
 input is the static interaction pattern, a function of the statement, the suite and the
 configuration, never of a witness, a public value or a prover message. No security
-property relies on Keccak. Fiat–Shamir runs only `P`, over the seed's bytes as over
+property relies on Keccak. Fiat–Shamir runs only the proof permutation, over the seed's bytes as over
 every other input, so soundness and zero knowledge take the 32 bytes as given constants.
 Binding does not rest on the fingerprint: the statement ID, the suite, the configuration
 and the circuit digest (items 1–4) are absorbed before it and determine the pattern, so
@@ -2147,7 +2225,10 @@ Reference implementation: `crates/statements/src/vectors.rs`; generator
 
     cargo run -p pq-statements --bin gen_vectors -- vectors
 
-writes `vectors/{gl-p2,gl-rpo,kb-p2,kb-rpo}/{pol,transfer,poq}.json` with seed 1.
+writes `vectors/{gl-p2,gl-rpo,kb-p2,kb-rpo}/{pol,transfer,poq}.json` with seed 1. The
+mixed suites have no files of their own: their statements are their parent's, and they
+read and write the parent's (`gl-rpo`, `kb-rpo`; the reader and the writer key the files
+by the statement suite's name, `Suite::STATEMENT_NAME`).
 
 **Content.** Per suite, honest instances with their outputs (`check_*` of the instance):
 PoL (`build_pol`, §7), ZKTransfer with 4 active inputs and 8 active outputs
@@ -2159,7 +2240,8 @@ builders, the generator and its samplers: a change to any of them changes the ve
 which a test detects (below).
 
 **Format.** Each file is a JSON object `{"suite", "relation", "seed", "cases"}`, with
-`suite` the suite name (§1.1), `relation` one of `pol`, `transfer`, `poq`, and `cases` a
+`suite` the name of the suite whose statements they are (§1.1; a mixed suite's parent),
+`relation` one of `pol`, `transfer`, `poq`, and `cases` a
 list of `{"public", "witness", "outputs"}` (one case for PoL and ZKTransfer, three for
 PoQ). The keys of the public inputs, witness and outputs are the field names of the
 reference types, which follow §6–§8; object keys are written sorted. Encodings:
@@ -2553,7 +2635,9 @@ duplex that absorbs the differing element has different inputs in A and B (the b
 before it are equal), and a B transcript never equals an A transcript. The protocol
 strings are also distinct from the statement IDs and the suite names
 (`protocol_strings_are_disjoint_from_statement_ids` of `pq-prover` checks both claims
-in every suite).
+in every suite). Item 2 is the suite's own name in B as in A, the mixed suites' included:
+a `kb-rpo-p2` binding differs from a `kb-rpo` one within item 2, although the two suites
+share the statements and the AIR.
 
 ### 12.3 Commitments
 

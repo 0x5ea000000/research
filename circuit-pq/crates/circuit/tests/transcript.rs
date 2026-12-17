@@ -2,8 +2,8 @@
 //! (N6), on the three statements, the four suites and their extensions.
 //!
 //! - `circuit_digest_golden` (every build): the circuit digest of each
-//!   statement and suite (O6 item 4) is pinned; see [`GOLDEN`] for the
-//!   version rule.
+//!   statement and suite (O6 item 4), the mixed suites' included, is
+//!   pinned; see [`GOLDEN`] for the version rule.
 //! - `n6` (release builds; GL³ and KB⁵, the smallest extension of each
 //!   field): an honest ZK proof of each statement (PoQ: the core role) is
 //!   accepted with the honest inputs and rejected — an `Err`, never a panic
@@ -50,7 +50,7 @@ use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, VerifyError};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite, bytes_to_elems};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, bytes_to_elems};
 use pq_prover::{StatementId, ZkParams, circuit_digest};
 use pq_statements::transfer::{TransferOutputs, TransferPublic};
 use pq_statements::vectors::read_vectors;
@@ -58,7 +58,7 @@ use pq_statements::vectors::read_vectors;
 fn vectors_dir<S: Suite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 // ---------------------------------------------------------------------------
@@ -88,6 +88,12 @@ const GOLDEN: &[(&str, &str, &[u64])] = &[
     ("logos-pq/ZKTransfer/v2", "kb-rpo", &[869557115, 1137246532, 1190430051, 1404566298, 1421073140, 1658413478, 1503379777, 79228401, 1800582537]),
     ("logos-pq/PoL/v2", "kb-rpo", &[641750844, 532757823, 1932961899, 699958620, 1508097444, 1530314691, 1831116045, 1036806479, 1877532931]),
     ("logos-pq/PoQ/v2", "kb-rpo", &[1680595790, 1005505363, 1570687287, 1343666064, 1265833586, 1211144587, 386772062, 151871324, 1656140423]),
+    ("logos-pq/ZKTransfer/v2", "gl-rpo-p2", &[6234317149821918223, 2172508728115534037, 11507148941885701396, 3169424831545350743]),
+    ("logos-pq/PoL/v2", "gl-rpo-p2", &[11953480170064661986, 17500725646727929840, 8072338261459050469, 4052554663496891002]),
+    ("logos-pq/PoQ/v2", "gl-rpo-p2", &[228943114315188165, 9163199881563767463, 3391633590177574140, 6595529516446137137]),
+    ("logos-pq/ZKTransfer/v2", "kb-rpo-p2", &[1699745217, 1666052898, 887500285, 1837229911, 501155009, 722127283, 1947827891, 508641144, 485921530]),
+    ("logos-pq/PoL/v2", "kb-rpo-p2", &[1120404432, 188658769, 1464920610, 1354616033, 997500759, 957495517, 1194223172, 1208855186, 934303963]),
+    ("logos-pq/PoQ/v2", "kb-rpo-p2", &[2117566828, 873403923, 846821917, 1177137781, 458545485, 47737923, 1847792247, 209404348, 865262563]),
 ];
 
 /// The circuit digests of the three statements of `S`.
@@ -135,6 +141,8 @@ fn circuit_digest_golden() {
     mismatches.extend(golden_mismatches::<GlRpo>());
     mismatches.extend(golden_mismatches::<KbP2>());
     mismatches.extend(golden_mismatches::<KbRpo>());
+    mismatches.extend(golden_mismatches::<GlRpoP2>());
+    mismatches.extend(golden_mismatches::<KbRpoP2>());
     assert!(
         mismatches.is_empty(),
         "circuit digests changed (version rule: GOLDEN):\n{}",
@@ -142,13 +150,17 @@ fn circuit_digest_golden() {
     );
 }
 
-/// The twelve digests are pairwise distinct.
+/// The eighteen digests are pairwise distinct: a mixed suite's differ from
+/// its RPO parent's (a circuit digest is a proof leaf hash, under the mixed
+/// suite's proof permutation).
 #[test]
 fn circuit_digests_distinct() {
     let mut all = digests::<GlP2>();
     all.extend(digests::<GlRpo>());
     all.extend(digests::<KbP2>());
     all.extend(digests::<KbRpo>());
+    all.extend(digests::<GlRpoP2>());
+    all.extend(digests::<KbRpoP2>());
     for (i, a) in all.iter().enumerate() {
         for b in &all[i + 1..] {
             assert_ne!(a.1, b.1);

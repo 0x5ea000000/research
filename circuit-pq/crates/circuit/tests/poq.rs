@@ -77,7 +77,7 @@ fn order<S: AirSuite>() -> u64 {
 fn vectors_dir<S: AirSuite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 // ---------------------------------------------------------------------------

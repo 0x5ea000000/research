@@ -77,7 +77,7 @@ type Malformed<F> = (TransferPublic<F>, TransferOutputs<F>, PublicEncodingError)
 fn vectors_dir<S: AirSuite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 fn check_with<S: AirSuite>(

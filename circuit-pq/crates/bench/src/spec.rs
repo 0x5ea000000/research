@@ -148,7 +148,7 @@ impl Statement {
     }
 }
 
-/// A suite with the challenge extension it is proven over: the four suites
+/// A suite with the challenge extension it is proven over: the six suites
 /// of spec §1, GL³ and GL⁵ on Goldilocks, KB⁵ and KB⁸ on KoalaBear (security
 /// review §4.2: the extensions Plonky3 provides that can reach 128 bits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -169,10 +169,20 @@ pub enum SuiteExt {
     KbRpoKb5,
     /// kb-rpo over KB⁸.
     KbRpoKb8,
+    /// gl-rpo-p2 over GL³.
+    GlRpoP2Gl3,
+    /// gl-rpo-p2 over GL⁵.
+    GlRpoP2Gl5,
+    /// kb-rpo-p2 over KB⁵.
+    KbRpoP2Kb5,
+    /// kb-rpo-p2 over KB⁸.
+    KbRpoP2Kb8,
 }
 
 impl SuiteExt {
-    /// Every suite and extension, in table order.
+    /// The four suites that hash statements and proofs with one permutation
+    /// and their extensions, in table order: the row sets of a matrix run
+    /// without `--suites`, those of the committed CSVs.
     pub const ALL: [Self; 8] = [
         Self::GlP2Gl3,
         Self::GlP2Gl5,
@@ -184,6 +194,71 @@ impl SuiteExt {
         Self::KbRpoKb8,
     ];
 
+    /// The two mixed suites (RPO statements, Poseidon2 proofs) and their
+    /// extensions, in table order; not in [`Self::ALL`]: a matrix run builds
+    /// their rows when `--suites` selects them ([`Self::select`]).
+    pub const MIXED: [Self; 4] = [
+        Self::GlRpoP2Gl3,
+        Self::GlRpoP2Gl5,
+        Self::KbRpoP2Kb5,
+        Self::KbRpoP2Kb8,
+    ];
+
+    /// Every suite and extension: [`Self::ALL`], then [`Self::MIXED`].
+    pub fn every() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().chain(Self::MIXED)
+    }
+
+    /// The suite names, in table order (each once).
+    pub fn suite_names() -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = Vec::new();
+        for s in Self::every() {
+            if !names.contains(&s.suite()) {
+                names.push(s.suite());
+            }
+        }
+        names
+    }
+
+    /// The suites and extensions `--suites <list>` selects: those of the
+    /// named suites (both extensions of each), or every one for `all`, in
+    /// table order whatever the order of the list. Without `--suites` a
+    /// matrix run builds [`Self::ALL`].
+    ///
+    /// # Errors
+    ///
+    /// An empty list, or a name that is no suite's: the error lists the
+    /// valid names.
+    pub fn select(list: &str) -> Result<Vec<Self>, String> {
+        let names: Vec<&str> = list.split(',').map(str::trim).collect();
+        let valid = Self::suite_names();
+        if let Some(bad) = names.iter().find(|n| **n != "all" && !valid.contains(n)) {
+            return Err(format!(
+                "--suites: unknown suite {bad:?} (valid: {},all)",
+                valid.join(",")
+            ));
+        }
+        if names.contains(&"all") {
+            return Ok(Self::every().collect());
+        }
+        Ok(Self::every()
+            .filter(|s| names.contains(&s.suite()))
+            .collect())
+    }
+
+    /// The suites and extensions of the model checks among `suites`: per
+    /// field, the first of the field in table order (gl-p2 GL³ and kb-p2
+    /// KB⁵ for [`Self::ALL`], the fastest to prove).
+    pub fn model_check(suites: &[Self]) -> Vec<Self> {
+        [
+            pq_security::BaseField::Goldilocks,
+            pq_security::BaseField::KoalaBear,
+        ]
+        .into_iter()
+        .filter_map(|field| suites.iter().copied().find(|s| s.ext().field == field))
+        .collect()
+    }
+
     /// The suite's name (`Suite::NAME`).
     pub const fn suite(self) -> &'static str {
         match self {
@@ -191,16 +266,60 @@ impl SuiteExt {
             Self::GlRpoGl3 | Self::GlRpoGl5 => "gl-rpo",
             Self::KbP2Kb5 | Self::KbP2Kb8 => "kb-p2",
             Self::KbRpoKb5 | Self::KbRpoKb8 => "kb-rpo",
+            Self::GlRpoP2Gl3 | Self::GlRpoP2Gl5 => "gl-rpo-p2",
+            Self::KbRpoP2Kb5 | Self::KbRpoP2Kb8 => "kb-rpo-p2",
+        }
+    }
+
+    /// The suite of its statements over the same extension: itself, but
+    /// the RPO parent for a mixed suite (`Suite::STATEMENT_NAME`). Its
+    /// circuits, and so their instances, are the parent's.
+    pub const fn statement(self) -> Self {
+        match self {
+            Self::GlRpoP2Gl3 => Self::GlRpoGl3,
+            Self::GlRpoP2Gl5 => Self::GlRpoGl5,
+            Self::KbRpoP2Kb5 => Self::KbRpoKb5,
+            Self::KbRpoP2Kb8 => Self::KbRpoKb8,
+            Self::GlP2Gl3 => Self::GlP2Gl3,
+            Self::GlP2Gl5 => Self::GlP2Gl5,
+            Self::GlRpoGl3 => Self::GlRpoGl3,
+            Self::GlRpoGl5 => Self::GlRpoGl5,
+            Self::KbP2Kb5 => Self::KbP2Kb5,
+            Self::KbP2Kb8 => Self::KbP2Kb8,
+            Self::KbRpoKb5 => Self::KbRpoKb5,
+            Self::KbRpoKb8 => Self::KbRpoKb8,
+        }
+    }
+
+    /// A mixed suite's parents over the same extension: its statement suite
+    /// (the RPO suite of its field, [`Self::statement`]) and the Poseidon2
+    /// suite of its field, whose permutation hashes its proofs (`gl-rpo-p2`:
+    /// `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`). `None` for
+    /// the four suites of [`Self::ALL`].
+    pub const fn parents(self) -> Option<[Self; 2]> {
+        match self {
+            Self::GlRpoP2Gl3 => Some([Self::GlRpoGl3, Self::GlP2Gl3]),
+            Self::GlRpoP2Gl5 => Some([Self::GlRpoGl5, Self::GlP2Gl5]),
+            Self::KbRpoP2Kb5 => Some([Self::KbRpoKb5, Self::KbP2Kb5]),
+            Self::KbRpoP2Kb8 => Some([Self::KbRpoKb8, Self::KbP2Kb8]),
+            Self::GlP2Gl3
+            | Self::GlP2Gl5
+            | Self::GlRpoGl3
+            | Self::GlRpoGl5
+            | Self::KbP2Kb5
+            | Self::KbP2Kb8
+            | Self::KbRpoKb5
+            | Self::KbRpoKb8 => None,
         }
     }
 
     /// The challenge extension.
     pub const fn ext(self) -> Extension {
         match self {
-            Self::GlP2Gl3 | Self::GlRpoGl3 => Extension::GL3,
-            Self::GlP2Gl5 | Self::GlRpoGl5 => Extension::GL5,
-            Self::KbP2Kb5 | Self::KbRpoKb5 => Extension::KB5,
-            Self::KbP2Kb8 | Self::KbRpoKb8 => Extension::KB8,
+            Self::GlP2Gl3 | Self::GlRpoGl3 | Self::GlRpoP2Gl3 => Extension::GL3,
+            Self::GlP2Gl5 | Self::GlRpoGl5 | Self::GlRpoP2Gl5 => Extension::GL5,
+            Self::KbP2Kb5 | Self::KbRpoKb5 | Self::KbRpoP2Kb5 => Extension::KB5,
+            Self::KbP2Kb8 | Self::KbRpoKb8 | Self::KbRpoP2Kb8 => Extension::KB8,
         }
     }
 
@@ -214,21 +333,21 @@ impl SuiteExt {
         }
     }
 
-    /// The suite and extension named `suite`, `ext`.
+    /// The suite and extension named `suite`, `ext` (every suite).
     pub fn from_names(suite: &str, ext: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|s| s.suite() == suite && s.ext_name() == ext)
+        Self::every().find(|s| s.suite() == suite && s.ext_name() == ext)
     }
 
     /// The proof-hash configuration prover A runs for the suite (spec §1.5),
     /// from the suite's own sizes.
     pub fn hash(self) -> HashConfig {
-        use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+        use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
         match self.suite() {
             "gl-p2" => HashConfig::of_suite::<GlP2>(),
             "gl-rpo" => HashConfig::of_suite::<GlRpo>(),
             "kb-p2" => HashConfig::of_suite::<KbP2>(),
+            "gl-rpo-p2" => HashConfig::of_suite::<GlRpoP2>(),
+            "kb-rpo-p2" => HashConfig::of_suite::<KbRpoP2>(),
             _ => HashConfig::of_suite::<KbRpo>(),
         }
     }

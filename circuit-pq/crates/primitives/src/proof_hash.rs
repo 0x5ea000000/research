@@ -6,7 +6,8 @@
 //! State layout as in §1.2: `state[0..D]` is the capacity, `state[D..W]` the
 //! rate. Every proof-sponge permutation has lane `W − 1` set to the reserved
 //! constant `1`, so a block carries `R − 1` data elements in lanes
-//! `D..W − 1`; a node permutes `l ‖ r ‖ 1 ‖ 0^{W−2D−1}`.
+//! `D..W − 1`; a node permutes `l ‖ r ‖ 1 ‖ 0^{W−2D−1}`. `P` is the suite's
+//! proof permutation ([`Suite::proof_permute`]).
 //!
 //! The RNG hedge stream ([`proof_rng_stream`]) is the reference of the
 //! prover's random generators, the counter-mode stream
@@ -62,13 +63,13 @@ fn proof_sponge<S: Suite>(dst: Dst, input: &[S::F]) -> Vec<S::F> {
     state[1..d].copy_from_slice(&crate::dst_tag::<S>(dst));
     if input.is_empty() {
         state[w - 1] = S::F::ONE;
-        S::permute(&mut state);
+        S::proof_permute(&mut state);
     }
     for block in input.chunks(proof_rate::<S>()) {
         state[d..w - 1].fill(S::F::ZERO);
         state[d..d + block.len()].copy_from_slice(block);
         state[w - 1] = S::F::ONE;
-        S::permute(&mut state);
+        S::proof_permute(&mut state);
     }
     state
 }
@@ -85,7 +86,7 @@ pub fn proof_rng_stream<S: Suite>(input: &[S::F], n: usize) -> Vec<S::F> {
     while out.len() < n {
         if !out.is_empty() {
             state[w - 1] = S::F::ONE;
-            S::permute(&mut state);
+            S::proof_permute(&mut state);
         }
         out.extend(state[d..w - 1].iter().take(n - out.len()));
     }
@@ -141,7 +142,7 @@ pub fn proof_compress<S: Suite>(l: &Digest<S::F>, r: &Digest<S::F>) -> Digest<S:
     x[d..2 * d].copy_from_slice(&r.0);
     x[2 * d] = S::F::ONE;
     let mut y = x.clone();
-    S::permute(&mut y);
+    S::proof_permute(&mut y);
     Digest((0..d).map(|i| x[i] + y[i] + x[d + i] + y[d + i]).collect())
 }
 
@@ -183,7 +184,7 @@ impl<S: Suite> ProofTranscript<S> {
             self.input.clear();
         }
         self.state[w - 1] = S::F::ONE;
-        S::permute(&mut self.state);
+        S::proof_permute(&mut self.state);
         self.output.clear();
         self.output.extend(&self.state[d..w - 1]);
     }

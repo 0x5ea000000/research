@@ -11,7 +11,7 @@
 //!   gl-p2 GL³ and kb-p2 KB⁵; the shapes §12.8 refuses are counted (PoL:
 //!   36 proven, the 18 to a constant refused, `d_M = 4 ≤ t_{M−1} + s`);
 //! - `stir_statements_prove_and_verify`: ZKTransfer, PoL and PoQ in its
-//!   three roles, the four suites, both extensions of each field (PoL on
+//!   three roles, the six suites, both extensions of each field (PoL on
 //!   the first extension in debug builds);
 //! - `stir_poq_roles_hide_role`: the three PoQ roles' proofs have equal
 //!   fixed-length parts, and their multi-openings are the function of the
@@ -34,7 +34,7 @@ use common::{
 use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_circuit::mutations;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover_b::encode::elem_bytes;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::stir::{self, Stir, StirParams};
@@ -682,3 +682,5 @@ suite!(gl_p2, GlP2, Gl3, Gl5, 0x771e_50db_c835_f045);
 suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x2a4d_5ebe_1574_20c9);
 suite!(kb_p2, KbP2, Kb5, Kb8, 0x4c36_5087_4ef1_5ac0);
 suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x2691_0875_bcef_d403);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5, 0x27f7_12e2_4984_3aa2);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8, 0x69dd_050d_7659_e646);

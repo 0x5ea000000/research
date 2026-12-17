@@ -192,7 +192,7 @@ impl<S: Suite> Transcript<S> {
                 let first = from + v * lanes;
                 state.clone_from(&base);
                 state[lane] = Pk::<S>::from_fn(|l| S::F::from_u64((first + l as u64) % p));
-                S::permute_packed(&mut state);
+                S::proof_permute_packed(&mut state);
                 state[d]
                     .as_slice()
                     .iter()

@@ -4,6 +4,7 @@ Where each statement circuit's trace goes, by component, on every suite: which c
 
 - **Rows and height.** Every row carries the hash part (one permutation every `rows per permutation` rows, one block per call) and the gate part (one gate or byte range check per row) side by side. The height `h` is the next power of two of the larger of the two, and at least 256. The images are drawn at `h`; zero knowledge (`HidingFriPcs`) commits `2h` rows, the hiding PCS interleaving `h` random rows with the trace.
 - **Labels.** Every hash call and gate row carries a label path (`CircuitBuilder::scoped`): its component, then the statement's section (the module documentation of `statements::{transfer, pol, poq}`, after the spec), down to one hash call or gadget. The labels are metadata only: the AIR, the trace, the preprocessed columns, the circuit digests and the proof bytes are unchanged (pinned for every statement and suite by the circuit-digest and preprocessed-trace tests, and for PoL by the proof-byte test).
+- **Mixed suites.** gl-rpo-p2 and kb-rpo-p2 hash their statements with gl-rpo's and kb-rpo's permutation and prove with Poseidon2 (spec §1.1): their circuits, and so their maps, are gl-rpo's and kb-rpo's; their byte strips are sized with their own proof hash.
 - **ZKTransfer** is drawn at the spec's shape `(4, 8)`. **PoQ** has one circuit for its three roles (Core, Leader, Pow): every branch is computed in every proof, so one map serves the three.
 - **Hover.** Every rectangle of an image has a tooltip (label, rows, permutations, share of `h`): open the SVG on its own to read them.
 
@@ -29,9 +30,9 @@ One color per component in every image (`statements::COMPONENTS`, in this order)
 
 ## What the maps show
 
-- **ZKTransfer.** gl-p2: h = 8 192, set by the hash part (80.9 % of h used; its largest component: Merkle paths, 62.5 % of h); gl-rpo: h = 2 048, set by the hash part (80.9 % of h used; its largest component: Merkle paths, 62.5 % of h); kb-p2: h = 8 192, set by the hash part (85.5 % of h used; its largest component: Merkle paths, 62.5 % of h); kb-rpo: h = 2 048, set by the hash part (85.5 % of h used; its largest component: Merkle paths, 62.5 % of h).
-- **PoL.** gl-p2: h = 8 192, set by the hash part (68.4 % of h used; its largest component: Merkle paths, 63.7 % of h); gl-rpo: h = 2 048, set by the hash part (68.4 % of h used; its largest component: Merkle paths, 63.7 % of h); kb-p2: h = 8 192, set by the hash part (70.3 % of h used; its largest component: Merkle paths, 64.8 % of h); kb-rpo: h = 2 048, set by the gate part (91.2 % of h used; its largest component: lottery and ticket, 64.4 % of h).
-- **PoQ.** gl-p2: h = 8 192, set by the hash part (59.8 % of h used; its largest component: Merkle paths, 55.5 % of h); gl-rpo: h = 2 048, set by the gate part (85.3 % of h used; its largest component: lottery and ticket, 43.3 % of h); kb-p2: h = 8 192, set by the hash part (61.3 % of h used; its largest component: Merkle paths, 56.2 % of h); kb-rpo: h = 4 096, set by the gate part (62.8 % of h used; its largest component: lottery and ticket, 32.3 % of h).
+- **ZKTransfer.** gl-p2: h = 8 192, set by the hash part (80.9 % of h used; its largest component: Merkle paths, 62.5 % of h); gl-rpo: h = 2 048, set by the hash part (80.9 % of h used; its largest component: Merkle paths, 62.5 % of h); kb-p2: h = 8 192, set by the hash part (85.5 % of h used; its largest component: Merkle paths, 62.5 % of h); kb-rpo: h = 2 048, set by the hash part (85.5 % of h used; its largest component: Merkle paths, 62.5 % of h); gl-rpo-p2: h = 2 048, set by the hash part (80.9 % of h used; its largest component: Merkle paths, 62.5 % of h); kb-rpo-p2: h = 2 048, set by the hash part (85.5 % of h used; its largest component: Merkle paths, 62.5 % of h).
+- **PoL.** gl-p2: h = 8 192, set by the hash part (68.4 % of h used; its largest component: Merkle paths, 63.7 % of h); gl-rpo: h = 2 048, set by the hash part (68.4 % of h used; its largest component: Merkle paths, 63.7 % of h); kb-p2: h = 8 192, set by the hash part (70.3 % of h used; its largest component: Merkle paths, 64.8 % of h); kb-rpo: h = 2 048, set by the gate part (91.2 % of h used; its largest component: lottery and ticket, 64.4 % of h); gl-rpo-p2: h = 2 048, set by the hash part (68.4 % of h used; its largest component: Merkle paths, 63.7 % of h); kb-rpo-p2: h = 2 048, set by the gate part (91.2 % of h used; its largest component: lottery and ticket, 64.4 % of h).
+- **PoQ.** gl-p2: h = 8 192, set by the hash part (59.8 % of h used; its largest component: Merkle paths, 55.5 % of h); gl-rpo: h = 2 048, set by the gate part (85.3 % of h used; its largest component: lottery and ticket, 43.3 % of h); kb-p2: h = 8 192, set by the hash part (61.3 % of h used; its largest component: Merkle paths, 56.2 % of h); kb-rpo: h = 4 096, set by the gate part (62.8 % of h used; its largest component: lottery and ticket, 32.3 % of h); gl-rpo-p2: h = 2 048, set by the gate part (85.3 % of h used; its largest component: lottery and ticket, 43.3 % of h); kb-rpo-p2: h = 4 096, set by the gate part (62.8 % of h used; its largest component: lottery and ticket, 32.3 % of h).
 
 ## ZKTransfer
 
@@ -42,6 +43,10 @@ One color per component in every image (`statements::COMPONENTS`, in this order)
 ![ZKTransfer trace map, kb-p2](trace-maps/zktransfer-kb-p2.svg)
 
 ![ZKTransfer trace map, kb-rpo](trace-maps/zktransfer-kb-rpo.svg)
+
+![ZKTransfer trace map, gl-rpo-p2](trace-maps/zktransfer-gl-rpo-p2.svg)
+
+![ZKTransfer trace map, kb-rpo-p2](trace-maps/zktransfer-kb-rpo-p2.svg)
 
 ### ZKTransfer: components
 
@@ -77,6 +82,20 @@ Per suite, each component's hash calls, permutations and rows in each part, as a
 | kb-rpo | nonces | 9 | 11 | 88 | 4.3 % | 0 | 0.0 % |
 | kb-rpo | balance | 0 | 0 | 0 | 0.0 % | 44 | 2.1 % |
 | kb-rpo | **total used** | 193 | 219 | 1 752 | 85.5 % | 563 | 27.5 % |
+| gl-rpo-p2 | Merkle paths | 160 | 160 | 1 280 | 62.5 % | 32 | 1.6 % |
+| gl-rpo-p2 | note commitments | 12 | 24 | 192 | 9.4 % | 32 | 1.6 % |
+| gl-rpo-p2 | keys and nullifiers | 12 | 12 | 96 | 4.7 % | 76 | 3.7 % |
+| gl-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 198 | 9.7 % |
+| gl-rpo-p2 | nonces | 9 | 11 | 88 | 4.3 % | 0 | 0.0 % |
+| gl-rpo-p2 | balance | 0 | 0 | 0 | 0.0 % | 22 | 1.1 % |
+| gl-rpo-p2 | **total used** | 193 | 207 | 1 656 | 80.9 % | 360 | 17.6 % |
+| kb-rpo-p2 | Merkle paths | 160 | 160 | 1 280 | 62.5 % | 72 | 3.5 % |
+| kb-rpo-p2 | note commitments | 12 | 36 | 288 | 14.1 % | 72 | 3.5 % |
+| kb-rpo-p2 | keys and nullifiers | 12 | 12 | 96 | 4.7 % | 156 | 7.6 % |
+| kb-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 219 | 10.7 % |
+| kb-rpo-p2 | nonces | 9 | 11 | 88 | 4.3 % | 0 | 0.0 % |
+| kb-rpo-p2 | balance | 0 | 0 | 0 | 0.0 % | 44 | 2.1 % |
+| kb-rpo-p2 | **total used** | 193 | 219 | 1 752 | 85.5 % | 563 | 27.5 % |
 
 ### ZKTransfer: headroom
 
@@ -88,6 +107,8 @@ The part that sets the height, what is left before the next power of two, and wh
 | gl-rpo | 2 048 (4 096) | 8 | 207 / 256 | 49 | 360 / 2 048 | 1 688 | hash part | cut 79 permutations |
 | kb-p2 | 8 192 (16 384) | 32 | 219 / 256 | 37 | 563 / 8 192 | 7 629 | hash part | cut 91 permutations |
 | kb-rpo | 2 048 (4 096) | 8 | 219 / 256 | 37 | 563 / 2 048 | 1 485 | hash part | cut 91 permutations |
+| gl-rpo-p2 | 2 048 (4 096) | 8 | 207 / 256 | 49 | 360 / 2 048 | 1 688 | hash part | cut 79 permutations |
+| kb-rpo-p2 | 2 048 (4 096) | 8 | 219 / 256 | 37 | 563 / 2 048 | 1 485 | hash part | cut 91 permutations |
 
 **Capacity.** `(4, 8)` is fixed by the logos-lips spec `zkTransfer(4, 8, 40)`; more slots would be a spec proposal. The spare permutations hold, at the same height (built with `transfer_circuit_for`, the most outputs for each input count; [AIR options, capacity](2026-12-09-air-options.md#capacity-at-equal-proof-size)):
 
@@ -97,6 +118,8 @@ The part that sets the height, what is left before the next power of two, and wh
 | gl-rpo | 49 | up to (4, 24): 255 permutations | up to (5, 9): 255 permutations | — |
 | kb-p2 | 37 | up to (4, 17): 255 permutations | — | — |
 | kb-rpo | 37 | up to (4, 17): 255 permutations | — | — |
+| gl-rpo-p2 | 49 | up to (4, 24): 255 permutations | up to (5, 9): 255 permutations | — |
+| kb-rpo-p2 | 37 | up to (4, 17): 255 permutations | — | — |
 
 ### ZKTransfer: proof bytes
 
@@ -116,6 +139,12 @@ The byte strips' figures: the smallest zero-knowledge proof per regime and suite
 | kb-rpo | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 413 477 | 52.8 % | 37.7 % | 7.3 % |
 | kb-rpo | proven-JB | KB⁵ | 1/128 | 0 | 35 | 0/0/16/10/16 | 167 257 | 62.5 % | 27.1 % | 5.2 % |
 | kb-rpo | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/2/0/16 | 90 948 | 60.9 % | 25.0 % | 4.7 % |
+| gl-rpo-p2 | proven-UDR | GL³ | 1/16 | 0 | 124 | 0/0/0/0/16 | 451 988 | 43.2 % | 46.8 % | 8.1 % |
+| gl-rpo-p2 | proven-JB | GL³ | 1/128 | 0 | 34 | 0/0/9/3/16 | 167 901 | 54.0 % | 35.0 % | 6.0 % |
+| gl-rpo-p2 | conjectured | GL³ | 1/128 | 0 | 17 | 0/0/0/0/16 | 92 605 | 53.2 % | 32.2 % | 5.5 % |
+| kb-rpo-p2 | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 413 477 | 52.8 % | 37.7 % | 7.3 % |
+| kb-rpo-p2 | proven-JB | KB⁵ | 1/128 | 0 | 35 | 0/0/16/10/16 | 167 257 | 62.5 % | 27.1 % | 5.2 % |
+| kb-rpo-p2 | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/2/0/16 | 90 948 | 60.9 % | 25.0 % | 4.7 % |
 
 ## PoL
 
@@ -126,6 +155,10 @@ The byte strips' figures: the smallest zero-knowledge proof per regime and suite
 ![PoL trace map, kb-p2](trace-maps/pol-kb-p2.svg)
 
 ![PoL trace map, kb-rpo](trace-maps/pol-kb-rpo.svg)
+
+![PoL trace map, gl-rpo-p2](trace-maps/pol-gl-rpo-p2.svg)
+
+![PoL trace map, kb-rpo-p2](trace-maps/pol-kb-rpo-p2.svg)
 
 ### PoL: components
 
@@ -161,6 +194,20 @@ Per suite, each component's hash calls, permutations and rows in each part, as a
 | kb-rpo | lottery and ticket | 1 | 2 | 16 | 0.8 % | 1 319 | 64.4 % |
 | kb-rpo | nonces | 2 | 3 | 24 | 1.2 % | 9 | 0.4 % |
 | kb-rpo | **total used** | 171 | 180 | 1 440 | 70.3 % | 1 867 | 91.2 % |
+| gl-rpo-p2 | Merkle paths | 163 | 163 | 1 304 | 63.7 % | 8 | 0.4 % |
+| gl-rpo-p2 | note commitments | 2 | 4 | 32 | 1.6 % | 4 | 0.2 % |
+| gl-rpo-p2 | keys and nullifiers | 3 | 3 | 24 | 1.2 % | 316 | 15.4 % |
+| gl-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 24 | 1.2 % |
+| gl-rpo-p2 | lottery and ticket | 1 | 2 | 16 | 0.8 % | 884 | 43.2 % |
+| gl-rpo-p2 | nonces | 2 | 3 | 24 | 1.2 % | 4 | 0.2 % |
+| gl-rpo-p2 | **total used** | 171 | 175 | 1 400 | 68.4 % | 1 240 | 60.5 % |
+| kb-rpo-p2 | Merkle paths | 163 | 166 | 1 328 | 64.8 % | 18 | 0.9 % |
+| kb-rpo-p2 | note commitments | 2 | 6 | 48 | 2.3 % | 9 | 0.4 % |
+| kb-rpo-p2 | keys and nullifiers | 3 | 3 | 24 | 1.2 % | 488 | 23.8 % |
+| kb-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 24 | 1.2 % |
+| kb-rpo-p2 | lottery and ticket | 1 | 2 | 16 | 0.8 % | 1 319 | 64.4 % |
+| kb-rpo-p2 | nonces | 2 | 3 | 24 | 1.2 % | 9 | 0.4 % |
+| kb-rpo-p2 | **total used** | 171 | 180 | 1 440 | 70.3 % | 1 867 | 91.2 % |
 
 ### PoL: headroom
 
@@ -172,6 +219,8 @@ The part that sets the height, what is left before the next power of two, and wh
 | gl-rpo | 2 048 (4 096) | 8 | 175 / 256 | 81 | 1 240 / 2 048 | 808 | hash part | cut 47 permutations and 216 gate rows |
 | kb-p2 | 8 192 (16 384) | 32 | 180 / 256 | 76 | 1 867 / 8 192 | 6 325 | hash part | cut 52 permutations |
 | kb-rpo | 2 048 (4 096) | 8 | 180 / 256 | 76 | 1 867 / 2 048 | 181 | gate part | cut 52 permutations and 843 gate rows |
+| gl-rpo-p2 | 2 048 (4 096) | 8 | 175 / 256 | 81 | 1 240 / 2 048 | 808 | hash part | cut 47 permutations and 216 gate rows |
+| kb-rpo-p2 | 2 048 (4 096) | 8 | 180 / 256 | 76 | 1 867 / 2 048 | 181 | gate part | cut 52 permutations and 843 gate rows |
 
 ### PoL: proof bytes
 
@@ -191,6 +240,12 @@ The byte strips' figures: the smallest zero-knowledge proof per regime and suite
 | kb-rpo | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 415 013 | 52.6 % | 38.0 % | 7.3 % |
 | kb-rpo | proven-JB | KB⁵ | 1/128 | 0 | 35 | 0/0/16/10/16 | 167 737 | 62.4 % | 27.3 % | 5.2 % |
 | kb-rpo | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/2/0/16 | 91 212 | 60.7 % | 25.1 % | 4.7 % |
+| gl-rpo-p2 | proven-UDR | GL³ | 1/16 | 0 | 124 | 0/0/0/0/16 | 454 020 | 43.1 % | 47.0 % | 8.0 % |
+| gl-rpo-p2 | proven-JB | GL³ | 1/128 | 0 | 34 | 0/0/9/3/16 | 168 493 | 53.8 % | 35.2 % | 6.0 % |
+| gl-rpo-p2 | conjectured | GL³ | 1/128 | 0 | 17 | 0/0/0/0/16 | 92 925 | 53.0 % | 32.4 % | 5.5 % |
+| kb-rpo-p2 | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 415 013 | 52.6 % | 38.0 % | 7.3 % |
+| kb-rpo-p2 | proven-JB | KB⁵ | 1/128 | 0 | 35 | 0/0/16/10/16 | 167 737 | 62.4 % | 27.3 % | 5.2 % |
+| kb-rpo-p2 | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/2/0/16 | 91 212 | 60.7 % | 25.1 % | 4.7 % |
 
 ## PoQ
 
@@ -201,6 +256,10 @@ The byte strips' figures: the smallest zero-knowledge proof per regime and suite
 ![PoQ trace map, kb-p2](trace-maps/poq-kb-p2.svg)
 
 ![PoQ trace map, kb-rpo](trace-maps/poq-kb-rpo.svg)
+
+![PoQ trace map, gl-rpo-p2](trace-maps/poq-gl-rpo-p2.svg)
+
+![PoQ trace map, kb-rpo-p2](trace-maps/poq-kb-rpo-p2.svg)
 
 ### PoQ: components
 
@@ -236,6 +295,20 @@ Per suite, each component's hash calls, permutations and rows in each part, as a
 | kb-rpo | lottery and ticket | 1 | 2 | 16 | 0.4 % | 1 322 | 32.3 % |
 | kb-rpo | PoW | 1 | 1 | 8 | 0.2 % | 359 | 8.8 % |
 | kb-rpo | **total used** | 151 | 157 | 1 256 | 30.7 % | 2 574 | 62.8 % |
+| gl-rpo-p2 | Merkle paths | 142 | 142 | 1 136 | 55.5 % | 30 | 1.5 % |
+| gl-rpo-p2 | note commitments | 1 | 2 | 16 | 0.8 % | 0 | 0.0 % |
+| gl-rpo-p2 | keys and nullifiers | 6 | 6 | 48 | 2.3 % | 409 | 20.0 % |
+| gl-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 114 | 5.6 % |
+| gl-rpo-p2 | lottery and ticket | 1 | 2 | 16 | 0.8 % | 886 | 43.3 % |
+| gl-rpo-p2 | PoW | 1 | 1 | 8 | 0.4 % | 308 | 15.0 % |
+| gl-rpo-p2 | **total used** | 151 | 153 | 1 224 | 59.8 % | 1 747 | 85.3 % |
+| kb-rpo-p2 | Merkle paths | 142 | 144 | 1 152 | 28.1 % | 70 | 1.7 % |
+| kb-rpo-p2 | note commitments | 1 | 3 | 24 | 0.6 % | 0 | 0.0 % |
+| kb-rpo-p2 | keys and nullifiers | 6 | 7 | 56 | 1.4 % | 682 | 16.7 % |
+| kb-rpo-p2 | bits, flags and ranges | 0 | 0 | 0 | 0.0 % | 141 | 3.4 % |
+| kb-rpo-p2 | lottery and ticket | 1 | 2 | 16 | 0.4 % | 1 322 | 32.3 % |
+| kb-rpo-p2 | PoW | 1 | 1 | 8 | 0.2 % | 359 | 8.8 % |
+| kb-rpo-p2 | **total used** | 151 | 157 | 1 256 | 30.7 % | 2 574 | 62.8 % |
 
 ### PoQ: headroom
 
@@ -247,6 +320,8 @@ The part that sets the height, what is left before the next power of two, and wh
 | gl-rpo | 2 048 (4 096) | 8 | 153 / 256 | 103 | 1 747 / 2 048 | 301 | gate part | cut 25 permutations and 723 gate rows |
 | kb-p2 | 8 192 (16 384) | 32 | 157 / 256 | 99 | 2 574 / 8 192 | 5 618 | hash part | cut 29 permutations |
 | kb-rpo | 4 096 (8 192) | 8 | 157 / 512 | 355 | 2 574 / 4 096 | 1 522 | gate part | cut 526 gate rows |
+| gl-rpo-p2 | 2 048 (4 096) | 8 | 153 / 256 | 103 | 1 747 / 2 048 | 301 | gate part | cut 25 permutations and 723 gate rows |
+| kb-rpo-p2 | 4 096 (8 192) | 8 | 157 / 512 | 355 | 2 574 / 4 096 | 1 522 | gate part | cut 526 gate rows |
 
 ### PoQ: proof bytes
 
@@ -266,4 +341,10 @@ The byte strips' figures: the smallest zero-knowledge proof per regime and suite
 | kb-rpo | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 450 829 | 54.3 % | 34.8 % | 8.9 % |
 | kb-rpo | proven-JB | KB⁸ | 1/128 | 0 | 33 | 0/0/0/0/16 | 193 995 | 54.9 % | 28.6 % | 8.4 % |
 | kb-rpo | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/3/0/16 | 96 156 | 61.4 % | 23.8 % | 5.8 % |
+| gl-rpo-p2 | proven-UDR | GL³ | 1/16 | 0 | 124 | 0/0/0/0/16 | 454 020 | 43.1 % | 47.0 % | 8.0 % |
+| gl-rpo-p2 | proven-JB | GL³ | 1/128 | 0 | 34 | 0/0/9/3/16 | 168 493 | 53.8 % | 35.2 % | 6.0 % |
+| gl-rpo-p2 | conjectured | GL³ | 1/128 | 0 | 17 | 0/0/0/0/16 | 92 925 | 53.0 % | 32.4 % | 5.5 % |
+| kb-rpo-p2 | proven-UDR | KB⁵ | 1/16 | 0 | 123 | 0/0/0/0/16 | 450 829 | 54.3 % | 34.8 % | 8.9 % |
+| kb-rpo-p2 | proven-JB | KB⁸ | 1/128 | 0 | 33 | 0/0/0/0/16 | 193 995 | 54.9 % | 28.6 % | 8.4 % |
+| kb-rpo-p2 | conjectured | KB⁵ | 1/128 | 0 | 17 | 0/0/3/0/16 | 96 156 | 61.4 % | 23.8 % | 5.8 % |
 

@@ -11,14 +11,17 @@
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     [--prover a|b-fri|b-stir|b-whir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
 //!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended,whir-shape,whir-extended] \
+//!     [--suites gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2|all] \
 //!     [--keys <row key>,… [--phase <name>]] [--pool-cpus 0-15|all] [--one-cpus 0-15|all] [--pool-only] \
 //!     [--child-timeout 1800] [--dry-run]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|b-fri|b-stir|b-whir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3]
+//!     [--prover a|b-fri|b-stir|b-whir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3] \
+//!     [--suites <suite>,…]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     --repin <csv> [--dry-run]
 //! cargo run --release -p pq-bench --bin matrix -- [--prover a|b-fri|b-stir|b-whir] --markdown [--csv <stem>] \
-//!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks]
+//!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks] \
+//!     [--peers a=<stem>,b-fri=<stem>,b-stir=<stem>]
 //! ```
 //!
 //! - Every proven row is measured with each bulk generator of prover A
@@ -149,6 +152,41 @@
 //! - A `--sections` value the chosen prover's run does not build
 //!   (`pq_bench::spec::Section::of`) is an error naming its sections: the
 //!   binary exits with status 2 before sizing any row.
+//! - `--suites <list>` (`pq_bench::spec::SuiteExt::select`: suite names,
+//!   both extensions of each, or `all`) builds every section of every
+//!   prover on those suites: the main matrix, PoQ, the baseline and the
+//!   model check (one suite per field, the first selected) on them, the
+//!   grinding trade-off, the shape sweeps, the extended sweeps and their
+//!   frontier on their main rows, the AIR optimization's rows if their suite
+//!   is selected. Without it a run builds the four suites
+//!   (`SuiteExt::ALL`): exactly the rows of the committed CSVs. A selection
+//!   with a suite outside them (a mixed suite, `gl-rpo-p2` or `kb-rpo-p2`)
+//!   needs a `--csv` of its own (not a committed CSV's stem), so that the
+//!   committed CSVs keep the four suites' rows: the run, the wallet pass and
+//!   `--markdown` exit with status 2 otherwise, as for an unknown suite name
+//!   (the error lists the valid ones). The wallet pass measures the selected
+//!   suites' rows of its CSV only, every row without `--suites`; `--repin`
+//!   refuses it (status 2); `--keys` ignores it (the keys name their
+//!   suites), and a key of a mixed suite with `--csv` a committed CSV's
+//!   stem exits with status 2 as well.
+//! - `--markdown` on a CSV that holds rows of a mixed suite
+//!   (`pq_bench::report_mixed`) prints the prover's tables with every
+//!   comparator (prover A's for B-FRI; A's and B-FRI's for B-STIR; A's,
+//!   B-FRI's and B-STIR's for B-WHIR) restricted to the CSV's suites and
+//!   extensions, and read from the other provers' CSVs of those suites that
+//!   `--peers <prover>=<stem>,…` names (in `--out`), not from the committed
+//!   CSVs of the four suites; a comparator `--peers` does not name, or a
+//!   stem whose CSV does not exist, exits with status 2 before anything is
+//!   printed, as does `--peers` on a CSV of the four suites. The first-fold
+//!   tables are sized on `--suites`, by default the CSV's suites. It then
+//!   adds each mixed suite next to its parents (`gl-rpo-p2`: `gl-rpo` and
+//!   `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`) on the same prover, from
+//!   the prover's committed CSV: per statement, regime and mixed suite the
+//!   smallest proof within the wallet budget of each, and per row of the
+//!   CSV the parents' rows at the same parameters (bytes, four- and
+//!   16-thread prove times, one-thread verification). Prover A's tables
+//!   of a mixed CSV are its wallet table and that section. A CSV of the four
+//!   suites prints as before.
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -163,7 +201,7 @@ use pq_bench::fast_report;
 use pq_bench::progress::{Done, Progress, phase_label};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_b::{self, BInstances, BRow};
-use pq_bench::spec::Prover;
+use pq_bench::spec::{Prover, SuiteExt};
 use pq_bench::table::{self, GeneratorRun, Record};
 use pq_bench::{Instances, MatrixRow, Measured, Row, Section, Spec, measure};
 use pq_bench::{rows_stir, rows_whir};
@@ -191,6 +229,10 @@ struct Args {
     sections: BTreeSet<Section>,
     /// Whether `--sections` was given.
     sections_set: bool,
+    /// `--suites`: the suites and extensions selected (`SuiteExt::select`);
+    /// `None`: the row sets' default, `SuiteExt::ALL`, and every row of the
+    /// CSV for the wallet pass.
+    suites: Option<Vec<SuiteExt>>,
     keys: Vec<String>,
     phase: String,
     pool_cpus: Option<Vec<usize>>,
@@ -212,6 +254,9 @@ struct Args {
     /// `--stir-recheck`: a re-measurement of some of B-STIR's rows (B-WHIR's
     /// `--markdown`).
     stir_recheck: Option<PathBuf>,
+    /// `--peers <prover>=<stem>,…`: the comparators' CSVs (in `--out`) of
+    /// `--markdown` on a CSV of the mixed suites.
+    peers: Vec<(Prover, String)>,
     child: Option<String>,
     rng: BulkRng,
     pin: Option<Vec<usize>>,
@@ -230,6 +275,7 @@ fn args() -> Args {
         reps: 3,
         sections: Section::A.into_iter().collect(),
         sections_set: false,
+        suites: None,
         keys: Vec::new(),
         phase: "keys".to_string(),
         pool_cpus: performance_cores(),
@@ -244,6 +290,7 @@ fn args() -> Args {
         before: None,
         fri_recheck: None,
         stir_recheck: None,
+        peers: Vec::new(),
         child: None,
         rng: BulkRng::CounterPoseidon2,
         pin: None,
@@ -276,6 +323,13 @@ fn args() -> Args {
                     .map(|s| Section::from_name(s).unwrap_or_else(|| panic!("section {s}")))
                     .collect();
             }
+            "--suites" => match SuiteExt::select(&value()) {
+                Ok(suites) => a.suites = Some(suites),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+            },
             "--keys" => a.keys = value().split(',').map(str::to_string).collect(),
             "--phase" => a.phase = value(),
             "--pool-cpus" => {
@@ -304,6 +358,13 @@ fn args() -> Args {
             "--before" => a.before = Some(PathBuf::from(value())),
             "--fri-recheck" => a.fri_recheck = Some(PathBuf::from(value())),
             "--stir-recheck" => a.stir_recheck = Some(PathBuf::from(value())),
+            "--peers" => match parse_peers(&value()) {
+                Ok(peers) => a.peers = peers,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+            },
             "--child" => a.child = Some(value()),
             "--rng" => {
                 let v = value();
@@ -316,9 +377,9 @@ fn args() -> Args {
             "--progress" => a.progress = PathBuf::from(value()),
             _ => panic!(
                 "unknown flag {flag} (--prover, --out, --csv, --query-pow, --max-grinding, --reps, \
-                 --sections, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
+                 --sections, --suites, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
                  --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, \
-                 --fri-recheck, --stir-recheck, --repin, --progress)"
+                 --fri-recheck, --stir-recheck, --peers, --repin, --progress)"
             ),
         }
     }
@@ -354,7 +415,69 @@ fn args() -> Args {
         eprintln!("error: {e}");
         std::process::exit(2);
     }
+    // The committed CSVs hold the four suites' rows: a run on another suite
+    // names a CSV of its own.
+    if let Some(suites) = &a.suites
+        && (!a.csv_set || COMMITTED_STEMS.contains(&a.csv.as_str()))
+        && a.keys.is_empty()
+        && let Some(other) = suites.iter().find(|s| !SuiteExt::ALL.contains(s))
+    {
+        eprintln!(
+            "error: --suites: {} needs --csv <stem> of its own (the committed CSV {} holds the rows of {})",
+            other.suite(),
+            a.csv,
+            SuiteExt::ALL
+                .iter()
+                .map(|s| s.suite())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        std::process::exit(2);
+    }
+    // `--keys` names its rows' suites: a key of another suite never lands
+    // in a committed CSV either.
+    if a.csv_set
+        && COMMITTED_STEMS.contains(&a.csv.as_str())
+        && let Some(key) = a
+            .keys
+            .iter()
+            .find(|k| Spec::from_key(k).is_some_and(|s| !SuiteExt::ALL.contains(&s.suite_ext)))
+    {
+        eprintln!(
+            "error: --keys: {key} is a row of {}, which needs --csv <stem> of its own (the committed CSV {} holds the rows of the four suites)",
+            Spec::from_key(key).map_or("?", |s| s.suite_ext.suite()),
+            a.csv
+        );
+        std::process::exit(2);
+    }
+    // A re-pin drops the rows the run no longer builds: on a selection, the
+    // other suites' rows.
+    if a.repin.is_some() && a.suites.is_some() {
+        eprintln!("error: --repin re-pins the whole CSV: --suites is refused");
+        std::process::exit(2);
+    }
     a
+}
+
+/// The committed CSVs of the four suites (in `docs/benchmarks`): a run on
+/// another suite never writes to them.
+const COMMITTED_STEMS: [&str; 6] = [
+    FAST_STEM,
+    rows_b::CSV_STEM,
+    rows_stir::STIR_CSV_STEM,
+    rows_whir::WHIR_CSV_STEM,
+    MATRIX_STEM,
+    AIR_OPT_STEM,
+];
+
+impl Args {
+    /// The suites and extensions the row sets are built on: `--suites`, or
+    /// `SuiteExt::ALL`.
+    fn suites(&self) -> &[SuiteExt] {
+        self.suites.as_deref().unwrap_or(&SuiteExt::ALL)
+    }
 }
 
 fn main() {
@@ -555,12 +678,13 @@ fn run_sets<R: MatrixRow>(run: &mut Runner, sets: Vec<(String, Set<R>)>) {
 fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     let prover = a.prover;
     let has = |s: Section| a.sections.contains(&s);
-    let main = rows_b::main_rows(instances, prover, a.query_pow, a.max_grinding);
+    let suites = a.suites();
+    let main = rows_b::main_rows(instances, prover, suites, a.query_pow, a.max_grinding);
     // The other sections are built on the main table's budgets, as A's.
     let main16 = if (a.query_pow, a.max_grinding) == (QUERY_POW, MAX_GRINDING) {
         main.clone()
     } else {
-        rows_b::main_rows(instances, prover, QUERY_POW, MAX_GRINDING)
+        rows_b::main_rows(instances, prover, suites, QUERY_POW, MAX_GRINDING)
     };
     let tag = |s: Section| phase_label(prover, s.name());
     let ranked = |cells: &[rows_b::BFriCell]| -> Vec<Vec<BRow>> {
@@ -573,13 +697,13 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
     if has(Section::Poq) {
         sets.push((
             tag(Section::Poq),
-            Set::All(rows_b::poq_rows(instances, prover)),
+            Set::All(rows_b::poq_rows(instances, prover, suites)),
         ));
     }
     if has(Section::Baseline) {
         sets.push((
             tag(Section::Baseline),
-            Set::All(rows_b::baseline_rows(instances, prover)),
+            Set::All(rows_b::baseline_rows(instances, prover, suites)),
         ));
     }
     if has(Section::Grinding) {
@@ -600,7 +724,7 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
         if has(Section::ModelCheck) {
             sets.push((
                 tag(Section::ModelCheck),
-                Set::All(rows_whir::model_check_rows(instances)),
+                Set::All(rows_whir::model_check_rows(instances, suites)),
             ));
         }
         if has(Section::WhirExtended) {
@@ -625,7 +749,7 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
         if has(Section::ModelCheck) {
             sets.push((
                 tag(Section::ModelCheck),
-                Set::All(rows_stir::model_check_rows(instances)),
+                Set::All(rows_stir::model_check_rows(instances, suites)),
             ));
         }
         if has(Section::StirExtended) {
@@ -684,12 +808,13 @@ fn ranked(cells: Vec<rows::FriCell>) -> Vec<Vec<Row>> {
 /// documentation).
 fn row_sets(a: &Args, instances: &Instances) -> Vec<(String, Set<Row>)> {
     let has = |s: Section| a.sections.contains(&s);
-    let main = rows::main_rows(instances, a.query_pow, a.max_grinding);
+    let suites = a.suites();
+    let main = rows::main_rows(instances, suites, a.query_pow, a.max_grinding);
     // The other sections are built on the main table's budgets.
     let main16 = if (a.query_pow, a.max_grinding) == (QUERY_POW, MAX_GRINDING) {
         main.clone()
     } else {
-        rows::main_rows(instances, QUERY_POW, MAX_GRINDING)
+        rows::main_rows(instances, suites, QUERY_POW, MAX_GRINDING)
     };
     let cells = if has(Section::FriShape) || has(Section::FriExtended) {
         rows::fri_cells(instances, &main16)
@@ -701,10 +826,13 @@ fn row_sets(a: &Args, instances: &Instances) -> Vec<(String, Set<Row>)> {
         sets.push(("main".into(), Set::All(main.clone())));
     }
     if has(Section::Poq) {
-        sets.push(("poq".into(), Set::All(rows::poq_rows(instances))));
+        sets.push(("poq".into(), Set::All(rows::poq_rows(instances, suites))));
     }
     if has(Section::Baseline) {
-        sets.push(("baseline".into(), Set::All(rows::baseline_rows(instances))));
+        sets.push((
+            "baseline".into(),
+            Set::All(rows::baseline_rows(instances, suites)),
+        ));
     }
     if has(Section::Grinding) {
         sets.push((
@@ -718,7 +846,7 @@ fn row_sets(a: &Args, instances: &Instances) -> Vec<(String, Set<Row>)> {
     if has(Section::ModelCheck) {
         sets.push((
             "model-check".into(),
-            Set::All(rows::model_check_rows(instances)),
+            Set::All(rows::model_check_rows(instances, suites)),
         ));
     }
     if has(Section::FriExtended) {
@@ -728,10 +856,11 @@ fn row_sets(a: &Args, instances: &Instances) -> Vec<(String, Set<Row>)> {
     if has(Section::AirOpt) {
         let v1 = table::read(&a.out.join(format!("{MATRIX_STEM}.csv")))
             .expect("read the AIR-version-1 matrix CSV");
-        sets.push((
-            "air-opt".into(),
-            Set::All(rows::air_opt_rows(instances, &v1)),
-        ));
+        // Its configurations are picked among the four suites' (kb-rpo,
+        // gl-rpo): kept if selected.
+        let mut rows = rows::air_opt_rows(instances, &v1);
+        rows.retain(|r| suites.contains(&r.spec.suite_ext));
+        sets.push(("air-opt".into(), Set::All(rows)));
     }
     sets
 }
@@ -991,7 +1120,13 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
     let main_csv = a.out.join(format!("{}.csv", a.csv));
     let mut records = table::read(&main_csv).expect("read the CSV");
     // The rows the run measured itself that have no four-thread figures
-    // yet (all of them on a fresh CSV; after a re-pin, those measured again).
+    // yet (all of them on a fresh CSV; after a re-pin, those measured
+    // again), of the suites of `--suites` if given.
+    let selected = |r: &Record| {
+        a.suites.as_ref().is_none_or(|suites| {
+            Spec::from_key(&r.get("key")).is_some_and(|s| suites.contains(&s.suite_ext))
+        })
+    };
     let measured: Vec<&Record> = records
         .iter()
         .filter(|r| {
@@ -999,6 +1134,7 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
                 && r.get("measured_as").is_empty()
                 && r.get("prove_ms_4t").is_empty()
                 && r.get("within_budget").is_empty()
+                && selected(r)
         })
         .collect();
     let (skipped, kept): (Vec<&Record>, Vec<&Record>) = measured
@@ -1057,13 +1193,20 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
 /// `--csv 2026-12-09-prover-a-matrix`, B-FRI's, B-STIR's and B-WHIR's with
 /// their `--prover`.
 fn markdown(a: &Args) {
-    let committed = |stem: &str| {
-        table::read(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("../../docs/benchmarks/{stem}.csv")),
-        )
-        .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
-    };
+    if a.csv != MATRIX_STEM {
+        let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
+        if pq_bench::report_mixed::is_mixed(&records) {
+            markdown_mixed(a, &records);
+            return;
+        }
+    }
+    if !a.peers.is_empty() {
+        eprintln!(
+            "error: --peers: {} holds no mixed suite's row; its comparators are the committed CSVs",
+            a.csv
+        );
+        std::process::exit(2);
+    }
     if a.prover == Prover::BWhir {
         let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
         // Prover A's, B-FRI's and B-STIR's committed CSVs, whatever `--out`
@@ -1076,7 +1219,7 @@ fn markdown(a: &Args) {
         let stir_recheck = read(&a.stir_recheck, "B-STIR re-measurement");
         // The first-fold table: the size model's ranking of every shape of
         // WHIR's shape and extended cells, sized again here (nothing proven).
-        let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build());
+        let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build(), a.suites());
         print!(
             "{}",
             pq_bench::report_whir::markdown_with(
@@ -1100,7 +1243,7 @@ fn markdown(a: &Args) {
             .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
         // The first-fold table: the size model's ranking of every shape of
         // STIR's shape and extended cells, sized again here (nothing proven).
-        let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build());
+        let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build(), a.suites());
         print!(
             "{}",
             pq_bench::report_stir::markdown_with(
@@ -1152,6 +1295,159 @@ fn markdown(a: &Args) {
     }
 }
 
+/// A committed CSV (in `docs/benchmarks`, whatever `--out` is).
+fn committed(stem: &str) -> Vec<Record> {
+    table::read(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../docs/benchmarks/{stem}.csv")),
+    )
+    .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
+}
+
+/// `--peers <prover>=<stem>,…` (`a=…`, `b-fri=…`, `b-stir=…`): each prover
+/// once, each stem non-empty.
+fn parse_peers(list: &str) -> Result<Vec<(Prover, String)>, String> {
+    let mut peers: Vec<(Prover, String)> = Vec::new();
+    for item in list.split(',') {
+        let Some((name, stem)) = item.split_once('=') else {
+            return Err(format!("--peers: {item:?} is not <prover>=<stem>"));
+        };
+        let Some(prover) = Prover::from_name(name.trim()) else {
+            return Err(format!(
+                "--peers: unknown prover {name:?} (valid: a, b-fri, b-stir)"
+            ));
+        };
+        let stem = stem.trim();
+        if stem.is_empty() || peers.iter().any(|(p, _)| *p == prover) {
+            return Err(format!("--peers: {item:?}: one non-empty stem per prover"));
+        }
+        peers.push((prover, stem.to_string()));
+    }
+    Ok(peers)
+}
+
+/// `--markdown` on a CSV of the mixed suites (module documentation): the
+/// prover's tables with every comparator restricted to the CSV's suites
+/// and extensions and read from the CSVs `--peers` names, then each mixed
+/// suite next to its parents (`pq_bench::report_mixed::parents`) from the
+/// prover's committed CSV. A missing or unknown peer exits with status 2
+/// before anything is printed.
+fn markdown_mixed(a: &Args, records: &[Record]) {
+    use pq_bench::report_mixed::{of_suites, parents, suite_exts};
+    let needed: &[Prover] = match a.prover {
+        Prover::A => &[],
+        Prover::BFri => &[Prover::A],
+        Prover::BStir => &[Prover::A, Prover::BFri],
+        Prover::BWhir => &[Prover::A, Prover::BFri, Prover::BStir],
+    };
+    let own = match a.prover {
+        Prover::A => FAST_STEM,
+        Prover::BFri => rows_b::CSV_STEM,
+        Prover::BStir => rows_stir::STIR_CSV_STEM,
+        Prover::BWhir => rows_whir::WHIR_CSV_STEM,
+    };
+    if let Some((p, _)) = a.peers.iter().find(|(p, _)| !needed.contains(p)) {
+        eprintln!(
+            "error: --peers: {} is not a comparator of {}'s tables",
+            p.name(),
+            a.prover.name()
+        );
+        std::process::exit(2);
+    }
+    // Each comparator from its peer CSV, restricted to this CSV's suites.
+    let peer = |p: Prover| -> Vec<Record> {
+        if !needed.contains(&p) {
+            return Vec::new();
+        }
+        let Some((_, stem)) = a.peers.iter().find(|(q, _)| *q == p) else {
+            eprintln!(
+                "error: --markdown: {} holds rows of a mixed suite: --peers needs {}=<stem>, {}'s CSV of the same suites (in --out)",
+                a.csv,
+                p.name(),
+                p.name()
+            );
+            std::process::exit(2);
+        };
+        let path = a.out.join(format!("{stem}.csv"));
+        if !path.exists() {
+            eprintln!("error: --peers: {} does not exist", path.display());
+            std::process::exit(2);
+        }
+        let rows = table::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        of_suites(&rows, records)
+    };
+    let a_rows = peer(Prover::A);
+    let fri_rows = peer(Prover::BFri);
+    let stir_rows = peer(Prover::BStir);
+    let held = suite_exts(records);
+    let suites = a.suites.clone().unwrap_or_else(|| held.clone());
+    if !needed.is_empty() {
+        println!(
+            "Every comparator restricted to this CSV's suites and extensions ({}), from {}.\n",
+            held.iter()
+                .map(|s| format!(
+                    "{} {}",
+                    s.suite(),
+                    pq_bench::report::ext_label(s.ext_name())
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            a.peers
+                .iter()
+                .map(|(p, stem)| format!("{}: `{stem}.csv`", p.name()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    match a.prover {
+        Prover::A => {
+            println!("## Wallet budget: the smallest proof that proves in time\n");
+            print!("{}", fast_report::wallet_table(records));
+        }
+        Prover::BFri => print!("{}", pq_bench::report_b::markdown(records, &a_rows)),
+        Prover::BStir => {
+            let recheck = a
+                .fri_recheck
+                .as_ref()
+                .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
+            let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build(), &suites);
+            print!(
+                "{}",
+                pq_bench::report_stir::markdown_with(
+                    records,
+                    &a_rows,
+                    &fri_rows,
+                    recheck.as_deref(),
+                    Some((&shape, &extended)),
+                )
+            );
+        }
+        Prover::BWhir => {
+            let read = |p: &Option<PathBuf>, what: &str| {
+                p.as_ref()
+                    .map(|p| table::read(p).unwrap_or_else(|e| panic!("read the {what}: {e}")))
+            };
+            let fri_recheck = read(&a.fri_recheck, "B-FRI re-measurement");
+            let stir_recheck = read(&a.stir_recheck, "B-STIR re-measurement");
+            let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build(), &suites);
+            print!(
+                "{}",
+                pq_bench::report_whir::markdown_with(
+                    records,
+                    &a_rows,
+                    &fri_rows,
+                    &stir_rows,
+                    fri_recheck.as_deref(),
+                    stir_recheck.as_deref(),
+                    Some((&shape, &extended)),
+                )
+            );
+        }
+    }
+    println!();
+    print!("{}", parents(records, &committed(own)));
+}
+
 /// The AIR-version-1 document's tables (module documentation).
 fn markdown_v1(a: &Args) {
     let csv = a.out.join(format!("{MATRIX_STEM}.csv"));
@@ -1159,7 +1455,7 @@ fn markdown_v1(a: &Args) {
     print!("{}", pq_bench::report::markdown(&records, &a.out));
     // The committed matrix describes AIR version 1.
     let instances = Instances::air_v1();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, &SuiteExt::ALL, QUERY_POW, MAX_GRINDING);
     println!("\n## FRI shape landscape (expected bytes, cap 0)\n");
     print!("{}", pq_bench::report::landscape(&instances, &main));
     println!("\n## Blowup landscape (expected bytes (queries), cap 0)\n");

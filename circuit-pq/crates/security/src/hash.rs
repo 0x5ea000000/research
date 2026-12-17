@@ -34,7 +34,9 @@
 //! level of 128 bits (spec §1.1, §1.2: the KoalaBear generic 139.95 is
 //! reported as 128). That level is a claim about each permutation, carried as
 //! [`HashConfig::design_note`]: for kb-rpo it rests on the generic
-//! Rescue-Prime round formula alone.
+//! Rescue-Prime round formula alone. The term is the proof hash's: on the
+//! mixed suites (`gl-rpo-p2`, `kb-rpo-p2`) Poseidon2's, and their note gives
+//! the statement hash's (RPO's) claim after the proof hash's.
 
 use pq_primitives::Suite;
 use pq_prover::{ProofChallenger, ProofLeafHasher};
@@ -218,8 +220,11 @@ impl HashConfig {
     }
 }
 
-/// What suite `name`'s permutation's 128-bit design level rests on (spec
-/// §1.1; for kb-rpo a design-level claim, with no third-party analysis).
+/// What suite `name`'s proof permutation's 128-bit design level rests on
+/// (spec §1.1; for kb-rpo a design-level claim, with no third-party
+/// analysis). The hash term is the proof hash's: on a mixed suite
+/// Poseidon2's, the note of `gl-p2` or `kb-p2`, with the statement hash's
+/// (RPO, the note of `gl-rpo` or `kb-rpo`) reported after it.
 fn design_note(name: &str) -> &'static str {
     match name {
         "gl-p2" => "gl-p2: 128 by the Poseidon2 round numbers, with margin (spec §1.1)",
@@ -229,13 +234,23 @@ fn design_note(name: &str) -> &'static str {
             "kb-rpo: 128 by the generic Rescue-Prime round formula, no third-party analysis \
              (spec §1.1)"
         }
+        "gl-rpo-p2" => {
+            "gl-rpo-p2: proof hash Poseidon2 as gl-p2: 128 by the Poseidon2 round numbers, \
+             with margin (spec §1.1); statement hash RPO as gl-rpo: 128 by the published RPO \
+             instance, eprint 2022/1577 (spec §1.1)"
+        }
+        "kb-rpo-p2" => {
+            "kb-rpo-p2: proof hash Poseidon2 as kb-p2: 128 by the Poseidon2 round numbers, \
+             with margin (spec §1.1); statement hash RPO as kb-rpo: 128 by the generic \
+             Rescue-Prime round formula, no third-party analysis (spec §1.1)"
+        }
         other => panic!("no design note for suite {other}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 
     use super::*;
 
@@ -248,6 +263,8 @@ mod tests {
             (HashConfig::of_suite::<GlRpo>(), 12, 4),
             (HashConfig::of_suite::<KbP2>(), 24, 9),
             (HashConfig::of_suite::<KbRpo>(), 24, 9),
+            (HashConfig::of_suite::<GlRpoP2>(), 12, 4),
+            (HashConfig::of_suite::<KbRpoP2>(), 24, 9),
         ] {
             assert_eq!(
                 (h.width, h.digest, h.sponge_capacity, h.duplex_capacity),

@@ -39,7 +39,7 @@ macro_rules! pol_size {
             .expect("a known extension");
             let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../vectors")
-                .join(<S as Suite>::NAME);
+                .join(<S as Suite>::STATEMENT_NAME);
             let v = read_vectors::<S>(&dir).expect("vectors");
             let circuit = pol_circuit::<S>();
             let publics = pol_public_values::<S>(&v.pol.public, &v.pol.outputs).expect("publics");

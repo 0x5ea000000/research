@@ -30,7 +30,7 @@ use pq_circuit::statements::encoding::{
 use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::retry::{Challenges, prove_until_good};
 use pq_prover::{BulkRng, ZkConfig, ZkParams, os_entropy};
 use pq_security::{Columns, Instance};
@@ -424,6 +424,10 @@ measure_typed!(kb_p2_kb5, KbP2, Kb5, 24, 9, 5);
 measure_typed!(kb_p2_kb8, KbP2, Kb8, 24, 9, 5);
 measure_typed!(kb_rpo_kb5, KbRpo, Kb5, 24, 9, 5);
 measure_typed!(kb_rpo_kb8, KbRpo, Kb8, 24, 9, 5);
+measure_typed!(gl_rpo_p2_gl3, GlRpoP2, Gl3, 12, 4, 3);
+measure_typed!(gl_rpo_p2_gl5, GlRpoP2, Gl5, 12, 4, 3);
+measure_typed!(kb_rpo_p2_kb5, KbRpoP2, Kb5, 24, 9, 5);
+measure_typed!(kb_rpo_p2_kb8, KbRpoP2, Kb8, 24, 9, 5);
 
 /// Proves `row` `reps` times in this process with the bulk generator `bulk`
 /// and measures it (module documentation). `Err` for a row without a
@@ -453,5 +457,9 @@ pub fn measure_params(
         SuiteExt::KbP2Kb8 => kb_p2_kb8(st, params, reps, bulk),
         SuiteExt::KbRpoKb5 => kb_rpo_kb5(st, params, reps, bulk),
         SuiteExt::KbRpoKb8 => kb_rpo_kb8(st, params, reps, bulk),
+        SuiteExt::GlRpoP2Gl3 => gl_rpo_p2_gl3(st, params, reps, bulk),
+        SuiteExt::GlRpoP2Gl5 => gl_rpo_p2_gl5(st, params, reps, bulk),
+        SuiteExt::KbRpoP2Kb5 => kb_rpo_p2_kb5(st, params, reps, bulk),
+        SuiteExt::KbRpoP2Kb8 => kb_rpo_p2_kb8(st, params, reps, bulk),
     }
 }

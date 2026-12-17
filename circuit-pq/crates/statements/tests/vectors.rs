@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use p3_field::PrimeField64;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_statements::pol::check_pol;
 use pq_statements::poq::check_poq;
 use pq_statements::transfer::{MAX_INPUTS, MAX_OUTPUTS, check_transfer};
@@ -14,11 +14,11 @@ use serde_json::Value;
 
 const FILES: [&str; 3] = ["pol.json", "transfer.json", "poq.json"];
 
-/// The committed vectors of `S`.
+/// The committed vectors of `S`: its statement suite's.
 fn committed<S: Suite>() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 /// A fresh scratch directory for test `name`.
@@ -142,9 +142,55 @@ suite_tests! {
     gl_rpo => GlRpo,
     kb_p2 => KbP2,
     kb_rpo => KbRpo,
+    gl_rpo_p2 => GlRpoP2,
+    kb_rpo_p2 => KbRpoP2,
 }
 
 // ---------------------------------------------------------------- suite mixing
+
+/// A mixed suite `M` reads its RPO parent `R`'s committed vectors (no copy
+/// of its own): the same instances and outputs, which `M`'s checkers
+/// reproduce, and the same generated vectors; its reader refuses the files
+/// of the field's Poseidon2 suite `P2`.
+fn reads_the_parent_vectors<M: Suite, R: Suite<F = M::F>, P2: Suite<F = M::F>>() {
+    assert_eq!(committed::<M>(), committed::<R>());
+    assert!(
+        !Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../vectors")
+            .join(M::NAME)
+            .exists(),
+        "{}: no vectors of its own",
+        M::NAME
+    );
+    let m = read_vectors::<M>(&committed::<R>()).expect("the parent's vectors");
+    let r = read_vectors::<R>(&committed::<R>()).expect("vectors");
+    assert_eq!(m, r);
+    assert_eq!(generate::<M>(SEED), r);
+    assert_eq!(
+        check_pol::<M>(&m.pol.public, &m.pol.witness),
+        Ok(r.pol.outputs.clone())
+    );
+    assert_eq!(
+        check_transfer::<M>(&m.transfer.public, &m.transfer.witness),
+        Ok(r.transfer.outputs.clone())
+    );
+    for (case, expected) in m.poq.iter().zip(&r.poq) {
+        assert_eq!(
+            check_poq::<M>(&case.public, &case.witness),
+            Ok(expected.outputs.clone())
+        );
+    }
+    assert_invalid_data(
+        read_vectors::<M>(&committed::<P2>()),
+        &format!("{} read as {}", P2::NAME, M::NAME),
+    );
+}
+
+#[test]
+fn mixed_suites_read_the_parent_vectors() {
+    reads_the_parent_vectors::<GlRpoP2, GlRpo, GlP2>();
+    reads_the_parent_vectors::<KbRpoP2, KbRpo, KbP2>();
+}
 
 /// The `gl-p2` vectors checked as `gl-rpo` (same field,
 /// other permutation) fail every relation.

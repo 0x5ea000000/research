@@ -1,11 +1,13 @@
-//! Tests of the native proof-system hashing (spec §1.5) on the four suites:
+//! Tests of the native proof-system hashing (spec §1.5) on the six suites:
 //! each output is recomputed from the spec's permutation inputs, written out
-//! independently of the implementation (capacity, data lanes, reserved lanes).
+//! independently of the implementation (capacity, data lanes, reserved lanes),
+//! with the suite's proof permutation. The two mixed suites hash their
+//! proofs with Poseidon2 (`mixed_suites_hash_proofs_with_poseidon2`).
 
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use pq_primitives::{
-    Digest, Dst, GlP2, GlRpo, KbP2, KbRpo, ProofTranscript, Suite, dst_tag, proof_compress,
-    proof_leaf_hash, proof_rate,
+    Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, ProofTranscript, Suite, dst_tag,
+    proof_compress, proof_leaf_hash, proof_rate,
 };
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
@@ -17,7 +19,7 @@ fn random_elems<S: Suite>(rng: &mut SmallRng, n: usize) -> Vec<S::F> {
 }
 
 fn permuted<S: Suite>(mut x: Vec<S::F>) -> Vec<S::F> {
-    S::permute(&mut x);
+    S::proof_permute(&mut x);
     x
 }
 
@@ -29,6 +31,16 @@ fn rate_is_r_minus_one<S: Suite>(expected: usize) {
 
 /// The leaf sponge, block by block from the spec text.
 fn leaf_from_spec<S: Suite>(input: &[S::F]) -> Vec<S::F> {
+    leaf_with::<S>(input, S::proof_permute)
+}
+
+/// The leaf sponge of `S` (its tags, its sizes) with the permutation
+/// `permute`.
+fn leaf_with<S: Suite>(input: &[S::F], permute: fn(&mut [S::F])) -> Vec<S::F> {
+    let permuted = |mut x: Vec<S::F>| {
+        permute(&mut x);
+        x
+    };
     let (w, d, r) = (S::WIDTH, S::DIGEST_LEN, proof_rate::<S>());
     let mut state = vec![S::F::ZERO; w];
     state[0] = S::F::from_usize(input.len());
@@ -39,7 +51,7 @@ fn leaf_from_spec<S: Suite>(input: &[S::F]) -> Vec<S::F> {
             state[d + lane] = input.get(b * r + lane).copied().unwrap_or(S::F::ZERO);
         }
         state[w - 1] = S::F::ONE;
-        state = permuted::<S>(state);
+        state = permuted(state);
     }
     state[d..2 * d].to_vec()
 }
@@ -175,7 +187,7 @@ fn transcript_pow_state<S: Suite>() {
         for w in random_elems::<S>(&mut rng, 8) {
             let mut x = state.clone();
             x[lane] = w;
-            S::permute(&mut x);
+            S::proof_permute(&mut x);
             let mut check = t.clone();
             check.observe(w);
             assert_eq!(check.sample(), x[d], "{} queued {queued}", S::NAME);
@@ -194,6 +206,86 @@ fn transcript_sample_bits<S: Suite>() {
         let s = t.clone().sample().as_canonical_u64();
         assert_eq!(t.clone().sample_bits(bits) as u64, s & ((1 << bits) - 1));
     }
+}
+
+/// The proof hash of a mixed suite `M` is Poseidon2, the permutation of
+/// `P2` (`gl-p2`, `kb-p2`), with `M`'s own tags, which are its RPO parent
+/// `R`'s (derived with the statement permutation, spec §1.3, §1.5): its
+/// proof permutation is `P2`'s permutation, scalar and packed; a node is
+/// `P2`'s (no tag); a leaf and a transcript step are the §1.5 constructions
+/// on `P2`'s permutation with `M`'s tags. None of them is `R`'s.
+fn proofs_hash_with<M: Suite, P2: Suite<F = M::F>, R: Suite<F = M::F>>() {
+    use p3_field::{Field, PackedValue};
+    assert_eq!((M::WIDTH, M::DIGEST_LEN), (P2::WIDTH, P2::DIGEST_LEN));
+    let mut rng = SmallRng::seed_from_u64(6);
+    let d = M::DIGEST_LEN;
+
+    // The permutation.
+    for _ in 0..4 {
+        let x = random_elems::<M>(&mut rng, M::WIDTH);
+        let (mut a, mut b, mut c) = (x.clone(), x.clone(), x.clone());
+        M::proof_permute(&mut a);
+        P2::permute(&mut b);
+        R::permute(&mut c);
+        assert_eq!(a, b, "{} proof_permute", M::NAME);
+        assert_ne!(a, c, "{} proof_permute is not RPO", M::NAME);
+
+        type Pk<F> = <F as Field>::Packing;
+        let packed: Vec<Pk<M::F>> = (0..M::WIDTH)
+            .map(|_| Pk::<M::F>::from_fn(|_| random_elems::<M>(&mut rng, 1)[0]))
+            .collect();
+        let (mut a, mut b) = (packed.clone(), packed);
+        M::proof_permute_packed(&mut a);
+        P2::permute_packed(&mut b);
+        for l in 0..Pk::<M::F>::WIDTH {
+            let lane = |s: &[Pk<M::F>]| s.iter().map(|p| p.as_slice()[l]).collect::<Vec<_>>();
+            assert_eq!(
+                lane(&a),
+                lane(&b),
+                "{} proof_permute_packed lane {l}",
+                M::NAME
+            );
+        }
+    }
+
+    // The proof tags are the statement suite's.
+    for dst in [
+        Dst::ProofLeafV1,
+        Dst::ProofTranscriptV1,
+        Dst::ProofRngV1,
+        Dst::ProofRngCtrV1,
+    ] {
+        assert_eq!(dst_tag::<M>(dst), dst_tag::<R>(dst), "{} {dst:?}", M::NAME);
+    }
+
+    // A node: P2's compression.
+    let l = Digest(random_elems::<M>(&mut rng, d));
+    let r = Digest(random_elems::<M>(&mut rng, d));
+    assert_eq!(proof_compress::<M>(&l, &r), proof_compress::<P2>(&l, &r));
+    assert_ne!(proof_compress::<M>(&l, &r), proof_compress::<R>(&l, &r));
+
+    // A leaf of two blocks.
+    let x = random_elems::<M>(&mut rng, proof_rate::<M>() + 3);
+    let leaf = proof_leaf_hash::<M>(&x);
+    assert_eq!(leaf.0, leaf_with::<M>(&x, P2::permute));
+    assert_ne!(leaf, proof_leaf_hash::<R>(&x));
+
+    // A transcript step: a binding of three elements, then a sample.
+    let binding = random_elems::<M>(&mut rng, 3);
+    let mut state = vec![M::F::ZERO; M::WIDTH];
+    state[1..d].copy_from_slice(&dst_tag::<M>(Dst::ProofTranscriptV1));
+    state[d..d + 3].copy_from_slice(&binding);
+    state[M::WIDTH - 1] = M::F::ONE;
+    P2::permute(&mut state);
+    let sample = ProofTranscript::<M>::new(&binding).sample();
+    assert_eq!(sample, state[d], "{} transcript", M::NAME);
+    assert_ne!(sample, ProofTranscript::<R>::new(&binding).sample());
+}
+
+#[test]
+fn mixed_suites_hash_proofs_with_poseidon2() {
+    proofs_hash_with::<GlRpoP2, GlP2, GlRpo>();
+    proofs_hash_with::<KbRpoP2, KbP2, KbRpo>();
 }
 
 macro_rules! suite_tests {
@@ -245,4 +337,6 @@ suite_tests! {
     gl_rpo: GlRpo, 7;
     kb_p2: KbP2, 14;
     kb_rpo: KbRpo, 14;
+    gl_rpo_p2: GlRpoP2, 7;
+    kb_rpo_p2: KbRpoP2, 14;
 }

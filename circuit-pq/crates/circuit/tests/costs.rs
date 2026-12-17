@@ -1,5 +1,5 @@
 //! The statement cost-table generator (`pq_circuit::costs`, binary
-//! `statement_costs`): its shapes cover the three statements in the four
+//! `statement_costs`): its shapes cover the three statements in the six
 //! suites with consistent heights and lottery figures; in release builds it
 //! proves and verifies every case (ZKTransfer, PoL, PoQ in each role) in
 //! every suite with the suite proof hash, every byte of each proof is

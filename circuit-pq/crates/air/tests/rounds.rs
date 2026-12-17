@@ -5,7 +5,7 @@
 use p3_field::extension::{CubicTrinomialExtensionField, QuinticTrinomialExtensionField};
 use p3_field::{ExtensionField, PrimeCharacteristicRing, PrimeField64};
 use pq_air::{AirSuite, RoundKind, permute_by_rounds};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
@@ -55,6 +55,13 @@ fn by_rounds_equals_native_kb_p2() {
 #[test]
 fn by_rounds_equals_native_kb_rpo() {
     by_rounds_equals_native::<KbRpo>();
+}
+
+/// A mixed suite's rounds are its statement permutation's (RPO).
+#[test]
+fn by_rounds_equals_native_mixed() {
+    by_rounds_equals_native::<GlRpoP2>();
+    by_rounds_equals_native::<KbRpoP2>();
 }
 
 fn gcd(mut a: u64, mut b: u64) -> u64 {

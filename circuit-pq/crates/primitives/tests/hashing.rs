@@ -1,10 +1,14 @@
-//! Tests of the four hash suites: permutation wiring, tagged sponge, DST tags
-//! and Jive compression. Every behavioural test runs for all four suites.
+//! Tests of the hash suites: permutation wiring, tagged sponge, DST tags
+//! and Jive compression. Every behavioural test runs for all six suites; the
+//! two mixed suites hash their statements exactly as their RPO parents do
+//! (`mixed_suites_hash_statements_with_rpo`).
 
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
-use pq_primitives::{Digest, Dst, GlP2, GlRpo, KbP2, KbRpo, KbRpoPermutation, Suite, dst_tag};
+use pq_primitives::{
+    Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, KbRpoPermutation, Suite, dst_tag,
+};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
@@ -153,6 +157,63 @@ suite_tests! {
     gl_rpo => GlRpo,
     kb_p2 => KbP2,
     kb_rpo => KbRpo,
+    gl_rpo_p2 => GlRpoP2,
+    kb_rpo_p2 => KbRpoP2,
+}
+
+/// The statement hash of a mixed suite `M` is its RPO parent `R`'s: the
+/// permutation (scalar and packed), every DST tag, the tagged sponge on
+/// inputs of 0 to 3 blocks under every tag, and Jive, on fixed random
+/// inputs; and `M` names `R` as its statement suite.
+fn statements_hash_as<M: Suite, R: Suite<F = M::F>>() {
+    use p3_field::{Field, PackedValue};
+    assert_eq!(M::STATEMENT_NAME, R::NAME);
+    assert_ne!(M::NAME, R::NAME);
+    let mut rng = rng();
+    for _ in 0..4 {
+        let x = random_elems::<M>(&mut rng, M::WIDTH);
+        let (mut a, mut b) = (x.clone(), x.clone());
+        M::permute(&mut a);
+        R::permute(&mut b);
+        assert_eq!(a, b, "{} permute", M::NAME);
+
+        type Pk<F> = <F as Field>::Packing;
+        let packed: Vec<Pk<M::F>> = (0..M::WIDTH)
+            .map(|_| Pk::<M::F>::from_fn(|_| random_elems::<M>(&mut rng, 1)[0]))
+            .collect();
+        let (mut a, mut b) = (packed.clone(), packed);
+        M::permute_packed(&mut a);
+        R::permute_packed(&mut b);
+        for l in 0..Pk::<M::F>::WIDTH {
+            let lane = |s: &[Pk<M::F>]| s.iter().map(|p| p.as_slice()[l]).collect::<Vec<_>>();
+            assert_eq!(lane(&a), lane(&b), "{} permute_packed lane {l}", M::NAME);
+        }
+    }
+    for dst in Dst::ALL {
+        assert_eq!(
+            dst_tag::<M>(dst),
+            dst_tag::<R>(dst),
+            "{} tag {dst:?}",
+            M::NAME
+        );
+        for n in [0, 1, rate::<M>(), 3 * rate::<M>() + 1] {
+            let x = random_elems::<M>(&mut rng, n);
+            assert_eq!(
+                M::hash(dst, &x),
+                R::hash(dst, &x),
+                "{} {dst:?} len {n}",
+                M::NAME
+            );
+        }
+    }
+    let (l, r) = (random_digest::<M>(&mut rng), random_digest::<M>(&mut rng));
+    assert_eq!(M::compress(&l, &r), R::compress(&l, &r), "{} Jive", M::NAME);
+}
+
+#[test]
+fn mixed_suites_hash_statements_with_rpo() {
+    statements_hash_as::<GlRpoP2, GlRpo>();
+    statements_hash_as::<KbRpoP2, KbRpo>();
 }
 
 #[test]
@@ -170,6 +231,8 @@ fn suite_parameters() {
     assert_eq!(params::<GlRpo>(), ("gl-rpo", 12, 4, 3, 3));
     assert_eq!(params::<KbP2>(), ("kb-p2", 24, 9, 6, 5));
     assert_eq!(params::<KbRpo>(), ("kb-rpo", 24, 9, 6, 5));
+    assert_eq!(params::<GlRpoP2>(), ("gl-rpo-p2", 12, 4, 3, 3));
+    assert_eq!(params::<KbRpoP2>(), ("kb-rpo-p2", 24, 9, 6, 5));
     assert_eq!(Goldilocks::ORDER_U64, <GlP2 as Suite>::F::ORDER_U64);
     assert_eq!(KoalaBear::ORDER_U64, <KbRpo as Suite>::F::ORDER_U64);
 }
@@ -543,4 +606,6 @@ fn layout_matches_spec_all_suites() {
     layout_matches_spec::<GlRpo>();
     layout_matches_spec::<KbP2>();
     layout_matches_spec::<KbRpo>();
+    layout_matches_spec::<GlRpoP2>();
+    layout_matches_spec::<KbRpoP2>();
 }

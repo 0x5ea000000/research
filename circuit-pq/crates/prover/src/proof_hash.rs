@@ -3,7 +3,8 @@
 //!
 //! Both are generic over the element type `T` (the field or its packing,
 //! one leaf or node per packed lane) and over the permutation `P`, which is
-//! the suite's own ([`SuitePermutation`]) unless a test instruments it.
+//! the suite's proof permutation ([`SuitePermutation`]) unless a test
+//! instruments it.
 //! `W` and `D` are the suite's width and digest length (checked at compile
 //! time against `S::WIDTH` and `S::DIGEST_LEN`).
 
@@ -69,7 +70,7 @@ impl<S: Suite, const W: usize, const D: usize, P> ProofLeafHasher<S, W, D, P> {
 }
 
 impl<S: Suite, const W: usize, const D: usize> ProofLeafHasher<S, W, D> {
-    /// The leaf hash with the suite's permutation.
+    /// The leaf hash with the suite's proof permutation.
     pub fn new() -> Self {
         Self::with_permutation(SuitePermutation::new())
     }
@@ -153,7 +154,7 @@ impl<S: Suite, const W: usize, const D: usize, P> ProofCompression<S, W, D, P> {
 }
 
 impl<S: Suite, const W: usize, const D: usize> ProofCompression<S, W, D> {
-    /// The compression with the suite's permutation.
+    /// The compression with the suite's proof permutation.
     pub fn new() -> Self {
         Self::with_permutation(SuitePermutation::new())
     }

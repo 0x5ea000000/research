@@ -1,6 +1,6 @@
 //! Input length and permutation count of every derivation of spec §3–§8
 //! (§5.2 "Permutation counts"), measured on the reference checkers with the
-//! `trace` instrumentation of `pq-primitives`, for all four suites.
+//! `trace` instrumentation of `pq-primitives`, for all six suites.
 //!
 //! Each row states the input length as a function of `(SE, D, L)` and the
 //! table of the spec for each field. The test checks, per suite: the formula
@@ -17,7 +17,10 @@
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::Goldilocks;
 use pq_primitives::trace::{self, Call};
-use pq_primitives::{Dst, GlP2, GlRpo, KbP2, KbRpo, Suite, limb_layout};
+use pq_primitives::{
+    Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, limb_layout, proof_leaf_hash,
+    proof_rate,
+};
 use pq_statements::notes::reward_randomness;
 use pq_statements::pol::{build_pol, check_pol};
 use pq_statements::poq::{QuotaRole, build_poq, check_poq};
@@ -224,6 +227,8 @@ fn reward_randomness_permutations_all_suites() {
     reward_randomness_permutations::<GlRpo>();
     reward_randomness_permutations::<KbP2>();
     reward_randomness_permutations::<KbRpo>();
+    reward_randomness_permutations::<GlRpoP2>();
+    reward_randomness_permutations::<KbRpoP2>();
 }
 
 #[test]
@@ -244,4 +249,41 @@ fn permutation_counts_kb_p2() {
 #[test]
 fn permutation_counts_kb_rpo() {
     permutation_counts::<KbRpo>();
+}
+
+#[test]
+fn permutation_counts_mixed() {
+    permutation_counts::<GlRpoP2>();
+    permutation_counts::<KbRpoP2>();
+}
+
+/// The permutation count includes a mixed suite's proof permutation
+/// (Poseidon2, not its statement permutation): a two-block proof leaf counts
+/// two, a packed proof permutation one per lane.
+fn proof_permutations_counted<S: Suite>() {
+    use p3_field::{Field, PackedValue};
+    let x = vec![S::F::ONE; proof_rate::<S>() + 1];
+    proof_leaf_hash::<S>(&x); // the tags, derived once
+    let before = trace::permutations();
+    proof_leaf_hash::<S>(&x);
+    assert_eq!(trace::permutations() - before, 2, "{}", S::NAME);
+    let mut state = vec![<S::F as Field>::Packing::ZERO; S::WIDTH];
+    let before = trace::permutations();
+    S::proof_permute_packed(&mut state);
+    assert_eq!(
+        trace::permutations() - before,
+        <S::F as Field>::Packing::WIDTH as u64,
+        "{}",
+        S::NAME
+    );
+}
+
+#[test]
+fn proof_permutations_counted_all_suites() {
+    proof_permutations_counted::<GlP2>();
+    proof_permutations_counted::<GlRpo>();
+    proof_permutations_counted::<KbP2>();
+    proof_permutations_counted::<KbRpo>();
+    proof_permutations_counted::<GlRpoP2>();
+    proof_permutations_counted::<KbRpoP2>();
 }

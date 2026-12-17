@@ -188,13 +188,13 @@ impl<S: Suite> ProofRng<S> {
         state[1..d].copy_from_slice(&dst_tag::<S>(Dst::ProofRngV1));
         if input.is_empty() {
             state[w - 1] = S::F::ONE;
-            S::permute(&mut state);
+            S::proof_permute(&mut state);
         }
         for block in input.chunks(w - d - 1) {
             state[d..w - 1].fill(S::F::ZERO);
             state[d..d + block.len()].copy_from_slice(block);
             state[w - 1] = S::F::ONE;
-            S::permute(&mut state);
+            S::proof_permute(&mut state);
         }
         Self {
             src: Source::Hedge { state, next: d },
@@ -278,7 +278,7 @@ impl<S: Suite> ProofRng<S> {
                 let w = S::WIDTH;
                 if *next == w - 1 {
                     state[w - 1] = S::F::ONE;
-                    S::permute(state);
+                    S::proof_permute(state);
                     *next = S::DIGEST_LEN;
                 }
                 let u = state[*next];

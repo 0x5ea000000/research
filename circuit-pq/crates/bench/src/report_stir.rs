@@ -19,7 +19,7 @@ use crate::fast_report::{configuration, grinding_words, smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{
     any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
-    section, within,
+    section, suites_of, within,
 };
 use crate::rows_b::BFriCell;
 use crate::rows_stir::STIR_LOG_FIRST_FOLDINGS;
@@ -28,16 +28,6 @@ use crate::table::{self, Record};
 
 pub(crate) const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 pub(crate) const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
-pub(crate) const SUITES: [(&str, &str); 8] = [
-    ("gl-p2", "GL3"),
-    ("gl-p2", "GL5"),
-    ("gl-rpo", "GL3"),
-    ("gl-rpo", "GL5"),
-    ("kb-p2", "KB5"),
-    ("kb-p2", "KB8"),
-    ("kb-rpo", "KB5"),
-    ("kb-rpo", "KB8"),
-];
 
 /// The prove-time columns a B-FRI re-measurement overrides
 /// ([`apply_fri_recheck`]).
@@ -336,13 +326,14 @@ pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
     out
 }
 
-/// Per statement, suite and extension, and regime: STIR's smallest proof,
-/// overall and within A's search range, next to B-FRI's and A's within that
-/// range, and the three within the budget, with STIR's ratios.
+/// Per statement, suite and extension of STIR's CSV
+/// (`report_b::suites_of`), and regime: STIR's smallest proof, overall and
+/// within A's search range, next to B-FRI's and A's within that range, and
+/// the three within the budget, with STIR's ratios.
 pub fn per_cell(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
     let mut rows = Vec::new();
     for statement in STATEMENTS {
-        for (suite, ext) in SUITES {
+        for (suite, ext) in suites_of(stir) {
             for regime in REGIMES {
                 let of = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
                 let ranged = |r: &Record| of(r) && in_a_range(r);

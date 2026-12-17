@@ -226,7 +226,9 @@ pub fn circuit_digest<S: AirSuite>(circuit: &Circuit<S>) -> Digest<S::F> {
 #[cfg(test)]
 mod tests {
     use p3_field::PrimeCharacteristicRing;
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, PROVER_B_PROTOCOLS, bytes_to_elems};
+    use pq_primitives::{
+        GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, PROVER_B_PROTOCOLS, bytes_to_elems,
+    };
 
     use super::*;
 
@@ -421,6 +423,8 @@ mod tests {
             GlRpo::NAME,
             KbP2::NAME,
             KbRpo::NAME,
+            GlRpoP2::NAME,
+            KbRpoP2::NAME,
         ];
         for (i, b) in PROVER_B_PROTOCOLS.iter().enumerate() {
             assert!(b.is_ascii());
@@ -478,6 +482,8 @@ mod tests {
         gl_rpo: GlRpo;
         kb_p2: KbP2;
         kb_rpo: KbRpo;
+        gl_rpo_p2: GlRpoP2;
+        kb_rpo_p2: KbRpoP2;
     }
 
     /// The suite name is item 2: the suites of one field differ.
@@ -502,5 +508,17 @@ mod tests {
             Binding::new::<KbRpo>(&StatementId::POL, &cfg, &digest::<KbRpo>(1), &[&[0; 32]])
                 .expect("binding");
         assert_ne!(kb.elems(), kb_rpo.elems());
+        // A mixed suite binds its own name, not its statement suite's.
+        let gl_mixed =
+            Binding::new::<GlRpoP2>(&StatementId::POL, &cfg, &digest::<GlRpoP2>(1), &[&[0; 32]])
+                .expect("binding");
+        assert_ne!(gl_mixed.elems(), rpo.elems());
+        assert!(
+            Binding::statement_prefix::<GlRpoP2>(&StatementId::POL).ends_with(&gl("gl-rpo-p2"))
+        );
+        let kb_mixed =
+            Binding::new::<KbRpoP2>(&StatementId::POL, &cfg, &digest::<KbRpoP2>(1), &[&[0; 32]])
+                .expect("binding");
+        assert_ne!(kb_mixed.elems(), kb_rpo.elems());
     }
 }

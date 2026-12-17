@@ -70,10 +70,10 @@ pub const WHIR_MODEL_CHECK_LOG_BLOWUP: usize = 5;
 /// The calibration's rows ([`calibration_keys`]).
 pub const CALIBRATION_ROWS: usize = 24;
 
-/// WHIR's main matrix specs at query proof of work 16 and every other site
-/// at most 16.
-pub fn whir_main_specs() -> Vec<Spec> {
-    rows_b::main_specs(Prover::BWhir, QUERY_POW, MAX_GRINDING)
+/// WHIR's main matrix specs on `suites` at query proof of work 16 and
+/// every other site at most 16.
+pub fn whir_main_specs(suites: &[SuiteExt]) -> Vec<Spec> {
+    rows_b::main_specs(Prover::BWhir, suites, QUERY_POW, MAX_GRINDING)
 }
 
 /// The shapes of a WHIR shape cell, without the caps: first fold × later
@@ -128,24 +128,28 @@ pub fn whir_extended_cells(
 
 /// The first-fold sweep's cells, from the size model alone (nothing
 /// proven): WHIR's shape cells ([`whir_cells`]) and extended cells
-/// ([`whir_extended_cells`]) on the main rows at query proof of work 16 and
-/// every other site at most 16, as the run builds them
+/// ([`whir_extended_cells`]) on the main rows of `suites` at query proof of
+/// work 16 and every other site at most 16, as the run builds them
 /// (`report_whir::first_fold_table` reads them).
-pub fn first_fold_cells(instances: &BInstances) -> (Vec<BFriCell>, Vec<BFriCell>) {
-    let main = rows_b::main_rows(instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+pub fn first_fold_cells(
+    instances: &BInstances,
+    suites: &[SuiteExt],
+) -> (Vec<BFriCell>, Vec<BFriCell>) {
+    let main = rows_b::main_rows(instances, Prover::BWhir, suites, QUERY_POW, MAX_GRINDING);
     let cells = whir_cells(instances, &main);
     let extended = whir_extended_cells(instances, &main, &cells);
     (cells, extended)
 }
 
 /// The model check: PoL in the conjectured regime at blowup
-/// 2^[`WHIR_MODEL_CHECK_LOG_BLOWUP`] on gl-p2 GL³ and kb-p2 KB⁵ (one suite
-/// per field) in every shape of [`WHIR_MODEL_CHECK_SHAPES`], independent
-/// batching: these shapes check `pq_security::prover_b_size::size_whir`
-/// where no top-ranked row does.
-pub fn model_check_rows(instances: &BInstances) -> Vec<BRow> {
+/// 2^[`WHIR_MODEL_CHECK_LOG_BLOWUP`] on one suite per field of `suites`
+/// (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵ by default) in every
+/// shape of [`WHIR_MODEL_CHECK_SHAPES`], independent batching: these shapes
+/// check `pq_security::prover_b_size::size_whir` where no top-ranked row
+/// does.
+pub fn model_check_rows(instances: &BInstances, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut specs = Vec::new();
-    for suite_ext in [SuiteExt::GlP2Gl3, SuiteExt::KbP2Kb5] {
+    for suite_ext in SuiteExt::model_check(suites) {
         for (log_first_folding, log_folding, log_final, cap) in WHIR_MODEL_CHECK_SHAPES {
             specs.push(Spec {
                 section: Section::ModelCheck,

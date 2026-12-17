@@ -3,7 +3,7 @@
 //! - The row set is the benchmark matrix less security review §4.7's
 //!   forbidden rows, by construction: every axis value is listed here, and
 //!   none of the forbidden configurations can be expressed (no GL² or KB⁴, no
-//!   other proof hash than the suite's own, grinding per site).
+//!   other proof hash than the suite's proof permutation, grinding per site).
 //! - Every reported figure is `pq-security`'s: each row's CSV record is
 //!   compared with a fresh `assess` of its configuration.
 //! - A proof of one row per suite, extension and regime verifies with a key
@@ -21,6 +21,10 @@ use pq_security::size::size;
 use pq_security::{
     BaseField, Extension, FriShape, HashConfig, Instance, Regime, TARGET_BITS, ZkShape, assess,
 };
+
+/// The suites and extensions of a `matrix` run without `--suites`: the row
+/// sets of the committed CSVs.
+const DEFAULT: &[SuiteExt] = &SuiteExt::ALL;
 
 fn main_spec(st: Statement, se: SuiteExt, regime: Regime, log_blowup: usize) -> Spec {
     Spec {
@@ -109,7 +113,7 @@ fn check_row(row: &Row) {
 #[test]
 fn main_row_set_is_the_matrix() {
     let instances = Instances::build();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -147,11 +151,11 @@ fn main_row_set_is_the_matrix() {
 fn poq_baseline_and_grinding_row_sets() {
     // The row sets of the committed matrix: its AIR (version 1).
     let instances = Instances::air_v1();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
 
     // PoQ: the three roles at one configuration per regime, the smallest of
     // the main matrix's shape for the PoQ circuit.
-    let poq = rows::poq_rows(&instances);
+    let poq = rows::poq_rows(&instances, DEFAULT);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
         let roles: Vec<&Row> = poq
@@ -192,7 +196,7 @@ fn poq_baseline_and_grinding_row_sets() {
 
     // The baseline: every statement, suite and extension at the non-ZK baseline's
     // parameters.
-    let baseline = rows::baseline_rows(&instances);
+    let baseline = rows::baseline_rows(&instances, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     let pairs: BTreeSet<(Statement, SuiteExt)> = baseline
         .iter()
@@ -282,7 +286,7 @@ fn poq_baseline_and_grinding_row_sets() {
     }
 
     // The model check covers the shapes the sweep's top ranks miss.
-    let check = rows::model_check_rows(&instances);
+    let check = rows::model_check_rows(&instances, DEFAULT);
     assert_eq!(check.len(), 10);
     let arities: BTreeSet<usize> = check.iter().map(|r| r.spec.log_arity).collect();
     let finals: BTreeSet<usize> = check.iter().map(|r| r.spec.log_final).collect();
@@ -300,7 +304,7 @@ fn poq_baseline_and_grinding_row_sets() {
 /// and the circuits, apart from the crate's own.
 fn fresh_instance(se: SuiteExt, st: Statement) -> Instance {
     use pq_circuit::statements::{pol::pol_circuit, poq::poq_circuit, transfer::transfer_circuit};
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     macro_rules! of {
         ($s:ty) => {
             match st {
@@ -314,17 +318,77 @@ fn fresh_instance(se: SuiteExt, st: Statement) -> Instance {
         "gl-p2" => of!(GlP2),
         "gl-rpo" => of!(GlRpo),
         "kb-p2" => of!(KbP2),
-        _ => of!(KbRpo),
+        "kb-rpo" => of!(KbRpo),
+        "gl-rpo-p2" => of!(GlRpoP2),
+        "kb-rpo-p2" => of!(KbRpoP2),
+        other => panic!("unknown suite {other}"),
     }
 }
 
 fn fresh_hash(se: SuiteExt) -> HashConfig {
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     match se.suite() {
         "gl-p2" => HashConfig::of_suite::<GlP2>(),
         "gl-rpo" => HashConfig::of_suite::<GlRpo>(),
         "kb-p2" => HashConfig::of_suite::<KbP2>(),
-        _ => HashConfig::of_suite::<KbRpo>(),
+        "kb-rpo" => HashConfig::of_suite::<KbRpo>(),
+        "gl-rpo-p2" => HashConfig::of_suite::<GlRpoP2>(),
+        "kb-rpo-p2" => HashConfig::of_suite::<KbRpoP2>(),
+        other => panic!("unknown suite {other}"),
+    }
+}
+
+/// The mixed suites resolve: by name and extension, to their statement
+/// suite (`Suite::STATEMENT_NAME`) over the same extension, whose circuits
+/// they share (prover A's and prover B's instances equal the parent's,
+/// rebuilt from their own circuits and prover), with their own proof hash's
+/// configuration (Poseidon2's sizes: the Poseidon2 suite's of the field).
+#[test]
+fn mixed_suites_resolve_to_their_statement_suite() {
+    use pq_primitives::{GlRpoP2, KbRpoP2, Suite};
+    assert_eq!(SuiteExt::every().count(), 12);
+    for se in SuiteExt::MIXED {
+        assert!(!SuiteExt::ALL.contains(&se));
+        assert_eq!(SuiteExt::from_names(se.suite(), se.ext_name()), Some(se));
+        let parent = se.statement();
+        assert!(SuiteExt::ALL.contains(&parent));
+        assert_eq!(parent.ext(), se.ext());
+        let statement_name = match se.suite() {
+            "gl-rpo-p2" => GlRpoP2::STATEMENT_NAME,
+            _ => KbRpoP2::STATEMENT_NAME,
+        };
+        assert_eq!(parent.suite(), statement_name);
+        let poseidon2 = SuiteExt::ALL
+            .into_iter()
+            .find(|s| s.ext() == se.ext() && s.suite().ends_with("-p2"))
+            .expect("the field's Poseidon2 suite");
+        assert_eq!(se.hash(), fresh_hash(se));
+        assert_eq!(
+            HashConfig {
+                design_note: "",
+                ..se.hash()
+            },
+            HashConfig {
+                design_note: "",
+                ..poseidon2.hash()
+            }
+        );
+        for st in [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore] {
+            assert_eq!(
+                fresh_instance(se, st),
+                fresh_instance(parent, st),
+                "{se:?} {st:?}"
+            );
+            assert_eq!(rows::instance_of(se, st), rows::instance_of(parent, st));
+            assert_eq!(
+                pq_bench::rows_b::instance_of(se, st),
+                pq_bench::rows_b::instance_of(parent, st),
+                "{se:?} {st:?}"
+            );
+        }
+    }
+    for se in SuiteExt::ALL {
+        assert_eq!(se.statement(), se);
     }
 }
 
@@ -387,10 +451,10 @@ fn f2(x: f64) -> String {
 #[test]
 fn every_figure_comes_from_pq_security() {
     let instances = Instances::build();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
-    all.extend(rows::poq_rows(&instances));
-    all.extend(rows::baseline_rows(&instances));
+    all.extend(rows::poq_rows(&instances, DEFAULT));
+    all.extend(rows::baseline_rows(&instances, DEFAULT));
     all.extend(rows::grinding_rows(&instances, &main));
     let mut fresh_instances = std::collections::HashMap::new();
     let mut checked = 0;
@@ -468,7 +532,7 @@ fn every_figure_comes_from_pq_security() {
 #[test]
 fn records_round_trip_and_resume() {
     let instances = Instances::build();
-    let rows = rows::baseline_rows(&instances);
+    let rows = rows::baseline_rows(&instances, DEFAULT);
     let dir = std::env::temp_dir().join(format!("pq-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("m.csv");
@@ -499,7 +563,7 @@ fn records_round_trip_and_resume() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_rows_verify_with_a_fresh_key() {
     let instances = Instances::build();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -621,7 +685,7 @@ fn historical_csvs_are_calculator_v1() {
 #[cfg_attr(debug_assertions, ignore = "release only: 5 760 calls of tune")]
 fn fri_cells_cover_every_shape() {
     let instances = Instances::build();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let cells = rows::fri_cells(&instances, &main);
     assert_eq!(cells.len(), 2 * 8 * 3);
     let shapes = rows::LOG_ARITIES.len() * rows::LOG_FINALS.len() * rows::CAPS.len();
@@ -666,7 +730,7 @@ fn fri_cells_cover_every_shape() {
 #[cfg_attr(debug_assertions, ignore = "release only: 8 280 calls of tune")]
 fn fri_extended_cells_cover_the_larger_shapes() {
     let instances = Instances::build();
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let cells = rows::fri_cells(&instances, &main);
     let extended = rows::fri_extended_cells(&instances, &main, &cells);
     let pool: Vec<&Row> = main
@@ -933,7 +997,7 @@ fn committed_fast_csv_matches_the_calculator() {
     // The KB⁵ proven-JB PoL sweep is not repeated when that row is the
     // smallest proven-JB PoL (`rows::grinding_rows`); on the current AIR it
     // is not, so the section keeps its seven sweeps.
-    let main = rows::main_rows(&instances, QUERY_POW, MAX_GRINDING);
+    let main = rows::main_rows(&instances, DEFAULT, QUERY_POW, MAX_GRINDING);
     let kb5 = rows::smallest_by(&main, |s| {
         s.statement == Statement::Pol
             && s.suite_ext.ext() == Extension::KB5
@@ -967,7 +1031,7 @@ fn committed_fast_csv_matches_the_calculator() {
 fn generator_columns_report_the_faster() {
     use pq_bench::{Breakdown, Measured, ProofStats};
     let instances = Instances::build();
-    let row = rows::baseline_rows(&instances)[0].clone();
+    let row = rows::baseline_rows(&instances, DEFAULT)[0].clone();
     let measured = |ms: &[f64]| Measured {
         setup_ms: 1.0,
         proofs: ms
@@ -1005,7 +1069,7 @@ fn generator_columns_report_the_faster() {
     assert_eq!(rec.get("prove_ms_1t_chacha"), "480");
     assert_eq!(rec.get("proofs"), "4");
     // A record copied under another key carries the generator columns.
-    let mut copy = table::record(&rows::baseline_rows(&instances)[1], None, None);
+    let mut copy = table::record(&rows::baseline_rows(&instances, DEFAULT)[1], None, None);
     table::copy_measurement(&mut copy, &rec);
     assert_eq!(copy.get("fast_rng"), "chacha12");
     assert_eq!(copy.get("prove_ms_pool_ctr"), "120");
@@ -1553,7 +1617,7 @@ fn check_b_row(row: &BRow) {
 #[test]
 fn b_main_row_set_is_the_matrix() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -1605,7 +1669,7 @@ fn b_main_row_set_is_the_matrix() {
 fn b_main_rows_take_query_pow() {
     let instances = BInstances::build();
     for (query_pow, max_grinding) in [(20, 8), (12, 0)] {
-        let main = rows_b::main_rows(&instances, Prover::BFri, query_pow, max_grinding);
+        let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, query_pow, max_grinding);
         assert_eq!(main.len(), 240);
         let mut tuned = 0;
         for row in &main {
@@ -1639,8 +1703,8 @@ fn b_main_rows_take_query_pow() {
 )]
 fn b_sections_counts() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
-    let poq = rows_b::poq_rows(&instances, Prover::BFri);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BFri, DEFAULT);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
         let of: Vec<&BRow> = poq
@@ -1657,7 +1721,7 @@ fn b_sections_counts() {
         assert_eq!(shapes.len(), 1, "one configuration per regime");
     }
     poq.iter().for_each(check_b_row);
-    let baseline = rows_b::baseline_rows(&instances, Prover::BFri);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BFri, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     for row in &baseline {
         assert_eq!(row.status, Status::Baseline, "{:?}", row.spec);
@@ -1772,7 +1836,7 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
             .expect("a configuration B accepts");
         calc_b::Instance::from_shape(&ProofShape::of(&p))
     }
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     match se {
         SuiteExt::GlP2Gl3 => shape::<GlP2, Gl3>(st),
         SuiteExt::GlP2Gl5 => shape::<GlP2, Gl5>(st),
@@ -1782,6 +1846,10 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
         SuiteExt::KbP2Kb8 => shape::<KbP2, Kb8>(st),
         SuiteExt::KbRpoKb5 => shape::<KbRpo, Kb5>(st),
         SuiteExt::KbRpoKb8 => shape::<KbRpo, Kb8>(st),
+        SuiteExt::GlRpoP2Gl3 => shape::<GlRpoP2, Gl3>(st),
+        SuiteExt::GlRpoP2Gl5 => shape::<GlRpoP2, Gl5>(st),
+        SuiteExt::KbRpoP2Kb5 => shape::<KbRpoP2, Kb5>(st),
+        SuiteExt::KbRpoP2Kb8 => shape::<KbRpoP2, Kb8>(st),
     }
 }
 
@@ -1791,9 +1859,9 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
 #[test]
 fn every_b_figure_comes_from_pq_security() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
-    all.extend(rows_b::baseline_rows(&instances, Prover::BFri));
+    all.extend(rows_b::baseline_rows(&instances, Prover::BFri, DEFAULT));
     let mut fresh = std::collections::HashMap::new();
     let mut checked = 0;
     for row in &all {
@@ -1886,7 +1954,7 @@ fn every_b_figure_comes_from_pq_security() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_b_rows_verify_with_a_fresh_key() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -2031,7 +2099,7 @@ fn b_csv_matches_the_calculator() {
             None => assert_eq!(within, "", "{key}"),
         }
     }
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
     let grinding = rows_b::grinding_rows(&instances, &main).len();
     for (s, n) in [
         ("main", 240),
@@ -2069,7 +2137,7 @@ fn b_csv_sweeps_are_the_binarys() {
             .collect()
     };
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BFri, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BFri, DEFAULT, QUERY_POW, MAX_GRINDING);
     let cells = rows_b::fri_cells(&instances, &main);
     let top = |cells: &[rows_b::BFriCell]| -> BTreeSet<String> {
         cells
@@ -2170,7 +2238,7 @@ fn check_stir_row(row: &BRow) {
 #[test]
 fn stir_main_row_set_is_the_matrix() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BStir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -2190,7 +2258,7 @@ fn stir_main_row_set_is_the_matrix() {
     assert_eq!(got, expected);
     assert_eq!(main.len(), 240);
     assert_eq!(
-        rows_stir::stir_main_specs()
+        rows_stir::stir_main_specs(DEFAULT)
             .into_iter()
             .collect::<BTreeSet<_>>(),
         expected
@@ -2228,8 +2296,8 @@ fn stir_main_row_set_is_the_matrix() {
 )]
 fn stir_sections_counts() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
-    let poq = rows_b::poq_rows(&instances, Prover::BStir);
+    let main = rows_b::main_rows(&instances, Prover::BStir, DEFAULT, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BStir, DEFAULT);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
         let of: Vec<&BRow> = poq
@@ -2246,7 +2314,7 @@ fn stir_sections_counts() {
         assert_eq!(shapes.len(), 1, "one configuration per regime");
     }
     poq.iter().for_each(check_stir_row);
-    let baseline = rows_b::baseline_rows(&instances, Prover::BStir);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BStir, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     baseline.iter().for_each(check_stir_row);
     let grinding = rows_b::grinding_rows(&instances, &main);
@@ -2320,7 +2388,7 @@ fn stir_sections_counts() {
         );
         assert!(!cell.frontier.is_empty(), "{:?}", cell.base);
     }
-    let check = rows_stir::model_check_rows(&instances);
+    let check = rows_stir::model_check_rows(&instances, DEFAULT);
     let first_folds: BTreeSet<usize> = check
         .iter()
         .filter(|r| r.status == Status::Feasible)
@@ -2388,9 +2456,9 @@ fn stir_sections_counts() {
 #[test]
 fn every_stir_figure_comes_from_pq_security() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BStir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
-    all.extend(rows_b::baseline_rows(&instances, Prover::BStir));
+    all.extend(rows_b::baseline_rows(&instances, Prover::BStir, DEFAULT));
     let mut fresh = std::collections::HashMap::new();
     let join = |v: &[usize]| {
         v.iter()
@@ -2487,7 +2555,7 @@ fn every_stir_figure_comes_from_pq_security() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_stir_rows_verify_with_a_fresh_key() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BStir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -2554,7 +2622,7 @@ fn sampled_stir_rows_verify_with_a_fresh_key() {
 #[test]
 fn stir_baseline_has_38_queries_per_round() {
     let instances = BInstances::build();
-    let baseline = rows_b::baseline_rows(&instances, Prover::BStir);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BStir, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     let mut specs = BTreeSet::new();
     for row in &baseline {
@@ -2920,9 +2988,9 @@ fn stir_csv_matches_the_calculator() {
         }
         *per_section.entry(rec.get("section")).or_default() += 1;
     }
-    let main = rows_b::main_rows(&instances, Prover::BStir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BStir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let grinding = rows_b::grinding_rows(&instances, &main).len();
-    let check = rows_stir::model_check_rows(&instances).len();
+    let check = rows_stir::model_check_rows(&instances, DEFAULT).len();
     for (s, n) in [
         ("main", 240),
         ("poq", 9),
@@ -3148,7 +3216,7 @@ fn check_whir_row(row: &BRow) {
 #[test]
 fn whir_main_row_set_is_the_matrix() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BWhir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut expected = BTreeSet::new();
     for st in [Statement::ZkTransfer, Statement::Pol] {
         for se in SuiteExt::ALL {
@@ -3168,7 +3236,7 @@ fn whir_main_row_set_is_the_matrix() {
     assert_eq!(got, expected);
     assert_eq!(main.len(), 240);
     assert_eq!(
-        rows_whir::whir_main_specs()
+        rows_whir::whir_main_specs(DEFAULT)
             .into_iter()
             .collect::<BTreeSet<_>>(),
         expected
@@ -3210,8 +3278,8 @@ fn whir_main_row_set_is_the_matrix() {
 )]
 fn whir_sections_counts() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
-    let poq = rows_b::poq_rows(&instances, Prover::BWhir);
+    let main = rows_b::main_rows(&instances, Prover::BWhir, DEFAULT, QUERY_POW, MAX_GRINDING);
+    let poq = rows_b::poq_rows(&instances, Prover::BWhir, DEFAULT);
     assert_eq!(poq.len(), 9);
     for regime in Regime::ALL {
         let of: Vec<&BRow> = poq
@@ -3228,7 +3296,7 @@ fn whir_sections_counts() {
         assert_eq!(shapes.len(), 1, "one configuration per regime");
     }
     poq.iter().for_each(check_whir_row);
-    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     baseline.iter().for_each(check_whir_row);
     let grinding = rows_b::grinding_rows(&instances, &main);
@@ -3302,7 +3370,7 @@ fn whir_sections_counts() {
         );
         assert!(!cell.frontier.is_empty(), "{:?}", cell.base);
     }
-    let check = rows_whir::model_check_rows(&instances);
+    let check = rows_whir::model_check_rows(&instances, DEFAULT);
     let first_folds: BTreeSet<usize> = check
         .iter()
         .filter(|r| r.status == Status::Feasible)
@@ -3392,9 +3460,9 @@ fn whir_sections_counts() {
 #[test]
 fn every_whir_figure_comes_from_pq_security() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BWhir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut all = main.clone();
-    all.extend(rows_b::baseline_rows(&instances, Prover::BWhir));
+    all.extend(rows_b::baseline_rows(&instances, Prover::BWhir, DEFAULT));
     let mut fresh = std::collections::HashMap::new();
     let join = |v: &[usize]| {
         v.iter()
@@ -3497,7 +3565,7 @@ fn every_whir_figure_comes_from_pq_security() {
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_whir_rows_verify_with_a_fresh_key() {
     let instances = BInstances::build();
-    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BWhir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let mut proven = 0;
     for (i, se) in SuiteExt::ALL.into_iter().enumerate() {
         for (j, regime) in Regime::ALL.into_iter().enumerate() {
@@ -3571,7 +3639,7 @@ fn w_lb(row: &BRow) -> usize {
 #[test]
 fn whir_baseline_has_38_queries_per_round() {
     let instances = BInstances::build();
-    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir);
+    let baseline = rows_b::baseline_rows(&instances, Prover::BWhir, DEFAULT);
     assert_eq!(baseline.len(), 5 * 8);
     let mut specs = BTreeSet::new();
     for row in &baseline {
@@ -3919,9 +3987,9 @@ fn whir_csv_matches_the_calculator() {
         }
         *per_section.entry(rec.get("section")).or_default() += 1;
     }
-    let main = rows_b::main_rows(&instances, Prover::BWhir, QUERY_POW, MAX_GRINDING);
+    let main = rows_b::main_rows(&instances, Prover::BWhir, DEFAULT, QUERY_POW, MAX_GRINDING);
     let grinding = rows_b::grinding_rows(&instances, &main).len();
-    let check = rows_whir::model_check_rows(&instances).len();
+    let check = rows_whir::model_check_rows(&instances, DEFAULT).len();
     for (s, n) in [
         ("main", 240),
         ("poq", 9),

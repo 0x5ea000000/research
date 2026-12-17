@@ -20,7 +20,7 @@ use pq_statements::vectors::read_vectors;
 fn vectors_dir<S: AirSuite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 /// FNV-1a, 64 bits: a fingerprint that does not depend on the Rust release.

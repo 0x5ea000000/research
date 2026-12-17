@@ -25,7 +25,7 @@
 //!   report the trees and the input points a proof really has;
 //! - `fri_configuration_refused`: what §12.7 refuses, at configuration time.
 //!
-//! Through the STARK layer (spec §12.6), on the four suites:
+//! Through the STARK layer (spec §12.6), on the six suites:
 //!
 //! - `every_shape_proves`: arity × final length × cap height 0, 2 × input
 //!   coset leaves off, on, on PoL (release; the hash smoke circuit in debug)
@@ -37,8 +37,9 @@
 //!   gate circuit per suite;
 //! - `fri_proof_bytes_pinned_matrix`: FNV-1a-64 of fixed-entropy proofs of
 //!   the gate circuit and PoL (PoL in release builds), arity 8 to a final
-//!   polynomial of 8 coefficients, input coset leaves off and on, four
-//!   suites and both extensions of each field: a refactor of the STARK
+//!   polynomial of 8 coefficients, input coset leaves off and on, the four
+//!   suites that hash statements and proofs with one permutation and both
+//!   extensions of each field: a refactor of the STARK
 //!   layer or of FRI that changes a proof byte fails here;
 //! - `malformed_fri_proofs_rejected`: truncation, a trailing byte, a flipped
 //!   bit anywhere: `Err`, never a panic.
@@ -48,7 +49,7 @@ mod common;
 use common::{Instance, entropy, fnv1a64, fri, gate, hash, instances, params};
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::{BulkRng, ProofRng};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::Iopp;
@@ -982,6 +983,8 @@ suite!(gl_p2, GlP2, Gl3, 0x3aae_d596_2dec_2b55);
 suite!(gl_rpo, GlRpo, Gl3, 0x22c7_e66e_7c6e_3161);
 suite!(kb_p2, KbP2, Kb5, 0x1b21_ec93_8847_3f42);
 suite!(kb_rpo, KbRpo, Kb5, 0x9a98_cac9_455b_412d);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, 0xf614_e3ce_e648_3a4f);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, 0xb747_8338_e9c7_90cd);
 
 #[test]
 fn every_shape_proves_gl_p2() {

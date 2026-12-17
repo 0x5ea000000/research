@@ -3,8 +3,9 @@
 //!
 //! - `packed_equals_scalar`: on every packing this build has (width 1, the
 //!   field's own packing, and generic arrays, which take the lane-by-lane
-//!   path), every lane of the result is the native permutation of that lane;
-//!   `Suite::permute_packed` likewise;
+//!   path), every lane of the result is the native proof permutation of
+//!   that lane; `Suite::permute_packed` likewise against `Suite::permute`;
+//!   on the six suites;
 //! - `packing_width_matches_target`: the field's packing is the SIMD one of
 //!   the target features (`pq_air::costs::target_packing_widths`): AVX2 /
 //!   AVX-512 with `RUSTFLAGS="-C target-cpu=native"` on x86_64, width 1
@@ -19,7 +20,7 @@ use p3_symmetric::Permutation;
 use p3_uni_stark::{prove_with_preprocessed, verify_with_preprocessed};
 use pq_air::PermutationAir;
 use pq_air::config::{ProofHashSuite, SuitePermutation};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
@@ -29,7 +30,7 @@ fn random<S: Suite>(rng: &mut SmallRng) -> S::F {
     S::F::from_u64(rng.random::<u64>() % S::F::ORDER_U64)
 }
 
-/// `SuitePermutation<S>` on `P`: lane `k` of the output is `S::permute` of
+/// `SuitePermutation<S>` on `P`: lane `k` of the output is `S::proof_permute` of
 /// lane `k` of the input, on random states and on the all-zero state.
 fn check_packing<S: Suite, P: PackedValue<Value = S::F>, const W: usize>(seed: u64) {
     let mut rng = SmallRng::seed_from_u64(seed);
@@ -48,7 +49,7 @@ fn check_packing<S: Suite, P: PackedValue<Value = S::F>, const W: usize>(seed: u
         let y = perm.permute(x);
         for (k, lane) in lanes.iter().enumerate() {
             let mut native = lane.to_vec();
-            S::permute(&mut native);
+            S::proof_permute(&mut native);
             let got: Vec<S::F> = y.iter().map(|p| p.as_slice()[k]).collect();
             assert_eq!(got, native, "{} width {} lane {k}", S::NAME, P::WIDTH);
         }
@@ -87,6 +88,8 @@ fn packed_equals_scalar() {
     check_suite::<GlRpo, 12>();
     check_suite::<KbP2, 24>();
     check_suite::<KbRpo, 24>();
+    check_suite::<GlRpoP2, 12>();
+    check_suite::<KbRpoP2, 24>();
 }
 
 #[test]

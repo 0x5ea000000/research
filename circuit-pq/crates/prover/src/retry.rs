@@ -342,8 +342,8 @@ where
 pub struct Sealed(());
 
 /// The Plonky3 bounds of the retry loop, on the configuration type
-/// (implemented for every [`ZkStarkConfig`] whose types allow it, the
-/// four suites with their extensions included): the attempt's
+/// (implemented for every [`ZkStarkConfig`] whose types allow it, every
+/// suite with its extensions included): the attempt's
 /// configuration and the replay.
 pub trait ReplayConfig<S: AirSuite, EF, const W: usize, const D: usize, const SALT: usize>:
     StarkGenericConfig + Sized

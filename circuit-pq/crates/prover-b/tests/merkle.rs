@@ -1,4 +1,4 @@
-//! Tests of B's Merkle commitments (spec §12.3, §1.5) in all four suites:
+//! Tests of B's Merkle commitments (spec §12.3, §1.5) in all six suites:
 //!
 //! - every leaf digest is the reference proof-leaf sponge (`proof_leaf_hash`)
 //!   of §12.3's leaf (natural-order rows, coset leaves in position order, then
@@ -19,7 +19,9 @@ use p3_field::{
 };
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
-use pq_primitives::{Digest, GlP2, GlRpo, KbP2, KbRpo, Suite, proof_compress, proof_leaf_hash};
+use pq_primitives::{
+    Digest, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, proof_compress, proof_leaf_hash,
+};
 use pq_prover_b::field::{Gl3, Kb5};
 use pq_prover_b::merkle::{
     Cap, MerkleError, MultiOpening, Tree, commit, expected_siblings, verify_opening,
@@ -213,6 +215,8 @@ fn leaf_matches_reference() {
     leaves_match::<GlRpo>(2);
     leaves_match::<KbP2>(3);
     leaves_match::<KbRpo>(4);
+    leaves_match::<GlRpoP2>(44);
+    leaves_match::<KbRpoP2>(45);
 }
 
 fn nodes_match<S: Suite>(seed: u64) {
@@ -257,6 +261,8 @@ fn node_matches_reference() {
     nodes_match::<GlRpo>(6);
     nodes_match::<KbP2>(7);
     nodes_match::<KbRpo>(8);
+    nodes_match::<GlRpoP2>(46);
+    nodes_match::<KbRpoP2>(47);
 }
 
 /// On a real LDE (bit-reversed rows from `ntt`), the opened coset leaf `j`
@@ -718,6 +724,8 @@ fn parallel_commit_equals_serial() {
     parallel_serial::<GlRpo>(39);
     parallel_serial::<KbP2>(40);
     parallel_serial::<KbRpo>(41);
+    parallel_serial::<GlRpoP2>(48);
+    parallel_serial::<KbRpoP2>(49);
 }
 
 /// An extension matrix is committed as its base coordinates (spec §12.3):

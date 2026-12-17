@@ -1,5 +1,6 @@
 //! Writes the test vectors of every suite (spec §9) with seed [`SEED`]:
-//! `<dir>/<suite>/{pol,transfer,poq}.json`.
+//! `<dir>/<suite>/{pol,transfer,poq}.json`. The mixed suites (`gl-rpo-p2`,
+//! `kb-rpo-p2`) read their statement suite's (`gl-rpo`, `kb-rpo`).
 //!
 //! Usage: `cargo run -p pq-statements --bin gen_vectors -- <dir>`.
 

@@ -15,16 +15,20 @@ use crate::table::{self, Record};
 
 const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
-const SUITES: [(&str, &str); 8] = [
-    ("gl-p2", "GL3"),
-    ("gl-p2", "GL5"),
-    ("gl-rpo", "GL3"),
-    ("gl-rpo", "GL5"),
-    ("kb-p2", "KB5"),
-    ("kb-p2", "KB8"),
-    ("kb-rpo", "KB5"),
-    ("kb-rpo", "KB8"),
-];
+
+/// The suites and extensions (names in the CSV) that `records` hold, in
+/// table order (`SuiteExt::every`): a document's per-cell rows. A CSV of
+/// the four suites gives their eight; one of the mixed suites, theirs.
+pub fn suites_of(records: &[Record]) -> Vec<(&'static str, &'static str)> {
+    crate::spec::SuiteExt::every()
+        .map(|s| (s.suite(), s.ext_name()))
+        .filter(|(suite, ext)| {
+            records
+                .iter()
+                .any(|r| r.get("suite") == *suite && r.get("ext") == *ext)
+        })
+        .collect()
+}
 
 pub(crate) fn measured(r: &Record) -> bool {
     r.get("status") == "feasible" && !r.get("bytes_mean").is_empty()
@@ -203,12 +207,12 @@ pub fn headline(b: &[Record], a: &[Record]) -> String {
     out
 }
 
-/// Per statement, suite and extension, and regime: B's smallest proof next
-/// to A's, overall and within the budget.
+/// Per statement, suite and extension of B's CSV ([`suites_of`]), and
+/// regime: B's smallest proof next to A's, overall and within the budget.
 pub fn per_cell(b: &[Record], a: &[Record]) -> String {
     let mut rows = Vec::new();
     for statement in STATEMENTS {
-        for (suite, ext) in SUITES {
+        for (suite, ext) in suites_of(b) {
             for regime in REGIMES {
                 let of = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
                 let rb = smallest(b, statement, regime, of);

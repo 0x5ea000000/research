@@ -3,7 +3,7 @@
 //! [`BPol`] and [`BPoq`].
 //!
 //! - `statements_prove_and_verify`: ZKTransfer, PoL and PoQ in its three
-//!   roles prove and verify on the four suites, both extensions of each
+//!   roles prove and verify on the six suites, both extensions of each
 //!   field (GL³ and GL⁵; KB⁵ and KB⁸); a changed byte input or output is
 //!   rejected. In debug builds only PoL, on the first extension.
 //! - `poq_roles_hide_role`: proofs of the three PoQ roles have the same
@@ -18,7 +18,7 @@ use common::{fri, params};
 use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_circuit::mutations;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover_b::encode::elem_bytes;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, layers};
@@ -307,3 +307,5 @@ suite!(gl_p2, GlP2, Gl3, Gl5);
 suite!(gl_rpo, GlRpo, Gl3, Gl5);
 suite!(kb_p2, KbP2, Kb5, Kb8);
 suite!(kb_rpo, KbRpo, Kb5, Kb8);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8);

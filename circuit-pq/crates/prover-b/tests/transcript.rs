@@ -2,7 +2,7 @@
 //! §12.2):
 //!
 //! - [`Transcript`] is the §1.5 duplex: random operation sequences give the
-//!   outputs of the reference `ProofTranscript` in all four suites;
+//!   outputs of the reference `ProofTranscript` in all six suites;
 //! - grinding returns the smallest witness, the same on one thread and
 //!   sixteen, also when it is the last candidate of the search's first
 //!   run or the first of the second; at `g = 0` the witness is
@@ -15,7 +15,8 @@
 
 use p3_field::{ExtensionField, PrimeCharacteristicRing, PrimeField64};
 use pq_primitives::{
-    Digest, GlP2, GlRpo, KbP2, KbRpo, PROVER_B_PROTOCOLS, ProofTranscript, Suite, bytes_to_elems,
+    Digest, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, PROVER_B_PROTOCOLS, ProofTranscript, Suite,
+    bytes_to_elems,
 };
 use pq_prover::{Binding, ByteInputsError, ConfigParams, StatementId, ZkParams};
 use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
@@ -97,6 +98,8 @@ fn matches_reference_duplex() {
         duplex_matches::<KbP2, Kb8>(seed);
         duplex_matches::<KbRpo, Kb5>(seed);
         duplex_matches::<KbRpo, Kb8>(seed);
+        duplex_matches::<GlRpoP2, Gl3>(seed);
+        duplex_matches::<KbRpoP2, Kb5>(seed);
     }
 }
 
@@ -135,6 +138,8 @@ fn grind_is_deterministic_across_threads() {
     grind_threads::<GlRpo>();
     grind_threads::<KbP2>();
     grind_threads::<KbRpo>();
+    grind_threads::<GlRpoP2>();
+    grind_threads::<KbRpoP2>();
 }
 
 /// The proof-of-work bits of the run-boundary test; the search's runs are
@@ -476,6 +481,8 @@ fn suite_binds<S: Suite, S2: Suite<F = S::F>>(k: usize, salt_elems: usize) {
 fn suite_name_binds() {
     suite_binds::<GlP2, GlRpo>(3, 3);
     suite_binds::<KbP2, KbRpo>(5, 5);
+    suite_binds::<GlRpo, GlRpoP2>(3, 3);
+    suite_binds::<KbRpo, KbRpoP2>(5, 5);
 }
 
 /// With the operation log: a prover that grinds and a verifier that checks

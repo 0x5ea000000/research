@@ -1,5 +1,6 @@
-//! Primitives of the post-quantum Logos circuits: the four hash suites
-//! (Poseidon2 / RPO over Goldilocks / KoalaBear), the tagged sponge, the Jive
+//! Primitives of the post-quantum Logos circuits: the six hash suites
+//! (Poseidon2 / RPO over Goldilocks / KoalaBear, and the two that hash the
+//! statements with RPO and the proofs with Poseidon2), the tagged sponge, the Jive
 //! compression, the field encodings, the Merkle trees, the lottery and the
 //! native reference of the proof-system hashing (spec §1.5).
 //! Normative description: `spec/pq-statements.md` §1–§4.
@@ -29,4 +30,4 @@ pub use rpo::{
     gl_rpo_round_constants,
 };
 pub use sponge::dst_tag;
-pub use suite::{Digest, Dst, GlP2, GlRpo, KbP2, KbRpo, Suite, permute_lanes};
+pub use suite::{Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, permute_lanes};

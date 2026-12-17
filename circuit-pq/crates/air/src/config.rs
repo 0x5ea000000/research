@@ -10,7 +10,7 @@
 //!   not a permitted proof hash: these configurations exist for this crate's
 //!   tests and the cost table's reference column only.
 //! - [`ProofHashSuite::proof_config`] (one per suite, measurements): the
-//!   Merkle trees and the transcript hash with the suite's own permutation
+//!   Merkle trees and the transcript hash with the suite's proof permutation
 //!   ([`SuitePermutation`]), with the design's digest and capacity sizes —
 //!   Goldilocks width 12: digest 4, capacity 4 (rate 8); KoalaBear width 24:
 //!   digest 9, capacity 9 (rate 15). Plonky3's stock overwrite sponge
@@ -43,7 +43,7 @@ use p3_symmetric::{
     CryptographicPermutation, PaddingFreeSponge, Permutation, TruncatedPermutation,
 };
 use p3_uni_stark::StarkConfig;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 
 use crate::rounds::AirSuite;
 
@@ -98,17 +98,17 @@ where
     TwoAdicFriPcs::new(Radix2DitParallel::default(), val_mmcs, fri)
 }
 
-/// The permutation of suite `S` (the native `S::permute`) as a Plonky3
-/// cryptographic permutation of `W` field elements, scalar or packed. On the
-/// field's packing (`<S::F as Field>::Packing` of width above 1, the type
-/// Plonky3's Merkle trees and grinding use) it runs `S::permute_packed`, the
-/// suite's SIMD permutation; on scalars and on any other packed value, the
-/// native permutation lane by lane. `W` must be `S::WIDTH`: `S::permute`
-/// panics otherwise.
+/// The proof permutation of suite `S` (the native `S::proof_permute`) as a
+/// Plonky3 cryptographic permutation of `W` field elements, scalar or packed.
+/// On the field's packing (`<S::F as Field>::Packing` of width above 1, the
+/// type Plonky3's Merkle trees and grinding use) it runs
+/// `S::proof_permute_packed`, the suite's SIMD proof permutation; on scalars
+/// and on any other packed value, the native proof permutation lane by lane.
+/// `W` must be `S::WIDTH`: `S::proof_permute` panics otherwise.
 pub struct SuitePermutation<S>(PhantomData<fn() -> S>);
 
 impl<S> SuitePermutation<S> {
-    /// The permutation of `S`.
+    /// The proof permutation of `S`.
     pub const fn new() -> Self {
         Self(PhantomData)
     }
@@ -136,10 +136,10 @@ impl<S: Suite, P: PackedValue<Value = S::F>, const W: usize> Permutation<[P; W]>
             && let Some(packed) =
                 (state as &mut dyn Any).downcast_mut::<[<S::F as Field>::Packing; W]>()
         {
-            S::permute_packed(packed);
+            S::proof_permute_packed(packed);
             return;
         }
-        pq_primitives::permute_lanes(state, |x| S::permute(x));
+        pq_primitives::permute_lanes(state, |x| S::proof_permute(x));
     }
 }
 
@@ -149,7 +149,7 @@ impl<S: Suite, P: PackedValue<Value = S::F>, const W: usize> CryptographicPermut
 }
 
 /// A configuration whose Merkle trees and Fiat–Shamir transcript hash with
-/// the permutation of suite `S` (width `W`, rate `RATE`, digest `D`) and
+/// the proof permutation of suite `S` (width `W`, rate `RATE`, digest `D`) and
 /// whose challenges are in `EF` (module documentation).
 pub type SuiteHashConfig<S, EF, const W: usize, const RATE: usize, const D: usize> = StarkConfig<
     TwoAdicFriPcs<
@@ -165,7 +165,7 @@ pub type SuiteHashConfig<S, EF, const W: usize, const RATE: usize, const D: usiz
 /// Binary Merkle trees over the suite field: leaves hashed by the overwrite
 /// sponge (rate `RATE`, digest `D`), nodes compressed by `P(l ‖ r ‖ 0)[0..D]`.
 /// The trees hash `<F as Field>::Packing::WIDTH` rows and nodes at a time
-/// (the packed suite permutation; the same digests as one at a time).
+/// (the packed proof permutation; the same digests as one at a time).
 type SuiteMmcs<S, const W: usize, const RATE: usize, const D: usize> = MerkleTreeMmcs<
     <<S as Suite>::F as Field>::Packing,
     <<S as Suite>::F as Field>::Packing,
@@ -180,7 +180,7 @@ pub type GlSuiteConfig<S> = SuiteHashConfig<S, GlChallenge, 12, 8, 4>;
 /// A KoalaBear suite's configuration: width 24, digest 9, capacity 9.
 pub type KbSuiteConfig<S> = SuiteHashConfig<S, KbChallenge, 24, 15, 9>;
 
-/// The configuration of `S` hashing with its own permutation.
+/// The configuration of `S` hashing with its proof permutation.
 fn suite_hash_config<S: Suite, EF, const W: usize, const RATE: usize, const D: usize>()
 -> SuiteHashConfig<S, EF, W, RATE, D>
 where
@@ -206,7 +206,7 @@ where
     StarkConfig::new(fri_pcs(mmcs), DuplexChallenger::new(perm))
 }
 
-/// A suite with a configuration that hashes with its own permutation: the
+/// A suite with a configuration that hashes with its proof permutation: the
 /// cost-table configuration ([`crate::costs`]). Non-ZK, `ρ = 1/8`, 38
 /// queries, query grinding 16 bits, GL³ / KB⁵ challenges, §1.5 separation
 /// not applied. Preliminary (module documentation).
@@ -241,6 +241,20 @@ impl ProofHashSuite for KbP2 {
 }
 
 impl ProofHashSuite for KbRpo {
+    type Config = KbSuiteConfig<Self>;
+    fn proof_config() -> Self::Config {
+        suite_hash_config()
+    }
+}
+
+impl ProofHashSuite for GlRpoP2 {
+    type Config = GlSuiteConfig<Self>;
+    fn proof_config() -> Self::Config {
+        suite_hash_config()
+    }
+}
+
+impl ProofHashSuite for KbRpoP2 {
     type Config = KbSuiteConfig<Self>;
     fn proof_config() -> Self::Config {
         suite_hash_config()
