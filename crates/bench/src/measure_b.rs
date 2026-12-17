@@ -45,7 +45,7 @@ use pq_circuit::statements::encoding::{pol_witness, poq_witness, transfer_witnes
 use pq_circuit::statements::pol::pol_instance;
 use pq_circuit::statements::poq::poq_instance;
 use pq_circuit::statements::transfer::transfer_instance;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::BulkRng;
 use pq_prover_b::encode::{Reader, elem_bytes};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
@@ -545,5 +545,9 @@ pub fn measure(row: &BRow, reps: usize, bulk: BulkRng) -> Result<Measured, Strin
         SuiteExt::KbP2Kb8 => typed!(KbP2, Kb8),
         SuiteExt::KbRpoKb5 => typed!(KbRpo, Kb5),
         SuiteExt::KbRpoKb8 => typed!(KbRpo, Kb8),
+        SuiteExt::GlRpoP2Gl3 => typed!(GlRpoP2, Gl3),
+        SuiteExt::GlRpoP2Gl5 => typed!(GlRpoP2, Gl5),
+        SuiteExt::KbRpoP2Kb5 => typed!(KbRpoP2, Kb5),
+        SuiteExt::KbRpoP2Kb8 => typed!(KbRpoP2, Kb8),
     }
 }

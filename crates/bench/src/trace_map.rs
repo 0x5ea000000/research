@@ -33,7 +33,7 @@ use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::{transfer_circuit, transfer_circuit_for};
 use pq_circuit::{Circuit, Part, Segment, TraceMap};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_security::size::ProofSize;
 use pq_security::{Instance, Regime};
 use pq_statements::transfer::TransferShape;
@@ -146,7 +146,7 @@ pub fn smallest_bytes(
     log_blowup: usize,
 ) -> Option<RegimeBytes> {
     let mut best: Option<RegimeBytes> = None;
-    for suite_ext in SuiteExt::ALL.into_iter().filter(|s| s.suite() == suite) {
+    for suite_ext in SuiteExt::every().filter(|s| s.suite() == suite) {
         for cap in CAPS {
             let spec = Spec {
                 section: Section::FriExtended,
@@ -231,10 +231,10 @@ fn circuit_parts<S: AirSuite>(kind: CircuitKind) -> (TraceMap, usize, usize) {
 ///
 /// # Panics
 ///
-/// For a suite that is not one of [`SUITES`].
+/// For a suite that is not one of [`SUITES`] or a mixed suite (whose
+/// circuits are its statement suite's).
 pub fn suite_instance(statement: Statement, suite: &str) -> Instance {
-    let suite_ext = SuiteExt::ALL
-        .into_iter()
+    let suite_ext = SuiteExt::every()
         .find(|s| s.suite() == suite)
         .unwrap_or_else(|| panic!("unknown suite {suite}"));
     instance_of(suite_ext, statement)
@@ -244,7 +244,8 @@ pub fn suite_instance(statement: Statement, suite: &str) -> Instance {
 ///
 /// # Panics
 ///
-/// For a suite that is not one of [`SUITES`].
+/// For a suite that is not one of [`SUITES`] or a mixed suite (whose
+/// circuits are its statement suite's).
 pub fn trace_only(statement: Statement, suite: &'static str) -> Map {
     let kind = statement.circuit();
     let (trace, prep_columns, aux_ext_columns) = match suite {
@@ -252,6 +253,8 @@ pub fn trace_only(statement: Statement, suite: &'static str) -> Map {
         "gl-rpo" => circuit_parts::<GlRpo>(kind),
         "kb-p2" => circuit_parts::<KbP2>(kind),
         "kb-rpo" => circuit_parts::<KbRpo>(kind),
+        "gl-rpo-p2" => circuit_parts::<GlRpoP2>(kind),
+        "kb-rpo-p2" => circuit_parts::<KbRpoP2>(kind),
         _ => panic!("unknown suite {suite}"),
     };
     let ext_degree = if suite.starts_with("gl") { 3 } else { 5 };

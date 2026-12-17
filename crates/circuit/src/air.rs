@@ -546,7 +546,7 @@ mod tests {
     use p3_air::BaseAir;
     use p3_field::{PrimeCharacteristicRing, PrimeField64};
     use pq_air::AirSuite;
-    use pq_primitives::{Dst, GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 
     use crate::layout::Row0Value;
     use crate::{Circuit, CircuitBuilder, Wire};
@@ -711,6 +711,8 @@ mod tests {
         sections::<GlRpo>();
         sections::<KbP2>();
         sections::<KbRpo>();
+        sections::<GlRpoP2>();
+        sections::<KbRpoP2>();
     }
 
     #[test]
@@ -719,5 +721,21 @@ mod tests {
         sensitive::<GlRpo>();
         sensitive::<KbP2>();
         sensitive::<KbRpo>();
+        sensitive::<GlRpoP2>();
+        sensitive::<KbRpoP2>();
+    }
+
+    /// A mixed suite's AIR is its statement suite's: the same serialization
+    /// (the circuit digest differs only by the proof hash that absorbs it).
+    #[test]
+    fn mixed_suite_air_is_the_statement_suite_s() {
+        assert_eq!(
+            circuit::<GlRpoP2>().air().digest_input(),
+            circuit::<GlRpo>().air().digest_input()
+        );
+        assert_eq!(
+            circuit::<KbRpoP2>().air().digest_input(),
+            circuit::<KbRpo>().air().digest_input()
+        );
     }
 }

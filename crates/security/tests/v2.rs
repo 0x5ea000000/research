@@ -5,7 +5,7 @@
 use pq_air::AirSuite;
 use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::salt_elems;
 use pq_security::composition::{COMPOSITION_LABEL, composed_bits, required_algebraic_bits};
 use pq_security::{
@@ -462,4 +462,47 @@ fn labels_name_their_basis() {
     // The quantum estimate's two limitations.
     assert!(QUANTUM_LABEL.contains("not sponges over a public permutation"));
     assert!(QUANTUM_LABEL.contains("design level"));
+}
+
+/// The hash term of a mixed suite is its proof hash's, Poseidon2's: every
+/// generic term, the cap and the binding term equal those of `gl-p2` /
+/// `kb-p2` (the same sizes, read from the prover's types), and the design
+/// note gives that suite's Poseidon2 claim first, then the statement hash's
+/// (RPO, `gl-rpo` / `kb-rpo`).
+#[test]
+fn mixed_suite_hash_term_is_poseidon2s() {
+    fn check<M: Suite, P2: Suite, R: Suite>() {
+        let (m, p2, r) = (
+            HashConfig::of_suite::<M>(),
+            HashConfig::of_suite::<P2>(),
+            HashConfig::of_suite::<R>(),
+        );
+        assert_eq!(
+            HashConfig {
+                design_note: p2.design_note,
+                ..m
+            },
+            p2,
+            "{}",
+            M::NAME
+        );
+        let (tm, tp2) = (m.hash_term().unwrap(), p2.hash_term().unwrap());
+        assert_eq!(
+            (tm.generic_bits, tm.bits, tm.binding, tm.terms),
+            (tp2.generic_bits, tp2.bits, tp2.binding, tp2.terms),
+            "{}",
+            M::NAME
+        );
+        assert_eq!(tm.design_note, m.design_note);
+        let note = m.design_note;
+        let claim = |n: &'static str| n.split_once(": ").expect("a named note").1;
+        let proof = note
+            .find(claim(p2.design_note))
+            .expect("the Poseidon2 claim");
+        let statement = note.find(claim(r.design_note)).expect("the RPO claim");
+        assert!(note.starts_with(M::NAME) && proof < statement, "{note}");
+        assert!(note.contains("proof hash Poseidon2") && note.contains("statement hash RPO"));
+    }
+    check::<GlRpoP2, GlP2, GlRpo>();
+    check::<KbRpoP2, KbP2, KbRpo>();
 }

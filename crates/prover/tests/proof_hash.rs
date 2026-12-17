@@ -1,5 +1,5 @@
-//! Tests of prover A's proof hash and transcript (spec §1.5) on the four
-//! suites.
+//! Tests of prover A's proof hash and transcript (spec §1.5) on the six
+//! suites (on the mixed ones, Poseidon2's).
 //!
 //! - The Plonky3 types match the native reference of `pq-primitives`:
 //!   leaves (`leaf_matches_native`), nodes (`node_matches_native`), packed
@@ -54,8 +54,8 @@ use pq_circuit::statements::poq::PreparedPoq;
 use pq_circuit::statements::transfer::PreparedTransfer;
 use pq_circuit::{Circuit, CircuitBuilder, CircuitConfig, Proof, Wire};
 use pq_primitives::{
-    Digest, Dst, GlP2, GlRpo, KbP2, KbRpo, MerklePath, ProofTranscript, Suite, dst_tag, path_root,
-    proof_compress, proof_leaf_hash,
+    Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, MerklePath, ProofTranscript, Suite,
+    dst_tag, path_root, proof_compress, proof_leaf_hash,
 };
 use pq_prover::{ProofChallenger, ProofCompression, ProofHashTypes, ProofLeafHasher};
 use pq_statements::vectors::read_vectors;
@@ -865,7 +865,7 @@ fn shapes_recognise_statement_inputs<S: Suite>(shapes: &Shapes<S::F>) {
 fn vectors_dir<S: Suite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 /// Proofs of ZKTransfer, PoL and PoQ (the three roles) under `config`,
@@ -1069,3 +1069,5 @@ suite_tests!(gl_p2, GlP2, GlChallenge, 12, 4, 3, GL);
 suite_tests!(gl_rpo, GlRpo, GlChallenge, 12, 4, 3, GL);
 suite_tests!(kb_p2, KbP2, KbChallenge, 24, 9, 5, KB);
 suite_tests!(kb_rpo, KbRpo, KbChallenge, 24, 9, 5, KB);
+suite_tests!(gl_rpo_p2, GlRpoP2, GlChallenge, 12, 4, 3, GL);
+suite_tests!(kb_rpo_p2, KbRpoP2, KbChallenge, 24, 9, 5, KB);

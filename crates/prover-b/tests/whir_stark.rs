@@ -2,7 +2,7 @@
 //! (spec §12.6); WHIR alone is in `tests/whir.rs`.
 //!
 //! - `whir_proves_every_statement`: ZKTransfer, PoL and PoQ in its three
-//!   roles, the four suites, the main shape's folds (first fold 2, later
+//!   roles, the six suites, the main shape's folds (first fold 2, later
 //!   folds 16, final length 64), both extensions of each field in release
 //!   builds (PoL on the first extension in debug builds);
 //! - `whir_rejects_a_wrong_public_input`: a changed message, output or key
@@ -34,7 +34,7 @@ use common::{Instance, entropy, fnv1a64, hash, instances, log_degree_of, params,
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::mutations;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::merkle::MultiOpening;
@@ -597,3 +597,5 @@ suite!(gl_p2, GlP2, Gl3, Gl5, 0xe863_d497_e30e_1b3b);
 suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x5df7_a02b_31cb_a4d7);
 suite!(kb_p2, KbP2, Kb5, Kb8, 0xa930_d8d9_5cb1_423d);
 suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x7d2d_337d_2aaf_9d5d);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5, 0xa4c5_30c2_8cad_8426);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8, 0x52dd_4a85_3841_5f29);

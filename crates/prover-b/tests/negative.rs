@@ -1,6 +1,6 @@
 //! Spec §2.6 N6 for prover B, FRI (spec §12.7), STIR (spec §12.8) and WHIR
 //! (spec §12.9), on
-//! the four suites: an honest proof verifies with its honest inputs, and
+//! the six suites: an honest proof verifies with its honest inputs, and
 //! is rejected (an `Err`, never a panic) when verified with
 //!
 //! - any one public input or output element changed, each in turn;
@@ -46,7 +46,7 @@ use common::{
 };
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::{ProofRng, StatementId};
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
@@ -785,3 +785,6 @@ suite!(gl_p2, GlP2, Gl3, Gl5, GlRpo);
 suite!(gl_rpo, GlRpo, Gl3, Gl5, GlP2);
 suite!(kb_p2, KbP2, Kb5, Kb8, KbRpo);
 suite!(kb_rpo, KbRpo, Kb5, Kb8, KbP2);
+// The other suite of the field: the RPO parent, the same statements.
+suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5, GlRpo);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8, KbRpo);

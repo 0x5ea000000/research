@@ -148,7 +148,7 @@ impl Statement {
     }
 }
 
-/// A suite with the challenge extension it is proven over: the four suites
+/// A suite with the challenge extension it is proven over: the six suites
 /// of spec §1, GL³ and GL⁵ on Goldilocks, KB⁵ and KB⁸ on KoalaBear (security
 /// review §4.2: the extensions Plonky3 provides that can reach 128 bits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -169,10 +169,19 @@ pub enum SuiteExt {
     KbRpoKb5,
     /// kb-rpo over KB⁸.
     KbRpoKb8,
+    /// gl-rpo-p2 over GL³.
+    GlRpoP2Gl3,
+    /// gl-rpo-p2 over GL⁵.
+    GlRpoP2Gl5,
+    /// kb-rpo-p2 over KB⁵.
+    KbRpoP2Kb5,
+    /// kb-rpo-p2 over KB⁸.
+    KbRpoP2Kb8,
 }
 
 impl SuiteExt {
-    /// Every suite and extension, in table order.
+    /// The four suites that hash statements and proofs with one permutation
+    /// and their extensions, in table order: the row sets of the matrices.
     pub const ALL: [Self; 8] = [
         Self::GlP2Gl3,
         Self::GlP2Gl5,
@@ -184,6 +193,20 @@ impl SuiteExt {
         Self::KbRpoKb8,
     ];
 
+    /// The two mixed suites (RPO statements, Poseidon2 proofs) and their
+    /// extensions, in table order; not in [`Self::ALL`].
+    pub const MIXED: [Self; 4] = [
+        Self::GlRpoP2Gl3,
+        Self::GlRpoP2Gl5,
+        Self::KbRpoP2Kb5,
+        Self::KbRpoP2Kb8,
+    ];
+
+    /// Every suite and extension: [`Self::ALL`], then [`Self::MIXED`].
+    pub fn every() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().chain(Self::MIXED)
+    }
+
     /// The suite's name (`Suite::NAME`).
     pub const fn suite(self) -> &'static str {
         match self {
@@ -191,16 +214,31 @@ impl SuiteExt {
             Self::GlRpoGl3 | Self::GlRpoGl5 => "gl-rpo",
             Self::KbP2Kb5 | Self::KbP2Kb8 => "kb-p2",
             Self::KbRpoKb5 | Self::KbRpoKb8 => "kb-rpo",
+            Self::GlRpoP2Gl3 | Self::GlRpoP2Gl5 => "gl-rpo-p2",
+            Self::KbRpoP2Kb5 | Self::KbRpoP2Kb8 => "kb-rpo-p2",
+        }
+    }
+
+    /// The suite of its statements over the same extension: itself, but
+    /// the RPO parent for a mixed suite (`Suite::STATEMENT_NAME`). Its
+    /// circuits, and so their instances, are the parent's.
+    pub const fn statement(self) -> Self {
+        match self {
+            Self::GlRpoP2Gl3 => Self::GlRpoGl3,
+            Self::GlRpoP2Gl5 => Self::GlRpoGl5,
+            Self::KbRpoP2Kb5 => Self::KbRpoKb5,
+            Self::KbRpoP2Kb8 => Self::KbRpoKb8,
+            other => other,
         }
     }
 
     /// The challenge extension.
     pub const fn ext(self) -> Extension {
         match self {
-            Self::GlP2Gl3 | Self::GlRpoGl3 => Extension::GL3,
-            Self::GlP2Gl5 | Self::GlRpoGl5 => Extension::GL5,
-            Self::KbP2Kb5 | Self::KbRpoKb5 => Extension::KB5,
-            Self::KbP2Kb8 | Self::KbRpoKb8 => Extension::KB8,
+            Self::GlP2Gl3 | Self::GlRpoGl3 | Self::GlRpoP2Gl3 => Extension::GL3,
+            Self::GlP2Gl5 | Self::GlRpoGl5 | Self::GlRpoP2Gl5 => Extension::GL5,
+            Self::KbP2Kb5 | Self::KbRpoKb5 | Self::KbRpoP2Kb5 => Extension::KB5,
+            Self::KbP2Kb8 | Self::KbRpoKb8 | Self::KbRpoP2Kb8 => Extension::KB8,
         }
     }
 
@@ -214,21 +252,21 @@ impl SuiteExt {
         }
     }
 
-    /// The suite and extension named `suite`, `ext`.
+    /// The suite and extension named `suite`, `ext` (every suite).
     pub fn from_names(suite: &str, ext: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|s| s.suite() == suite && s.ext_name() == ext)
+        Self::every().find(|s| s.suite() == suite && s.ext_name() == ext)
     }
 
     /// The proof-hash configuration prover A runs for the suite (spec §1.5),
     /// from the suite's own sizes.
     pub fn hash(self) -> HashConfig {
-        use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+        use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
         match self.suite() {
             "gl-p2" => HashConfig::of_suite::<GlP2>(),
             "gl-rpo" => HashConfig::of_suite::<GlRpo>(),
             "kb-p2" => HashConfig::of_suite::<KbP2>(),
+            "gl-rpo-p2" => HashConfig::of_suite::<GlRpoP2>(),
+            "kb-rpo-p2" => HashConfig::of_suite::<KbRpoP2>(),
             _ => HashConfig::of_suite::<KbRpo>(),
         }
     }

@@ -4,7 +4,7 @@ Research redesign of the Logos blockchain circuits (Proof of Leadership, ZKTrans
 
 ## Workspace
 
-- `crates/primitives`: the four suites (`gl-p2`, `gl-rpo`, `kb-p2`, `kb-rpo`), the tagged sponge, Jive, Merkle paths, encodings.
+- `crates/primitives`: the four suites (`gl-p2`, `gl-rpo`, `kb-p2`, `kb-rpo`) and the two mixed suites `gl-rpo-p2` and `kb-rpo-p2` (the statements of `gl-rpo` / `kb-rpo`, the proof hash of `gl-p2` / `kb-p2`; spec §1.1, §1.5), the tagged sponge, Jive, Merkle paths, encodings.
 - `crates/statements`: the native reference of the three statements and the test vectors (`vectors/`).
 - `crates/air`: the Plonky3 hash AIRs (round-per-row permutations, sponge and Jive with the constant lanes of spec §2.6 O4) and the suite proof-hash configurations.
 - `crates/circuit`: the statement AIRs — a wire / gate / byte-range circuit builder on one batch-STARK AIR per statement and suite, the integer and digest gadgets of spec §2.6, and the ZKTransfer, PoL and PoQ circuits (`statements::{transfer, pol, poq}`, with `Prepared*` circuits that build the circuit and its key once).

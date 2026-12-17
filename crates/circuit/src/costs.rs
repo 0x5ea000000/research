@@ -684,13 +684,13 @@ pub fn markdown(shapes: &[StatementShape], rows: &[Measurement], machine: &str) 
          zero-knowledge (FRI without hiding, no trace randomization). The FRI \
          parameters below are the untuned baseline, not a sized \
          configuration: no security level is claimed; the calculator (`pq-security`) \
-         sizes the parameters. The proof hash is the suite's own permutation, \
+         sizes the parameters. The proof hash is the suite's proof permutation, \
          but the spec §1.5 separation wiring is **not applied** yet, and the \
          statement ID, suite and configuration are not yet absorbed into the \
          transcript. Numbers will move when ZK and §1.5 land.\n\
          \n\
          > **Prove ms measures the proof hash more than the AIR.** The proof \
-         hash (Merkle trees, transcript, grinding) runs the suite's permutation \
+         hash (Merkle trees, transcript, grinding) runs the suite's proof permutation \
          {packing} in this table's build (on scalars, as profiled on the hash AIR: ≈76–98 % of the prove time; RPO's \
          inverse S-box makes the RPO suites' proof hash much slower). The \
          prove times compare proof-hash implementations more than AIRs; proof \
@@ -706,7 +706,7 @@ pub fn markdown(shapes: &[StatementShape], rows: &[Measurement], machine: &str) 
          - Plonky3 `p3-batch-stark` at rev `{PLONKY3_REV}`, one AIR instance \
          per proof (one LogUp bus, terminal zero), `TwoAdicFriPcs` (non-ZK), \
          configuration `pq_circuit::suite_config` (`pq_air::config`: the \
-         suite's permutation in the Merkle trees and the duplex challenger).\n\
+         suite's proof permutation in the Merkle trees and the duplex challenger).\n\
          - FRI: log blowup {LOG_BLOWUP} (`ρ = 1/8`), {NUM_QUERIES} queries, \
          query proof-of-work {QUERY_POW_BITS} bits, no commit / batch / lookup \
          / OOD proof-of-work, folding arity 2, final polynomial of length 1, \

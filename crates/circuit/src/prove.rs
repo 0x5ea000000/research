@@ -433,7 +433,7 @@ pub use test_configs::{TestConfigSuite, test_config};
 mod test_configs {
     use pq_air::AirSuite;
     use pq_air::config::{GlConfig, KbConfig, test_config_gl, test_config_kb};
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 
     /// A suite with a Keccak test configuration.
     pub trait TestConfigSuite: AirSuite {
@@ -465,5 +465,7 @@ mod test_configs {
         GlRpo, test_config_gl(), GlConfig;
         KbP2, test_config_kb(), KbConfig;
         KbRpo, test_config_kb(), KbConfig;
+        GlRpoP2, test_config_gl(), GlConfig;
+        KbRpoP2, test_config_kb(), KbConfig;
     }
 }

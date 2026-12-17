@@ -1,6 +1,6 @@
 //! Tests of prover A's zero-knowledge configuration (`ZkConfig`), its
 //! random generators (`ProofRng`, spec §1.5 *RNG hedge*) and its
-//! replay-and-retry loop, on the four suites and the extensions of their
+//! replay-and-retry loop, on the six suites and the extensions of their
 //! field (GL³, GL⁵; KB⁵, KB⁸).
 //!
 //! - Generators (every build): the hedge stream equals the native
@@ -63,8 +63,8 @@ use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::{transfer_circuit, transfer_circuit_for};
 use pq_circuit::{Circuit, CircuitBuilder, VerifyError, Wire, suite_config};
 use pq_primitives::{
-    Digest, Dst, GlP2, GlRpo, KbP2, KbRpo, MerklePath, Suite, bytes_to_elems, path_root,
-    proof_rng_stream,
+    Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, MerklePath, Suite, bytes_to_elems,
+    path_root, proof_rng_stream,
 };
 use pq_prover::retry::{
     Challenges, LDE_COSET_PANIC, MAX_ATTEMPTS, prove_until_good, prove_until_good_with_hook, replay,
@@ -138,10 +138,11 @@ fn hash_circuit<S: AirSuite>() -> (Circuit<S>, Vec<S::F>, Vec<S::F>) {
     (circuit, publics, witness)
 }
 
+/// The committed vectors of `S`: its statement suite's.
 fn vectors_dir<S: Suite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 /// A statement instance: its ID, circuit, public values, witness and byte
@@ -955,6 +956,10 @@ zk_tests!(kb_p2_kb5, KbP2, KbRpo, Kb5, KbZkConfig, 24, 9, 5);
 zk_tests!(kb_p2_kb8, KbP2, KbRpo, Kb8, KbZkConfig, 24, 9, 5);
 zk_tests!(kb_rpo_kb5, KbRpo, KbP2, Kb5, KbZkConfig, 24, 9, 5);
 zk_tests!(kb_rpo_kb8, KbRpo, KbP2, Kb8, KbZkConfig, 24, 9, 5);
+zk_tests!(gl_rpo_p2_gl3, GlRpoP2, GlRpo, Gl3, GlZkConfig, 12, 4, 3);
+zk_tests!(gl_rpo_p2_gl5, GlRpoP2, GlRpo, Gl5, GlZkConfig, 12, 4, 3);
+zk_tests!(kb_rpo_p2_kb5, KbRpoP2, KbRpo, Kb5, KbZkConfig, 24, 9, 5);
+zk_tests!(kb_rpo_p2_kb8, KbRpoP2, KbRpo, Kb8, KbZkConfig, 24, 9, 5);
 
 /// The generator tests of one suite.
 macro_rules! rng_tests {
@@ -989,6 +994,8 @@ rng_tests!(rng_gl_p2, GlP2, Gl5);
 rng_tests!(rng_gl_rpo, GlRpo, Gl3);
 rng_tests!(rng_kb_p2, KbP2, Kb8);
 rng_tests!(rng_kb_rpo, KbRpo, Kb5);
+rng_tests!(rng_gl_rpo_p2, GlRpoP2, Gl3);
+rng_tests!(rng_kb_rpo_p2, KbRpoP2, Kb5);
 
 /// The LogUp multiplicity budget at the ZK-randomized height `2h`, the
 /// margin `log2(p) − log2(weight · 2h)` printed per statement and suite.

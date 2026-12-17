@@ -50,7 +50,7 @@ pub use zk::{
     ZkProveError, ZkStarkConfig, salt_elems,
 };
 
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 
 /// The proof-hash types of a suite, with the suite's proof permutation and
 /// the design's sizes: width `W = S::WIDTH`, digest and capacity
@@ -94,4 +94,6 @@ proof_hash_types! {
     GlRpo, 12, 4;
     KbP2, 24, 9;
     KbRpo, 24, 9;
+    GlRpoP2, 12, 4;
+    KbRpoP2, 24, 9;
 }

@@ -5,7 +5,7 @@
 
 use pq_air::costs::{Threads, csv, markdown, measure_all, shapes};
 use pq_air::{HashAir, PermutationAir};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 
 const SUITES: [&str; 4] = ["gl-p2", "gl-rpo", "kb-p2", "kb-rpo"];
 
@@ -175,6 +175,8 @@ fn suite_permutation_is_native() {
     check::<GlRpo, 12>();
     check::<KbP2, 24>();
     check::<KbRpo, 24>();
+    check::<GlRpoP2, 12>();
+    check::<KbRpoP2, 24>();
 }
 
 /// Each suite's cost-table configuration is built over that suite: its
@@ -190,37 +192,28 @@ fn proof_config_is_built_over_its_suite() {
     fn permutation<S>() -> String {
         format!("SuitePermutation<{}>", type_name::<S>())
     }
-    fn check<S: ProofHashSuite>(others: [String; 3]) {
+    let all = [
+        permutation::<GlP2>(),
+        permutation::<GlRpo>(),
+        permutation::<KbP2>(),
+        permutation::<KbRpo>(),
+        permutation::<GlRpoP2>(),
+        permutation::<KbRpoP2>(),
+    ];
+    fn check<S: ProofHashSuite>(all: &[String]) {
         let config = type_name::<S::Config>();
-        assert!(
-            config.contains(&permutation::<S>()),
-            "{}: {config}",
-            S::NAME
-        );
-        for other in others {
-            assert!(!config.contains(&other), "{}: {other} in {config}", S::NAME);
+        let own = permutation::<S>();
+        assert!(config.contains(&own), "{}: {config}", S::NAME);
+        for other in all.iter().filter(|p| **p != own) {
+            assert!(!config.contains(other), "{}: {other} in {config}", S::NAME);
         }
     }
-    check::<GlP2>([
-        permutation::<GlRpo>(),
-        permutation::<KbP2>(),
-        permutation::<KbRpo>(),
-    ]);
-    check::<GlRpo>([
-        permutation::<GlP2>(),
-        permutation::<KbP2>(),
-        permutation::<KbRpo>(),
-    ]);
-    check::<KbP2>([
-        permutation::<GlP2>(),
-        permutation::<GlRpo>(),
-        permutation::<KbRpo>(),
-    ]);
-    check::<KbRpo>([
-        permutation::<GlP2>(),
-        permutation::<GlRpo>(),
-        permutation::<KbP2>(),
-    ]);
+    check::<GlP2>(&all);
+    check::<GlRpo>(&all);
+    check::<KbP2>(&all);
+    check::<KbRpo>(&all);
+    check::<GlRpoP2>(&all);
+    check::<KbRpoP2>(&all);
 }
 
 /// The historical proof bytes (`PROOF_BYTES_BEFORE`) are printed only at the

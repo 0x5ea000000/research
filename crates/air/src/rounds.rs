@@ -1,4 +1,5 @@
-//! Round descriptions of the four hash suites (spec §1.1), the unit of the
+//! Round descriptions of the four statement permutations of the hash suites
+//! (spec §1.1; a mixed suite's are its statement suite's), the unit of the
 //! round-per-row permutation AIR, and a reference permutation that runs them
 //! round by round.
 //!
@@ -68,7 +69,9 @@ use p3_rescue::{
     MdsMatrixRpoGoldilocks, RPO_GOLDILOCKS_ALPHA, RPO_GOLDILOCKS_NUM_ROUNDS, RPO_KB_ALPHA,
 };
 use p3_symmetric::Permutation;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, KbRpoPermutation, Suite, gl_rpo_round_constants};
+use pq_primitives::{
+    GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, KbRpoPermutation, Suite, gl_rpo_round_constants,
+};
 
 /// The kind of one round: what one row of the permutation AIR computes. See
 /// the module documentation for the round each kind applies.
@@ -86,7 +89,8 @@ pub enum RoundKind {
 
 /// A suite's permutation as a sequence of rounds (module documentation), read
 /// from the same constant tables and linear layers as the native permutation
-/// `S::permute`. Implemented for the four suites.
+/// `S::permute`. Implemented for the six suites (a mixed suite's is its
+/// statement suite's).
 pub trait AirSuite: Suite {
     /// The S-box exponent `α`: 7 on Goldilocks, 3 on KoalaBear.
     const ALPHA: u64;
@@ -458,6 +462,40 @@ impl AirSuite for KbRpo {
         }
     }
 }
+
+/// The AIR of a mixed suite is its statement suite's (`Suite::STATEMENT_NAME`):
+/// the same permutation, so the same rounds, constants and linear layers.
+macro_rules! statement_air {
+    ($mixed:ty => $parent:ty) => {
+        impl AirSuite for $mixed {
+            const ALPHA: u64 = <$parent as AirSuite>::ALPHA;
+            const ROUND_KINDS: &'static [RoundKind] = <$parent as AirSuite>::ROUND_KINDS;
+            const INITIAL_LAYER: Option<RoundKind> = <$parent as AirSuite>::INITIAL_LAYER;
+
+            fn round_constants(round: usize) -> &'static [Self::F] {
+                <$parent as AirSuite>::round_constants(round)
+            }
+
+            fn concluding_constants() -> Option<&'static [Self::F]> {
+                <$parent as AirSuite>::concluding_constants()
+            }
+
+            fn concluding_inverse() -> Option<&'static [Self::F]> {
+                <$parent as AirSuite>::concluding_inverse()
+            }
+
+            fn linear_layer<R: PrimeCharacteristicRing + From<Self::F>>(
+                kind: RoundKind,
+                state: &mut [R],
+            ) {
+                <$parent as AirSuite>::linear_layer(kind, state);
+            }
+        }
+    };
+}
+
+statement_air!(GlRpoP2 => GlRpo);
+statement_air!(KbRpoP2 => KbRpo);
 
 /// The native kb-rpo permutation, for its round constants (it holds the
 /// `(2·8 + 1)·24` of them, the concluding step's last).

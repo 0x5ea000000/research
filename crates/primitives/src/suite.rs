@@ -1,4 +1,4 @@
-//! The [`Suite`] trait and its four instances (spec §1.1).
+//! The [`Suite`] trait and its six instances (spec §1.1).
 
 use std::sync::OnceLock;
 
@@ -16,20 +16,22 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::rpo::{CirculantRpo, KbRpoPermutation};
 use crate::sponge::{self, TagTable};
 
-/// Seals [`Suite`]: only the four suites of this crate implement it, so the
+/// Seals [`Suite`]: only the six suites of this crate implement it, so the
 /// DST tags (`dst_tags`) cannot be supplied from outside.
 mod private {
     pub trait Sealed {}
 }
 
 /// A field together with a permutation and the derived sponge and compression.
-/// Sealed: implemented only by [`GlP2`], [`GlRpo`], [`KbP2`] and [`KbRpo`].
+/// Sealed: implemented only by [`GlP2`], [`GlRpo`], [`KbP2`], [`KbRpo`] and
+/// the two mixed suites [`GlRpoP2`] and [`KbRpoP2`].
 ///
 /// State layout of `permute`, the sponge and the compression: see spec §1.
 pub trait Suite: private::Sealed + Clone + Copy + Send + Sync + 'static {
     /// The base field.
     type F: PrimeField64;
-    /// Short identifier: `"gl-p2" | "gl-rpo" | "kb-p2" | "kb-rpo"`.
+    /// Short identifier: `"gl-p2" | "gl-rpo" | "kb-p2" | "kb-rpo" |
+    /// "gl-rpo-p2" | "kb-rpo-p2"`.
     const NAME: &'static str;
     /// The [`Self::NAME`] of the suite whose permutation is this suite's
     /// statement hash ([`Self::permute`]): the statements, their AIRs and
@@ -239,6 +241,7 @@ macro_rules! suite {
         $secret:literal, $ticket:literal, $perm:ty, $ctor:expr,
         packed: $packed_perm:ty, $packed_ctor:expr,
         poseidon2: $p2_perm:ty, $p2_ctor:expr
+        $(, statement: $statement:literal, proof: poseidon2)?
     ) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -300,6 +303,24 @@ macro_rules! suite {
                 PERM.get_or_init(|| $p2_ctor).permute_mut(state);
             }
 
+            $(
+                const STATEMENT_NAME: &'static str = $statement;
+
+                fn proof_permute(state: &mut [$field]) {
+                    #[cfg(feature = "trace")]
+                    crate::trace::count_permutation();
+                    Self::poseidon2_permute(state);
+                }
+
+                fn proof_permute_packed(state: &mut [<$field as Field>::Packing]) {
+                    #[cfg(feature = "trace")]
+                    for _ in 0..<<$field as Field>::Packing as PackedValue>::WIDTH {
+                        crate::trace::count_permutation();
+                    }
+                    Self::poseidon2_permute_packed(state);
+                }
+            )?
+
             fn dst_tags() -> &'static TagTable<$field> {
                 static TAGS: OnceLock<TagTable<$field>> = OnceLock::new();
                 TAGS.get_or_init(sponge::derive_tags::<Self>)
@@ -338,6 +359,29 @@ suite!(
     KbRpoPermutation, KbRpoPermutation::new(),
     packed: CirculantRpo<KoalaBear, 24, 3>, CirculantRpo::kb_rpo(),
     poseidon2: Poseidon2KoalaBear<24>, default_koalabear_poseidon2_24()
+);
+
+suite!(
+    /// Goldilocks, mixed: the statements of [`GlRpo`] (its RPO permutation,
+    /// so its tags, statements, AIRs and vectors) and the proof hash of
+    /// [`GlP2`] (Poseidon2 width 12, Plonky3 default constants; spec §1.1,
+    /// §1.5).
+    GlRpoP2, "gl-rpo-p2", Goldilocks, 12, 4, 3, 3,
+    RpoGoldilocks, RpoGoldilocks::from_standard_constants(),
+    packed: Lanes<RpoGoldilocks>, Lanes(RpoGoldilocks::from_standard_constants()),
+    poseidon2: Poseidon2Goldilocks<12>, default_goldilocks_poseidon2_12(),
+    statement: "gl-rpo", proof: poseidon2
+);
+suite!(
+    /// KoalaBear, mixed: the statements of [`KbRpo`] (its RPO permutation,
+    /// so its tags, statements, AIRs and vectors) and the proof hash of
+    /// [`KbP2`] (Poseidon2 width 24, Plonky3 default constants; spec §1.1,
+    /// §1.5).
+    KbRpoP2, "kb-rpo-p2", KoalaBear, 24, 9, 6, 5,
+    KbRpoPermutation, KbRpoPermutation::new(),
+    packed: CirculantRpo<KoalaBear, 24, 3>, CirculantRpo::kb_rpo(),
+    poseidon2: Poseidon2KoalaBear<24>, default_koalabear_poseidon2_24(),
+    statement: "kb-rpo", proof: poseidon2
 );
 
 /// `permute` applied to each lane of the packed state `state` in turn: lane

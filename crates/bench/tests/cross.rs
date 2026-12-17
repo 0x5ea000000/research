@@ -1,7 +1,7 @@
 //! The four-prover cross-check (design §Verification): prover A
 //! (`pq-prover`, and the circuit it proves) and prover B (`pq-prover-b`)
 //! with each of its candidates, FRI, STIR and WHIR, accept the same
-//! witnesses and reject the same mutations, on the four suites.
+//! witnesses and reject the same mutations, on the six suites.
 //!
 //! - `honest_vectors_agree_and_proofs_not_interchangeable`: the committed
 //!   test vectors (`vectors/<suite>`: ZKTransfer, PoL, PoQ in its three
@@ -35,6 +35,14 @@
 //!   only.
 //! - `inventory_verdicts_agree_full_sweep` (ignored, release): the same
 //!   with every sweep cell.
+//! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
+//!   (`gl-rpo-p2`, `kb-rpo-p2`) given to the same prover's verifier under
+//!   its RPO parent (`gl-rpo`, `kb-rpo`), and the other way round, is
+//!   rejected, never with a panic, for A, B-FRI, B-STIR and B-WHIR; the two
+//!   suites share the statement and its vectors.
+//!
+//! Every test runs on the six suites; the mixed suites read their parent's
+//! vectors.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -46,7 +54,7 @@ use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_circuit::mutations::{Case, inventory};
 use pq_circuit::{TestConfigSuite, test_config};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::statements::{ZkPol, ZkPoq, ZkTransfer};
 use pq_prover::{StatementId, ZkParams};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
@@ -166,10 +174,11 @@ fn entropy(i: u64) -> [u8; 32] {
     e
 }
 
+/// The committed vectors of `S`: its statement suite's.
 fn vectors_dir<S: Suite>() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../vectors")
-        .join(S::NAME)
+        .join(S::STATEMENT_NAME)
 }
 
 // ---------------------------------------------------------------------------
@@ -567,3 +576,67 @@ suite!(gl_p2, GlP2, Gl3, 12, 4, 3);
 suite!(gl_rpo, GlRpo, Gl3, 12, 4, 3);
 suite!(kb_p2, KbP2, Kb5, 24, 9, 5);
 suite!(kb_rpo, KbRpo, Kb5, 24, 9, 5);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, 12, 4, 3);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, 24, 9, 5);
+
+// ---------------------------------------------------------------------------
+// A mixed suite and its RPO parent.
+
+/// A PoL proof of `From` given to the verifier of `To`, the same prover and
+/// configuration, the same instance (the two suites share the statement):
+/// rejected, never with a panic, for A, B-FRI, B-STIR and B-WHIR. Each
+/// proof first verifies under its own suite.
+macro_rules! pol_does_not_cross {
+    ($from:ty => $to:ty, $ef:ty, $w:literal, $d:literal, $salt:literal) => {{
+        type From = $from;
+        type To = $to;
+        type EF = $ef;
+        let v = read_vectors::<From>(&vectors_dir::<From>()).expect("vectors");
+        let c = &v.pol;
+        let k = <EF as p3_field::BasedVectorSpace<<From as Suite>::F>>::DIMENSION;
+        let what = |prover: &str| format!("{} PoL: {prover}'s proof to {}", From::NAME, To::NAME);
+
+        let a = ZkPol::<From, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
+        let (proof, outputs) = a.prove(&c.public, &c.witness).expect("A proves");
+        a.verify(&c.public, &outputs, &proof).expect("A verifies");
+        let bytes = postcard::to_allocvec(&proof).expect("serialize");
+        let a_to = ZkPol::<To, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
+        a_rejects_bytes(&what("A"), &bytes, |p| {
+            a_to.verify(&c.public, &c.outputs, p)
+        });
+
+        let (b, p) = b_zk_params::<From>();
+        let bf = BPol::<From, EF>::new(b.clone(), p).expect("B-FRI");
+        let bf_to = BPol::<To, EF>::new(b.clone(), p).expect("B-FRI");
+        let (sp, wp) = (stir_like(bf.prepared(), &b), whir_like(bf.prepared(), &b));
+        let bs = BPol::<From, EF, Stir>::new(b.clone(), sp.clone()).expect("B-STIR");
+        let bs_to = BPol::<To, EF, Stir>::new(b.clone(), sp).expect("B-STIR");
+        let bw = BPol::<From, EF, Whir>::new(b.clone(), wp.clone()).expect("B-WHIR");
+        let bw_to = BPol::<To, EF, Whir>::new(b, wp).expect("B-WHIR");
+        macro_rules! b_case {
+            ($label:literal, $from_prover:expr, $to_prover:expr) => {{
+                let (proof, outputs) = $from_prover
+                    .prove(&c.public, &c.witness)
+                    .expect(concat!($label, " proves"));
+                $from_prover
+                    .verify(&c.public, &outputs, &proof)
+                    .expect(concat!($label, " verifies"));
+                rejected(&what($label), || {
+                    $to_prover.verify(&c.public, &c.outputs, &proof)
+                });
+            }};
+        }
+        b_case!("B-FRI", bf, bf_to);
+        b_case!("B-STIR", bs, bs_to);
+        b_case!("B-WHIR", bw, bw_to);
+    }};
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "proving statements: release builds only")]
+fn mixed_suite_proofs_do_not_cross() {
+    pol_does_not_cross!(GlRpoP2 => GlRpo, Gl3, 12, 4, 3);
+    pol_does_not_cross!(GlRpo => GlRpoP2, Gl3, 12, 4, 3);
+    pol_does_not_cross!(KbRpoP2 => KbRpo, Kb5, 24, 9, 5);
+    pol_does_not_cross!(KbRpo => KbRpoP2, Kb5, 24, 9, 5);
+}

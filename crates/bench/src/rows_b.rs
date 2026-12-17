@@ -45,7 +45,7 @@ use pq_air::AirSuite;
 use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::ZkParams;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
@@ -138,6 +138,10 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
         SuiteExt::KbP2Kb8 => shape_instance::<KbP2, Kb8>(statement),
         SuiteExt::KbRpoKb5 => shape_instance::<KbRpo, Kb5>(statement),
         SuiteExt::KbRpoKb8 => shape_instance::<KbRpo, Kb8>(statement),
+        SuiteExt::GlRpoP2Gl3 => shape_instance::<GlRpoP2, Gl3>(statement),
+        SuiteExt::GlRpoP2Gl5 => shape_instance::<GlRpoP2, Gl5>(statement),
+        SuiteExt::KbRpoP2Kb5 => shape_instance::<KbRpoP2, Kb5>(statement),
+        SuiteExt::KbRpoP2Kb8 => shape_instance::<KbRpoP2, Kb8>(statement),
     }
 }
 
@@ -160,9 +164,10 @@ impl BInstances {
         Self(map)
     }
 
-    /// The instance of `statement` in `suite_ext`.
+    /// The instance of `statement` in `suite_ext`: its statement suite's
+    /// (`SuiteExt::statement`), the same circuit and proof shape.
     pub fn get(&self, suite_ext: SuiteExt, statement: Statement) -> &Instance {
-        &self.0[&(suite_ext, statement.circuit())]
+        &self.0[&(suite_ext.statement(), statement.circuit())]
     }
 }
 

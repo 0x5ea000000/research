@@ -43,7 +43,7 @@ use p3_symmetric::{
     CryptographicPermutation, PaddingFreeSponge, Permutation, TruncatedPermutation,
 };
 use p3_uni_stark::StarkConfig;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 
 use crate::rounds::AirSuite;
 
@@ -108,7 +108,7 @@ where
 pub struct SuitePermutation<S>(PhantomData<fn() -> S>);
 
 impl<S> SuitePermutation<S> {
-    /// The permutation of `S`.
+    /// The proof permutation of `S`.
     pub const fn new() -> Self {
         Self(PhantomData)
     }
@@ -149,7 +149,7 @@ impl<S: Suite, P: PackedValue<Value = S::F>, const W: usize> CryptographicPermut
 }
 
 /// A configuration whose Merkle trees and Fiat–Shamir transcript hash with
-/// the permutation of suite `S` (width `W`, rate `RATE`, digest `D`) and
+/// the proof permutation of suite `S` (width `W`, rate `RATE`, digest `D`) and
 /// whose challenges are in `EF` (module documentation).
 pub type SuiteHashConfig<S, EF, const W: usize, const RATE: usize, const D: usize> = StarkConfig<
     TwoAdicFriPcs<
@@ -165,7 +165,7 @@ pub type SuiteHashConfig<S, EF, const W: usize, const RATE: usize, const D: usiz
 /// Binary Merkle trees over the suite field: leaves hashed by the overwrite
 /// sponge (rate `RATE`, digest `D`), nodes compressed by `P(l ‖ r ‖ 0)[0..D]`.
 /// The trees hash `<F as Field>::Packing::WIDTH` rows and nodes at a time
-/// (the packed suite permutation; the same digests as one at a time).
+/// (the packed proof permutation; the same digests as one at a time).
 type SuiteMmcs<S, const W: usize, const RATE: usize, const D: usize> = MerkleTreeMmcs<
     <<S as Suite>::F as Field>::Packing,
     <<S as Suite>::F as Field>::Packing,
@@ -241,6 +241,20 @@ impl ProofHashSuite for KbP2 {
 }
 
 impl ProofHashSuite for KbRpo {
+    type Config = KbSuiteConfig<Self>;
+    fn proof_config() -> Self::Config {
+        suite_hash_config()
+    }
+}
+
+impl ProofHashSuite for GlRpoP2 {
+    type Config = GlSuiteConfig<Self>;
+    fn proof_config() -> Self::Config {
+        suite_hash_config()
+    }
+}
+
+impl ProofHashSuite for KbRpoP2 {
     type Config = KbSuiteConfig<Self>;
     fn proof_config() -> Self::Config {
         suite_hash_config()

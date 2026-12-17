@@ -3,7 +3,7 @@
 //! - The row set is the benchmark matrix less security review §4.7's
 //!   forbidden rows, by construction: every axis value is listed here, and
 //!   none of the forbidden configurations can be expressed (no GL² or KB⁴, no
-//!   other proof hash than the suite's own, grinding per site).
+//!   other proof hash than the suite's proof permutation, grinding per site).
 //! - Every reported figure is `pq-security`'s: each row's CSV record is
 //!   compared with a fresh `assess` of its configuration.
 //! - A proof of one row per suite, extension and regime verifies with a key
@@ -300,7 +300,7 @@ fn poq_baseline_and_grinding_row_sets() {
 /// and the circuits, apart from the crate's own.
 fn fresh_instance(se: SuiteExt, st: Statement) -> Instance {
     use pq_circuit::statements::{pol::pol_circuit, poq::poq_circuit, transfer::transfer_circuit};
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     macro_rules! of {
         ($s:ty) => {
             match st {
@@ -314,17 +314,77 @@ fn fresh_instance(se: SuiteExt, st: Statement) -> Instance {
         "gl-p2" => of!(GlP2),
         "gl-rpo" => of!(GlRpo),
         "kb-p2" => of!(KbP2),
-        _ => of!(KbRpo),
+        "kb-rpo" => of!(KbRpo),
+        "gl-rpo-p2" => of!(GlRpoP2),
+        "kb-rpo-p2" => of!(KbRpoP2),
+        other => panic!("unknown suite {other}"),
     }
 }
 
 fn fresh_hash(se: SuiteExt) -> HashConfig {
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     match se.suite() {
         "gl-p2" => HashConfig::of_suite::<GlP2>(),
         "gl-rpo" => HashConfig::of_suite::<GlRpo>(),
         "kb-p2" => HashConfig::of_suite::<KbP2>(),
-        _ => HashConfig::of_suite::<KbRpo>(),
+        "kb-rpo" => HashConfig::of_suite::<KbRpo>(),
+        "gl-rpo-p2" => HashConfig::of_suite::<GlRpoP2>(),
+        "kb-rpo-p2" => HashConfig::of_suite::<KbRpoP2>(),
+        other => panic!("unknown suite {other}"),
+    }
+}
+
+/// The mixed suites resolve: by name and extension, to their statement
+/// suite (`Suite::STATEMENT_NAME`) over the same extension, whose circuits
+/// they share (prover A's and prover B's instances equal the parent's,
+/// rebuilt from their own circuits and prover), with their own proof hash's
+/// configuration (Poseidon2's sizes: the Poseidon2 suite's of the field).
+#[test]
+fn mixed_suites_resolve_to_their_statement_suite() {
+    use pq_primitives::{GlRpoP2, KbRpoP2, Suite};
+    assert_eq!(SuiteExt::every().count(), 12);
+    for se in SuiteExt::MIXED {
+        assert!(!SuiteExt::ALL.contains(&se));
+        assert_eq!(SuiteExt::from_names(se.suite(), se.ext_name()), Some(se));
+        let parent = se.statement();
+        assert!(SuiteExt::ALL.contains(&parent));
+        assert_eq!(parent.ext(), se.ext());
+        let statement_name = match se.suite() {
+            "gl-rpo-p2" => GlRpoP2::STATEMENT_NAME,
+            _ => KbRpoP2::STATEMENT_NAME,
+        };
+        assert_eq!(parent.suite(), statement_name);
+        let poseidon2 = SuiteExt::ALL
+            .into_iter()
+            .find(|s| s.ext() == se.ext() && s.suite().ends_with("-p2"))
+            .expect("the field's Poseidon2 suite");
+        assert_eq!(se.hash(), fresh_hash(se));
+        assert_eq!(
+            HashConfig {
+                design_note: "",
+                ..se.hash()
+            },
+            HashConfig {
+                design_note: "",
+                ..poseidon2.hash()
+            }
+        );
+        for st in [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore] {
+            assert_eq!(
+                fresh_instance(se, st),
+                fresh_instance(parent, st),
+                "{se:?} {st:?}"
+            );
+            assert_eq!(rows::instance_of(se, st), rows::instance_of(parent, st));
+            assert_eq!(
+                pq_bench::rows_b::instance_of(se, st),
+                pq_bench::rows_b::instance_of(parent, st),
+                "{se:?} {st:?}"
+            );
+        }
+    }
+    for se in SuiteExt::ALL {
+        assert_eq!(se.statement(), se);
     }
 }
 
@@ -1772,7 +1832,7 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
             .expect("a configuration B accepts");
         calc_b::Instance::from_shape(&ProofShape::of(&p))
     }
-    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
     match se {
         SuiteExt::GlP2Gl3 => shape::<GlP2, Gl3>(st),
         SuiteExt::GlP2Gl5 => shape::<GlP2, Gl5>(st),
@@ -1782,6 +1842,10 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
         SuiteExt::KbP2Kb8 => shape::<KbP2, Kb8>(st),
         SuiteExt::KbRpoKb5 => shape::<KbRpo, Kb5>(st),
         SuiteExt::KbRpoKb8 => shape::<KbRpo, Kb8>(st),
+        SuiteExt::GlRpoP2Gl3 => shape::<GlRpoP2, Gl3>(st),
+        SuiteExt::GlRpoP2Gl5 => shape::<GlRpoP2, Gl5>(st),
+        SuiteExt::KbRpoP2Kb5 => shape::<KbRpoP2, Kb5>(st),
+        SuiteExt::KbRpoP2Kb8 => shape::<KbRpoP2, Kb8>(st),
     }
 }
 

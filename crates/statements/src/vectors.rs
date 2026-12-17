@@ -1,5 +1,7 @@
 //! Test vectors (spec §9): honest instances of PoL, ZKTransfer and PoQ with
-//! their outputs, as JSON files, one directory per suite.
+//! their outputs, as JSON files, one directory per suite. The files name the
+//! suite of the statements (`Suite::STATEMENT_NAME`): a mixed suite, whose
+//! statements are its RPO parent's, writes and reads its parent's vectors.
 //!
 //! Every field element is written as its canonical integer (`[0, p)`) in a
 //! decimal string, through this module's own encoding, never through Plonky3's
@@ -102,11 +104,12 @@ pub fn write_vectors<S: Suite>(dir: &Path, seed: u64) -> io::Result<()> {
 }
 
 /// Reads the vectors of `S` from `dir`. Fails with `InvalidData` on a file of
-/// another suite or relation, unknown or missing keys, a value that is not a
-/// canonical decimal string (or lowercase hex for bytes), an integer out of
-/// its type's range, a field element `≥ p` (not reduced), another number of
-/// cases, PoQ roles out of order, or seeds that differ between the files. A
-/// witness of another shape (lengths) is read as is: the checkers reject it.
+/// another suite (than `S::STATEMENT_NAME`) or relation, unknown or missing
+/// keys, a value that is not a canonical decimal string (or lowercase hex for
+/// bytes), an integer out of its type's range, a field element `≥ p` (not
+/// reduced), another number of cases, PoQ roles out of order, or seeds that
+/// differ between the files. A witness of another shape (lengths) is read as
+/// is: the checkers reject it.
 pub fn read_vectors<S: Suite>(dir: &Path) -> io::Result<Vectors<S::F>> {
     let (seed, [pol]) = read_file::<S, _, 1>(dir, "pol")?;
     let (transfer_seed, [transfer]) = read_file::<S, _, 1>(dir, "transfer")?;
@@ -137,7 +140,7 @@ fn write_file<S: Suite, T: Json>(
     cases: &[T],
 ) -> io::Result<()> {
     let mut m = Map::new();
-    m.insert("suite".into(), Value::String(S::NAME.into()));
+    m.insert("suite".into(), Value::String(S::STATEMENT_NAME.into()));
     m.insert("relation".into(), Value::String(relation.into()));
     m.insert("seed".into(), seed.to_json());
     m.insert(
@@ -166,7 +169,7 @@ fn read_file<S: Suite, T: Json, const N: usize>(
         Some(s) if s == expected => Ok(()),
         _ => Err(format!("{key} is not {expected:?}")),
     };
-    tag("suite", S::NAME).map_err(invalid)?;
+    tag("suite", S::STATEMENT_NAME).map_err(invalid)?;
     tag("relation", relation).map_err(invalid)?;
     let seed = field(m, "seed")
         .and_then(u64::from_json)

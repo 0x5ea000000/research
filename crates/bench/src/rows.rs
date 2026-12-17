@@ -16,7 +16,7 @@ use pq_circuit::Circuit;
 use pq_circuit::statements::pol::pol_circuit;
 use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::ZkParams;
 use pq_security::size::{ProofSize, size};
 use pq_security::{
@@ -71,7 +71,7 @@ fn circuit_instance<S: AirSuite>(kind: CircuitKind) -> Instance {
 ///
 /// # Panics
 ///
-/// For a suite other than the four (a new `SuiteExt` must be added here).
+/// For a suite other than the six (a new `SuiteExt` must be added here).
 pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
     let kind = statement.circuit();
     match suite_ext.suite() {
@@ -79,6 +79,8 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
         "gl-rpo" => circuit_instance::<GlRpo>(kind),
         "kb-p2" => circuit_instance::<KbP2>(kind),
         "kb-rpo" => circuit_instance::<KbRpo>(kind),
+        "gl-rpo-p2" => circuit_instance::<GlRpoP2>(kind),
+        "kb-rpo-p2" => circuit_instance::<KbRpoP2>(kind),
         suite => panic!("unknown suite {suite}"),
     }
 }
@@ -103,9 +105,10 @@ impl Instances {
         Self(map)
     }
 
-    /// The instance of `statement` in `suite_ext`'s suite.
+    /// The instance of `statement` in `suite_ext`'s suite: its statement
+    /// suite's (`SuiteExt::statement`), the same circuit.
     pub fn get(&self, suite_ext: SuiteExt, statement: Statement) -> &Instance {
-        &self.0[&(suite_ext.suite(), statement.circuit())]
+        &self.0[&(suite_ext.statement().suite(), statement.circuit())]
     }
 
     /// The zero-knowledge instances of AIR version 1, the AIR the matrix of
