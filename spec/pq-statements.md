@@ -3731,16 +3731,17 @@ transcript (the duplex), the salts, the RNG hedge and the bulk generators are th
 *Against prover A.* A2 runs neither `p3-batch-stark`'s prover and verifier nor
 Plonky3's hiding PCS (`HidingFriPcs`): it has no random codewords and no ChaCha12 inside
 a PCS. The trace, the LogUp trace and the quotient are masked after Haböck–Al Kindi
-(ePrint 2024/1037, as in §12.6); the randomizer is `k` base columns of the main tree, not
-a tree of its own; the quotient is `d` masked chunks in one matrix, not Plonky3's chunks
-on their own domains; every tree holds one matrix, so each leaf carries one salt; the
+(ePrint 2024/1037, as in §12.6); the randomizer is `k` base columns of the quotient tree,
+not a tree of its own; the quotient is `d` masked chunks in one matrix, not Plonky3's
+chunks on their own domains; every tree holds one matrix, so each leaf carries one salt; the
 proof has a canonical encoding (§13.4).
 
 *Against prover B with FRI (§12.7).* A2 keeps Plonky3's DEEP batch and FRI: one power of
 the batching challenge per committed base column and opening point; every column of a
 matrix opened at every point of that matrix, so that an `EF` column is opened as its `k`
-base columns, each at `ζ` (and `ζ·g`), and the whole main matrix, randomizer included,
-at `ζ·g` as well as at `ζ`; the batching challenge drawn inside `open`; FRI's first layer
+base columns, each at `ζ` (and `ζ·g`), every main column at `ζ·g` as well as at `ζ`,
+and the randomizer's `k` base columns at `ζ` (B never opens its randomizer at `ζ`); the
+batching challenge drawn inside `open`; FRI's first layer
 committed in a tree of its own and `2^r − 1` sibling values sent per query and layer of
 arity `2^r`; committed rows in bit-reversed order. Its LogUp is Plonky3's (§13.6), its
 quotient masks are wider (§13.6), and its batching challenge restarts an attempt when it
@@ -3853,14 +3854,14 @@ The input trees, in commitment order:
    from the statement, the suite and the configuration. These salts hide nothing (the
    columns are public); one input commitment scheme serves every input tree, and
    Plonky3's verifier reads them from the proof (§13.4).
-2. **Main**: `[ŵ_0, …, ŵ_{w_main−1} ‖ R_0, …, R_{k−1}]`, the masked main trace, then the
-   randomizer's `k` base columns (§13.6), `w = w_main + k` columns.
+2. **Main**: `[ŵ_0, …, ŵ_{w_main−1}]`, the masked main trace, `w_main` columns.
 3. **LogUp** (with bus interactions): the masked LogUp trace's `n_L + 1` `EF` columns as
    `k·(n_L + 1)` base columns: `EF` column `j` (`j = 0` the accumulator, `j = 1 + l` the
    fraction column of packed lookup `l`, the gadget's order) has its coordinate `i` at
    base column `j·k + i`.
-4. **Quotient**: the `d` masked chunks `q̂_0, …, q̂_{d−1}` (§13.6) as `d·k` base columns:
-   chunk `i`'s coordinate `j` at base column `i·k + j`.
+4. **Quotient**: `[q̂_0, …, q̂_{d−1} ‖ R_0, …, R_{k−1}]`, the `d` masked chunks (§13.6) as
+   `d·k` base columns, chunk `i`'s coordinate `j` at base column `i·k + j`, then the
+   randomizer's `k` base columns (§13.6) at `d·k, …, d·k + k − 1`: `(d + 1)·k` columns.
 
 The trees 2–4 and FRI's layer trees are private; their salts come from the attempt's
 generators (§13.5). FRI's layer trees are Plonky3's commit-phase trees (§13.6).
@@ -3925,13 +3926,13 @@ root's `fill_bytes`. This list replaces, for A2, §1.5's *Generators of an attem
 
 1. Main trace masks: coefficient by coefficient (`j = 0, …, h_w − 1`), each over the
    main columns in order.
-2. The randomizer: the values of `R_0, …, R_{k−1}` on `H′` in natural order, point by
+2. LogUp trace masks: coefficient by coefficient, each over the base coordinates of the
+   LogUp columns (`EF` column `j`'s coordinate `i` at position `j·k + i`).
+3. Quotient masks: `t_0, …, t_{d−2}`, each coefficient by coefficient, each coefficient
+   its `k` coordinates.
+4. The randomizer: the values of `R_0, …, R_{k−1}` on `H′` in natural order, point by
    point, each point the `k` columns in order (uniform values on `H′` are a uniform
    polynomial of degree `< T`).
-3. LogUp trace masks: coefficient by coefficient, each over the base coordinates of the
-   LogUp columns (`EF` column `j`'s coordinate `i` at position `j·k + i`).
-4. Quotient masks: `t_0, …, t_{d−2}`, each coefficient by coefficient, each coefficient
-   its `k` coordinates.
 5. The salts of the private input trees: the generator of the input
    `MerkleTreeHidingMmcs`, which draws `SALT_ELEMS` successive elements per row of each
    committed matrix, in committed (bit-reversed) row order, trees in commitment order
@@ -3970,7 +3971,7 @@ never releases a proof of a rejected attempt. Per attempt:
 - `α`: probability `Σ_q p^{k/q}/p^k` over the primes `q` dividing `k` (each maximal
   proper subfield is fixed by the Frobenius `x ↦ x^{p^{k/q}}`), independent of the
   witness. The randomizer enters the batch as `S_R = Σ_j α^{o_R + j}·R_j`, `o_R` the index
-  of `R_0`'s term at `ζ` (§13.6, *Zero knowledge*: `o_R = o + w_main`), which
+  of `R_0`'s term (§13.6, *Zero knowledge*: `o_R = o_Q + d·k`), which
   is uniform in `EF[X]_{<T}` iff `1, α, …, α^{k−1}` span `EF` over `F`, i.e. iff `α` lies
   in no proper subfield. The simulator samples `α` from the good set: the restart costs
   only the abort term.
@@ -4001,10 +4002,10 @@ FRI's layer openings concern the DEEP polynomial alone.
   chunk's `k` base columns at `ζ`; their coefficients lie in `F`, so the `k` values fix
   `q̂_i` at the `k` conjugates of `ζ`, and conversely. B opens `q̂_i(ζ)` alone and needs
   `h_q = 1 + n_D` (§12.6); A2 covers the `k` points, plus each input point.
-- **The randomizer** `R_0, …, R_{k−1} ←$ F[X]_{<T}`, the last `k` columns of the main
-  matrix. The proof reveals of each `R_j` its values at `ζ` and `ζ·g` (`2k` base
-  functionals) and at the `n_D` input points; the budget gives `2k + n_D < T`, so these
-  values are uniform.
+- **The randomizer** `R_0, …, R_{k−1} ←$ F[X]_{<T}`, the last `k` columns of the quotient
+  matrix. The proof reveals of each `R_j` its value at `ζ` (`k` base functionals) and its
+  values at the `n_D` input points; the budget gives `k + n_D < T`, so these values are
+  uniform.
 
 `2·(k + n_D) ≤ |H|` is refused otherwise (`LeakageBudget`); then `h_q < h_w ≤ |H|` and
 `T ≥ |H| + h_w`.
@@ -4056,8 +4057,7 @@ opened values `v_{i,j}` of chunk `i`'s base columns (`e_j` the basis of
 #### Protocol order (normative)
 
 1. The binding (§13.2).
-2. **The main tree**: the masked main trace and the randomizer's `k` columns (§13.3),
-   committed.
+2. **The main tree**: the masked main trace (§13.3), committed.
 3. Absorb the public values (in the AIR's order, one element each), then the
    preprocessed cap (from the key; omitted if the AIR has no preprocessed column), then
    the main cap.
@@ -4065,7 +4065,8 @@ opened values `v_{i,j}` of chunk `i`'s base columns (`e_j` the basis of
 5. The zero-fingerprint check (§13.5); the LogUp trace (`generate_permutation`), masked,
    committed; absorb its cap.
 6. The constraint challenge `α_c`, one `EF` sample.
-7. The quotient chunks, committed; absorb the cap.
+7. **The quotient tree**: the masked quotient chunks and the randomizer's `k` columns
+   (§13.3), committed; absorb its cap.
 8. Out-of-domain grinding (`pow_ood`), then `ζ`.
 9. If `ζ = 0`, `ζ^T = 1` (`ζ ∈ H′`) or `(ζ/s)^{|K|} = 1` (`ζ ∈ K`), the prover restarts;
    a verifier rejects.
@@ -4089,15 +4090,15 @@ opened values `v_{i,j}` of chunk `i`'s base columns (`e_j` the basis of
 The DEEP polynomial is Plonky3's reduced opening: `f = Σ_n α^n·(c_n(X) − c_n(z_n))/(X −
 z_n)`, `n` running over the (base column, point) pairs of step 10 in its order, `c_n` the
 column's polynomial and `z_n` the point; FRI tests `f` on `K` against degree `T`. Plonky3
-counts one batched term per pair: `w_prep·n_P + 2·(w_main + k) + 2·k·(n_L + 1) + d·k`
+counts one batched term per pair: `w_prep·n_P + 2·w_main + 2·k·(n_L + 1) + (d + 1)·k`
 terms, `n_P ∈ {1, 2}` the preprocessed tree's points, at one committed height, which the
 soundness calculator (`pq-security`) takes as A2's shape.
 
 The verifier decodes the proof (§13.4), builds the binding, replays steps 3–8 with the
 proof's caps and witnesses (each witness checked as in §1.5), rejects at step 9, checks
-the constraints at `ζ` from the opened values (the main matrix's first `w_main` columns
-as the main row, the LogUp values recombined as `Σ_i e_i·v_i` per `EF` column, the
-quotient as above), then runs `TwoAdicFriPcs::verify` on the same duplex with the claims
+the constraints at `ζ` from the opened values (the main matrix as the main row, the
+LogUp values recombined as `Σ_i e_i·v_i` per `EF` column, the quotient from the quotient
+matrix's first `d·k` columns as above), then runs `TwoAdicFriPcs::verify` on the same duplex with the claims
 of step 10: every tree's cap, the domain `H′` of every matrix, and the proof's opened
 values. Any failed witness, check or rejection of `verify` rejects.
 
@@ -4105,36 +4106,34 @@ values. Any failed witness, check or rejection of `verify` rejects.
 
 A2's masks and restarts are those above; its salted trees are §12.6's (D4, below). The
 masking of the trace and the quotient follows HAK (Lemmas 1 and 4, Theorem 7) with A2's
-budget. The randomizer differs from B's: B adds `R_EF` to the DEEP polynomial with
-coefficient 1 and never opens it at `ζ` (HAK Lemma 2), while A2's randomizer is `k` base
-columns of the main matrix, weighted by powers of `α` and opened at `ζ` and `ζ·g`.
+budget. The randomizer differs from B's in form, not in role: B adds `R_EF` to the DEEP
+polynomial with coefficient 1 and never opens it at `ζ`; A2's randomizer is `k` base
+columns of the quotient matrix, weighted by powers of `α` and opened at `ζ`.
 
-With `o` the offset of the main matrix's first term in step 10 and `w = w_main + k`,
-column `c` of the main matrix enters `f` as `α^{o+c}·ℓ(X)·c(X)/((X − ζ)(X − ζ·g))` plus
-a term that its opened values fix, with the same linear factor for every column:
-
-`ℓ(X) = (X − ζ·g) + α^w·(X − ζ)`.
-
-With `α` in no proper subfield, `S_R = Σ_j α^{o+w_main+j}·R_j` is uniform in
-`EF[X]_{<T}`, and uniform among such polynomials with the values the proof reveals of the
-`R_j`. Then `f` is uniform among the polynomials of degree `< T − 1` that take the values
-the openings fix at the input points and at the conjugates of `ζ` and `ζ·g` other than
-those two, and that take at the root `X_0 = (ζ·g + α^w·ζ)/(1 + α^w)` of `ℓ` (if `1 + α^w
-≠ 0`) a value the randomizer does not mask. The main matrix's columns, the trace
-included, enter `f(X_0)` only through their opened values (their other term carries `ℓ`),
-and the preprocessed columns are public, so `f(X_0)` fixes one `EF` combination of the
-LogUp and quotient polynomials at `X_0`, a point outside the functionals their masks
-cover. That A2 is zero knowledge with these masks, i.e. that
-what FRI reveals of `f` (its layer openings and its final polynomial) does not determine
-`f(X_0)` except with a probability counted in the statistical total, is this
-specification's claim: no published work proves it, and its proof is owed.
+Let `o_Q` be the index of the quotient matrix's first term in step 10 and `o_R = o_Q +
+d·k` that of `R_0`. The randomizer enters `f` as `(S_R(X) − S_R(ζ))/(X − ζ)`, `S_R = Σ_j
+α^{o_R+j}·R_j`. With `α` in no proper subfield, `(R_0, …, R_{k−1}) ↦ S_R` is an
+`F`-linear bijection onto `EF[X]_{<T}` (§13.5), so `S_R` is uniform. The proof reveals
+`R_j(ζ)` and `R_j(x)` for every input point `x`, i.e. `S_R` on the set `A` of the `k`
+conjugates of `ζ` (the `R_j` have coefficients in `F`) and the input points, `|A| ≤ k +
+n_D < T`. Given these values, `S_R = S_0 + Z_A·U` with `U` uniform in `EF[X]_{<T−|A|}`,
+so the randomizer's term is a fixed polynomial plus `Z_A(X)/(X − ζ)·U(X)`, which ranges
+over every polynomial of degree `< T − 1` vanishing on `A \ {ζ}`. Hence, given every
+opened value, `f` is uniform among the polynomials of degree `< T − 1` that take on `A \
+{ζ}` the values the openings fix: at an input point the value the verifier computes from
+the input openings, at another conjugate `σ(ζ)` the value fixed by the openings at `ζ`
+and `ζ·g` (every committed column has coefficients in `F`, so `c(σ(ζ)) = σ(c(ζ))`, and
+`σ(ζ) ≠ ζ·g` as `g` has order `|H| > k`). This is HAK Lemma 2's situation: what FRI
+reveals (its layer openings, final polynomial and salted layer trees) is a function of
+`f`, the public challenges and fork 6's salts, simulated from a uniform such polynomial;
+the input points are those `n_D` counts. The written proof of A2's zero knowledge on
+this argument is owed, as B's is.
 
 *Accounting (D4).* The salt rule `⌊SALT_ELEMS·log2 p⌋ ≥ 128 + log2 L`, `L` every leaf of
 every private tree of one proof (the main, LogUp and quotient trees, `|K|` leaves each,
 and FRI's layer trees, `|K|/2^{r_0 + … + r_{i}}` leaves for layer `i`), as in §12.6. The
 statistical total holds the salt term, the LogUp zero-fingerprint term and the abort term
-of §13.5, and, once proved, the randomizer's term above; the six bulk generators are the
-computational terms of §1.5.
+of §13.5; the six bulk generators are the computational terms of §1.5.
 
 #### Refusals (normative)
 
