@@ -160,12 +160,13 @@
 //!   is selected. Without it a run builds the four suites
 //!   (`SuiteExt::ALL`): exactly the rows of the committed CSVs. A selection
 //!   with a suite outside them (a mixed suite, `gl-rpo-p2` or `kb-rpo-p2`)
-//!   needs `--csv`, so that the committed CSVs keep the four suites' rows:
-//!   the run, the wallet pass and `--markdown` exit with status 2 without
-//!   it, as for an unknown suite name (the error lists the valid ones). The
-//!   wallet pass measures the selected suites' rows of its CSV only, every
-//!   row without `--suites`; `--repin` refuses it; `--keys` ignores it (the
-//!   keys name their suites).
+//!   needs a `--csv` of its own (not a committed CSV's stem), so that the
+//!   committed CSVs keep the four suites' rows: the run, the wallet pass and
+//!   `--markdown` exit with status 2 otherwise, as for an unknown suite name
+//!   (the error lists the valid ones). The wallet pass measures the selected
+//!   suites' rows of its CSV only, every row without `--suites`; `--repin`
+//!   refuses it (status 2); `--keys` ignores it (the keys name their
+//!   suites).
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -383,15 +384,15 @@ fn args() -> Args {
         eprintln!("error: {e}");
         std::process::exit(2);
     }
-    // The default CSVs hold the four suites' rows: a run on another suite
-    // names its own.
+    // The committed CSVs hold the four suites' rows: a run on another suite
+    // names a CSV of its own.
     if let Some(suites) = &a.suites
-        && !a.csv_set
+        && (!a.csv_set || COMMITTED_STEMS.contains(&a.csv.as_str()))
         && a.keys.is_empty()
         && let Some(other) = suites.iter().find(|s| !SuiteExt::ALL.contains(s))
     {
         eprintln!(
-            "error: --suites: {} needs --csv <stem> (the default CSV {} holds the rows of {})",
+            "error: --suites: {} needs --csv <stem> of its own (the committed CSV {} holds the rows of {})",
             other.suite(),
             a.csv,
             SuiteExt::ALL
@@ -404,8 +405,25 @@ fn args() -> Args {
         );
         std::process::exit(2);
     }
+    // A re-pin drops the rows the run no longer builds: on a selection, the
+    // other suites' rows.
+    if a.repin.is_some() && a.suites.is_some() {
+        eprintln!("error: --repin re-pins the whole CSV: --suites is refused");
+        std::process::exit(2);
+    }
     a
 }
+
+/// The committed CSVs of the four suites (in `docs/benchmarks`): a run on
+/// another suite never writes to them.
+const COMMITTED_STEMS: [&str; 6] = [
+    FAST_STEM,
+    rows_b::CSV_STEM,
+    rows_stir::STIR_CSV_STEM,
+    rows_whir::WHIR_CSV_STEM,
+    MATRIX_STEM,
+    AIR_OPT_STEM,
+];
 
 impl Args {
     /// The suites and extensions the row sets are built on: `--suites`, or
@@ -550,12 +568,6 @@ fn main() {
     }
     let sets = row_sets(&a, &instances);
     if let Some(path) = &a.repin {
-        // It drops the rows the run no longer builds: on a selection, the
-        // other suites' rows.
-        assert!(
-            a.suites.is_none(),
-            "--repin re-pins the whole CSV: no --suites"
-        );
         repin(&a, path, &instances, &sets, run.reps);
         return;
     }

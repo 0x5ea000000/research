@@ -135,9 +135,8 @@ pub fn stir_extended_cells(
 /// proven): STIR's shape cells ([`stir_cells`]) and extended cells
 /// ([`stir_extended_cells`]) on the main rows of `suites` at query proof of
 /// work 16 and every other site at most 16, as the run builds them; each
-/// cell ranks
-/// every feasible shape of every first fold of [`STIR_LOG_FIRST_FOLDINGS`]
-/// (`report_stir::first_fold_table` reads them).
+/// cell ranks every feasible shape of every first fold of
+/// [`STIR_LOG_FIRST_FOLDINGS`] (`report_stir::first_fold_table` reads them).
 pub fn first_fold_cells(
     instances: &BInstances,
     suites: &[SuiteExt],
@@ -150,10 +149,10 @@ pub fn first_fold_cells(
 
 /// The model check: PoL in the conjectured regime at blowup
 /// 2^[`STIR_MODEL_CHECK_LOG_BLOWUP`] on one suite per field of `suites`
-/// (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵ by default) in every shape of [`STIR_MODEL_CHECK_SHAPES`], independent
-/// batching: the shape sweep's top ranks fold by 8 or 16 later, so these
-/// shapes check `pq_security::prover_b_size::size_stir` where no top-ranked
-/// row does.
+/// (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵ by default) in every
+/// shape of [`STIR_MODEL_CHECK_SHAPES`], independent batching: the shape
+/// sweep's top ranks fold by 8 or 16 later, so these shapes check
+/// `pq_security::prover_b_size::size_stir` where no top-ranked row does.
 pub fn model_check_rows(instances: &BInstances, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut specs = Vec::new();
     for suite_ext in SuiteExt::model_check(suites) {

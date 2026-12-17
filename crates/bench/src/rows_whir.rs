@@ -143,9 +143,10 @@ pub fn first_fold_cells(
 
 /// The model check: PoL in the conjectured regime at blowup
 /// 2^[`WHIR_MODEL_CHECK_LOG_BLOWUP`] on one suite per field of `suites`
-/// (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵ by default) in every shape of [`WHIR_MODEL_CHECK_SHAPES`], independent
-/// batching: these shapes check `pq_security::prover_b_size::size_whir`
-/// where no top-ranked row does.
+/// (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵ by default) in every
+/// shape of [`WHIR_MODEL_CHECK_SHAPES`], independent batching: these shapes
+/// check `pq_security::prover_b_size::size_whir` where no top-ranked row
+/// does.
 pub fn model_check_rows(instances: &BInstances, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut specs = Vec::new();
     for suite_ext in SuiteExt::model_check(suites) {

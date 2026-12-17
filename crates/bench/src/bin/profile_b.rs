@@ -55,8 +55,8 @@
 //!
 //! `--suites <list>` profiles the named suites (`SuiteExt::select`'s names,
 //! `all` for every one) instead of the run's, the mixed suites included, on
-//! the profile's extensions (KB⁵, GL³); it needs `--csv`, the default CSVs
-//! holding the run's own suites.
+//! the profile's extensions (KB⁵, GL³); it needs a `--csv` of its own (not
+//! named as a default CSV), the default CSVs holding the runs' own suites.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -897,9 +897,16 @@ fn main() {
         child(&prover, &key, reps, bulk);
         return;
     }
-    if suites.is_some() && csv.is_none() {
+    // The default CSVs hold the runs' own suites: `--suites` names a CSV of
+    // its own.
+    let default_csv = |p: &PathBuf| {
+        [Run::Fri, Run::Stir, Run::Whir]
+            .iter()
+            .any(|r| p.file_name().is_some_and(|f| f == r.csv()))
+    };
+    if suites.is_some() && csv.as_ref().is_none_or(default_csv) {
         eprintln!(
-            "error: --suites needs --csv <path> (the default CSV holds the run's own suites)"
+            "error: --suites needs --csv <path> of its own (the default CSVs hold the runs' own suites)"
         );
         std::process::exit(2);
     }

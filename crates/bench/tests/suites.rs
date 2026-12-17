@@ -351,9 +351,10 @@ fn default_runs_build_the_committed_rows() {
 }
 
 /// `--suites` errors exit with status 2 before sizing any row: an unknown
-/// name (listing the valid ones), and a mixed suite on the default CSV,
-/// which holds the four suites' rows (for a run, the wallet pass and the
-/// markdown alike).
+/// name (listing the valid ones); a mixed suite on the default CSV or on a
+/// committed CSV named by `--csv`, which hold the four suites' rows (for a
+/// run, the wallet pass and the markdown alike); a selection with
+/// `--repin`.
 #[test]
 fn suites_errors_exit_before_sizing() {
     for args in [
@@ -382,14 +383,101 @@ fn suites_errors_exit_before_sizing() {
             "--dry-run",
         ],
         &["--suites", "gl-rpo-p2", "--markdown"],
+        // A committed CSV named explicitly, the prover's own or another's.
+        &[
+            "--suites",
+            MIXED_NAMES,
+            "--csv",
+            pq_bench::fast_report::CSV_STEM,
+            "--dry-run",
+        ],
+        &[
+            "--prover",
+            "b-fri",
+            "--suites",
+            "kb-rpo-p2",
+            "--csv",
+            rows_b::CSV_STEM,
+            "--dry-run",
+        ],
+        &[
+            "--prover",
+            "b-stir",
+            "--suites",
+            "gl-rpo-p2",
+            "--csv",
+            pq_bench::rows_stir::STIR_CSV_STEM,
+            "--wallet",
+            "--dry-run",
+        ],
+        &[
+            "--prover",
+            "b-whir",
+            "--suites",
+            "all",
+            "--csv",
+            pq_bench::rows_whir::WHIR_CSV_STEM,
+            "--markdown",
+        ],
+        &[
+            "--suites",
+            "kb-rpo-p2",
+            "--csv",
+            rows_b::CSV_STEM,
+            "--dry-run",
+        ],
     ] {
         let out = matrix(args).output().expect("run the matrix binary");
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         let (stdout, stderr) = text(&out);
         assert!(
-            stderr.contains("needs --csv <stem>") && stderr.contains("holds the rows of"),
+            stderr.contains("needs --csv <stem> of its own")
+                && stderr.contains("holds the rows of"),
             "{args:?}: {stderr}"
         );
+        assert!(stdout.is_empty());
+    }
+    // `--repin` refuses a selection, before sizing anything.
+    let out = matrix(&[
+        "--repin",
+        "docs/benchmarks/2026-12-10-prover-a-fast.csv",
+        "--suites",
+        "kb-rpo",
+        "--dry-run",
+    ])
+    .output()
+    .expect("run the matrix binary");
+    assert_eq!(out.status.code(), Some(2));
+    let (stdout, stderr) = text(&out);
+    assert!(
+        stderr.contains("--repin re-pins the whole CSV: --suites is refused"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty());
+}
+
+/// `profile_b --suites` needs a CSV of its own: without `--csv`, or with a
+/// default CSV's name, it exits with status 2 before profiling anything.
+#[test]
+#[cfg(feature = "profile-b")]
+fn profile_suites_need_their_own_csv() {
+    for csv in [
+        None,
+        Some("docs/benchmarks/2026-12-13-prover-b-stir-profile.csv"),
+        Some("elsewhere/2026-12-11-prover-b-profile.csv"),
+        Some("target/pq-bench/prover-b-whir-profile.csv"),
+    ] {
+        let mut args = vec!["--iopp", "stir", "--suites", "kb-rpo-p2", "--dry-run"];
+        if let Some(c) = csv {
+            args.extend(["--csv", c]);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_profile_b"))
+            .args(&args)
+            .output()
+            .expect("run the profile binary");
+        assert_eq!(out.status.code(), Some(2), "{csv:?}");
+        let (stdout, stderr) = text(&out);
+        assert!(stderr.contains("--suites needs --csv"), "{stderr}");
         assert!(stdout.is_empty());
     }
 }
