@@ -26,7 +26,7 @@ use pq_air::config::{
 };
 use pq_air::costs::{BENCH_RUSTFLAGS, PLONKY3_REV, proof_hash_packing};
 use pq_air::{AirSuite, PermutationAir};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_statements::vectors::{SEED, Vectors, generate};
 use serde::Serialize;
 
@@ -45,8 +45,17 @@ pub const STATEMENTS: [&str; 3] = ["ZKTransfer", "PoL", "PoQ"];
 /// The measured cases, in order: one per statement, PoQ once per role.
 pub const CASES: [&str; 5] = ["ZKTransfer", "PoL", "PoQ Core", "PoQ Leader", "PoQ Pow"];
 
-/// The suites, in order.
-pub const SUITES: [&str; 4] = ["gl-p2", "gl-rpo", "kb-p2", "kb-rpo"];
+/// The suites, in order: the four suites, then the mixed ones (their
+/// statements, and so their circuits' shapes, are their RPO parent's; their
+/// proofs hash with Poseidon2).
+pub const SUITES: [&str; 6] = [
+    "gl-p2",
+    "gl-rpo",
+    "kb-p2",
+    "kb-rpo",
+    "gl-rpo-p2",
+    "kb-rpo-p2",
+];
 
 /// The smallest trace height (`Circuit::height`).
 const MIN_HEIGHT: usize = 256;
@@ -167,7 +176,7 @@ impl Breakdown {
 }
 
 /// A proof whose parts can be measured: the suite configurations' proofs
-/// (implemented for the four concrete configuration types: the parts are
+/// (implemented for the six concrete configuration types: the parts are
 /// fields of their concrete PCS proof).
 pub trait ProofParts: Serialize {
     /// The breakdown of this proof of a circuit of shape `shape`. Panics if
@@ -253,6 +262,8 @@ proof_parts!(GlSuiteConfig<GlP2>, Goldilocks, GlChallenge);
 proof_parts!(GlSuiteConfig<GlRpo>, Goldilocks, GlChallenge);
 proof_parts!(KbSuiteConfig<KbP2>, KoalaBear, KbChallenge);
 proof_parts!(KbSuiteConfig<KbRpo>, KoalaBear, KbChallenge);
+proof_parts!(GlSuiteConfig<GlRpoP2>, Goldilocks, GlChallenge);
+proof_parts!(KbSuiteConfig<KbRpoP2>, KoalaBear, KbChallenge);
 
 /// The thread pool a measurement runs in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -383,6 +394,8 @@ pub fn shapes() -> Vec<StatementShape> {
         shapes_of::<GlRpo>(),
         shapes_of::<KbP2>(),
         shapes_of::<KbRpo>(),
+        shapes_of::<GlRpoP2>(),
+        shapes_of::<KbRpoP2>(),
     ]
     .concat()
 }
@@ -532,13 +545,15 @@ pub fn measure_all(
 ) -> Vec<Measurement> {
     assert!(reps > 0, "at least one run");
     let mut rows = Vec::new();
-    for suite in 0..4 {
+    for suite in 0..6 {
         for &pool in threads {
             rows.extend(in_pool(pool, || match suite {
                 0 => measure_suite::<GlP2>(&generate::<GlP2>(SEED), shapes, reps),
                 1 => measure_suite::<GlRpo>(&generate::<GlRpo>(SEED), shapes, reps),
                 2 => measure_suite::<KbP2>(&generate::<KbP2>(SEED), shapes, reps),
-                _ => measure_suite::<KbRpo>(&generate::<KbRpo>(SEED), shapes, reps),
+                3 => measure_suite::<KbRpo>(&generate::<KbRpo>(SEED), shapes, reps),
+                4 => measure_suite::<GlRpoP2>(&generate::<GlRpoP2>(SEED), shapes, reps),
+                _ => measure_suite::<KbRpoP2>(&generate::<KbRpoP2>(SEED), shapes, reps),
             }));
         }
     }

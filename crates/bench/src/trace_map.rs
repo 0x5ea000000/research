@@ -43,8 +43,16 @@ use crate::rows::{MAX_GRINDING, QUERY_POW, Status, evaluate, instance_of};
 use crate::spec::{CircuitKind, Prover, Section, Spec, Statement, SuiteExt, regime_name};
 use pq_prover_b::Batching;
 
-/// The suites, in table order.
-pub const SUITES: [&str; 4] = ["gl-p2", "gl-rpo", "kb-p2", "kb-rpo"];
+/// The suites, in table order: the four suites, then the mixed ones (whose
+/// circuits are their statement suite's).
+pub const SUITES: [&str; 6] = [
+    "gl-p2",
+    "gl-rpo",
+    "kb-p2",
+    "kb-rpo",
+    "gl-rpo-p2",
+    "kb-rpo-p2",
+];
 
 /// The statements drawn: PoQ once, its one circuit serving the three roles.
 pub const STATEMENTS: [Statement; 3] = [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore];
@@ -231,8 +239,7 @@ fn circuit_parts<S: AirSuite>(kind: CircuitKind) -> (TraceMap, usize, usize) {
 ///
 /// # Panics
 ///
-/// For a suite that is not one of [`SUITES`] or a mixed suite (whose
-/// circuits are its statement suite's).
+/// For a suite that is not one of [`SUITES`].
 pub fn suite_instance(statement: Statement, suite: &str) -> Instance {
     let suite_ext = SuiteExt::every()
         .find(|s| s.suite() == suite)
@@ -244,8 +251,7 @@ pub fn suite_instance(statement: Statement, suite: &str) -> Instance {
 ///
 /// # Panics
 ///
-/// For a suite that is not one of [`SUITES`] or a mixed suite (whose
-/// circuits are its statement suite's).
+/// For a suite that is not one of [`SUITES`].
 pub fn trace_only(statement: Statement, suite: &'static str) -> Map {
     let kind = statement.circuit();
     let (trace, prep_columns, aux_ext_columns) = match suite {
@@ -1221,6 +1227,8 @@ pub fn capacity() -> Vec<Capacity> {
         capacity_of::<GlRpo>("gl-rpo"),
         capacity_of::<KbP2>("kb-p2"),
         capacity_of::<KbRpo>("kb-rpo"),
+        capacity_of::<GlRpoP2>("gl-rpo-p2"),
+        capacity_of::<KbRpoP2>("kb-rpo-p2"),
     ]
 }
 
@@ -1253,6 +1261,10 @@ pub fn markdown(maps: &[Map], capacity: &[Capacity]) -> String {
          columns, the circuit digests and the proof bytes are unchanged (pinned for every \
          statement and suite by the circuit-digest and preprocessed-trace tests, and for PoL by \
          the proof-byte test).\n\
+         - **Mixed suites.** gl-rpo-p2 and kb-rpo-p2 hash their statements with gl-rpo's and \
+         kb-rpo's permutation and prove with Poseidon2 (spec §1.1): their circuits, and so \
+         their maps, are gl-rpo's and kb-rpo's; their byte strips are sized with their own \
+         proof hash.\n\
          - **ZKTransfer** is drawn at the spec's shape `(4, 8)`. **PoQ** has one circuit for \
          its three roles (Core, Leader, Pow): every branch is computed in every proof, so one \
          map serves the three.\n\

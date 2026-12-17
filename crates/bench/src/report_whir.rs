@@ -21,10 +21,10 @@ use std::fmt::Write;
 use crate::fast_report::{configuration, smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{
-    any, b_configuration, bytes, in_a_range, md, measured, ratio, section, within,
+    any, b_configuration, bytes, in_a_range, md, measured, ratio, section, suites_of, within,
 };
 use crate::report_stir::{
-    FULL_HEAD, REGIMES, STATEMENTS, SUITES, apply_fri_recheck, full_row, headline_keeps, range,
+    FULL_HEAD, REGIMES, STATEMENTS, apply_fri_recheck, full_row, headline_keeps, range,
     recheck_words, same_cell, short, stir_configuration,
 };
 use crate::rows_b::BFriCell;
@@ -179,13 +179,14 @@ pub fn headline(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) 
     out
 }
 
-/// Per statement, suite and extension, and regime: WHIR's smallest proof,
-/// overall and within A's search range, next to B-STIR's, B-FRI's and A's
-/// within that range, and the four within the budget, with WHIR's ratios.
+/// Per statement, suite and extension of WHIR's CSV
+/// (`report_b::suites_of`), and regime: WHIR's smallest proof, overall and
+/// within A's search range, next to B-STIR's, B-FRI's and A's within that
+/// range, and the four within the budget, with WHIR's ratios.
 pub fn per_cell(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) -> String {
     let mut rows = Vec::new();
     for statement in STATEMENTS {
-        for (suite, ext) in SUITES {
+        for (suite, ext) in suites_of(whir) {
             for regime in REGIMES {
                 let of = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
                 let ranged = |r: &Record| of(r) && in_a_range(r);

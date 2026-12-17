@@ -181,7 +181,8 @@ pub enum SuiteExt {
 
 impl SuiteExt {
     /// The four suites that hash statements and proofs with one permutation
-    /// and their extensions, in table order: the row sets of the matrices.
+    /// and their extensions, in table order: the row sets of a matrix run
+    /// without `--suites`, those of the committed CSVs.
     pub const ALL: [Self; 8] = [
         Self::GlP2Gl3,
         Self::GlP2Gl5,
@@ -194,7 +195,8 @@ impl SuiteExt {
     ];
 
     /// The two mixed suites (RPO statements, Poseidon2 proofs) and their
-    /// extensions, in table order; not in [`Self::ALL`].
+    /// extensions, in table order; not in [`Self::ALL`]: a matrix run builds
+    /// their rows when `--suites` selects them ([`Self::select`]).
     pub const MIXED: [Self; 4] = [
         Self::GlRpoP2Gl3,
         Self::GlRpoP2Gl5,
@@ -205,6 +207,56 @@ impl SuiteExt {
     /// Every suite and extension: [`Self::ALL`], then [`Self::MIXED`].
     pub fn every() -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().chain(Self::MIXED)
+    }
+
+    /// The suite names, in table order (each once).
+    pub fn suite_names() -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = Vec::new();
+        for s in Self::every() {
+            if !names.contains(&s.suite()) {
+                names.push(s.suite());
+            }
+        }
+        names
+    }
+
+    /// The suites and extensions `--suites <list>` selects: those of the
+    /// named suites (both extensions of each), or every one for `all`, in
+    /// table order whatever the order of the list. Without `--suites` a
+    /// matrix run builds [`Self::ALL`].
+    ///
+    /// # Errors
+    ///
+    /// An empty list, or a name that is no suite's: the error lists the
+    /// valid names.
+    pub fn select(list: &str) -> Result<Vec<Self>, String> {
+        let names: Vec<&str> = list.split(',').map(str::trim).collect();
+        let valid = Self::suite_names();
+        if let Some(bad) = names.iter().find(|n| **n != "all" && !valid.contains(n)) {
+            return Err(format!(
+                "--suites: unknown suite {bad:?} (valid: {},all)",
+                valid.join(",")
+            ));
+        }
+        if names.contains(&"all") {
+            return Ok(Self::every().collect());
+        }
+        Ok(Self::every()
+            .filter(|s| names.contains(&s.suite()))
+            .collect())
+    }
+
+    /// The suites and extensions of the model checks among `suites`: per
+    /// field, the first of the field in table order (gl-p2 GL³ and kb-p2
+    /// KB⁵ for [`Self::ALL`], the fastest to prove).
+    pub fn model_check(suites: &[Self]) -> Vec<Self> {
+        [
+            pq_security::BaseField::Goldilocks,
+            pq_security::BaseField::KoalaBear,
+        ]
+        .into_iter()
+        .filter_map(|field| suites.iter().copied().find(|s| s.ext().field == field))
+        .collect()
     }
 
     /// The suite's name (`Suite::NAME`).

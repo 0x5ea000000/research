@@ -728,13 +728,19 @@ pub fn main_spec(
     }
 }
 
-/// `prover`'s main matrix specs, with the query proof of work `query_pow`
+/// `prover`'s main matrix specs on `suites` (the run's selection,
+/// [`SuiteExt::ALL`] by default), with the query proof of work `query_pow`
 /// and at most `max_grinding` bits at every other site (the harness's
 /// `--query-pow` and `--max-grinding`, as for prover A).
-pub fn main_specs(prover: Prover, query_pow: usize, max_grinding: usize) -> Vec<Spec> {
+pub fn main_specs(
+    prover: Prover,
+    suites: &[SuiteExt],
+    query_pow: usize,
+    max_grinding: usize,
+) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::ALL {
+        for &suite_ext in suites {
             for regime in Regime::ALL {
                 for log_blowup in LOG_BLOWUPS {
                     specs.push(Spec {
@@ -757,14 +763,18 @@ pub fn evaluate_all(instances: &BInstances, specs: &[Spec]) -> Vec<BRow> {
         .collect()
 }
 
-/// `prover`'s main matrix ([`main_specs`]), sized.
+/// `prover`'s main matrix ([`main_specs`]) on `suites`, sized.
 pub fn main_rows(
     instances: &BInstances,
     prover: Prover,
+    suites: &[SuiteExt],
     query_pow: usize,
     max_grinding: usize,
 ) -> Vec<BRow> {
-    evaluate_all(instances, &main_specs(prover, query_pow, max_grinding))
+    evaluate_all(
+        instances,
+        &main_specs(prover, suites, query_pow, max_grinding),
+    )
 }
 
 /// The feasible row of `rows` with the fewest expected bytes that `keep`
@@ -783,11 +793,12 @@ pub fn smallest(rows: &[BRow], statement: Statement, regime: Regime) -> Option<&
 }
 
 /// PoQ's rows of `prover`'s candidate: per regime, the main matrix's
-/// configuration with the fewest expected PoQ bytes, in the three roles.
-pub fn poq_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
+/// configuration on `suites` with the fewest expected PoQ bytes, in the
+/// three roles.
+pub fn poq_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut rows = Vec::new();
     for regime in Regime::ALL {
-        let candidates: Vec<BRow> = main_specs(prover, QUERY_POW, MAX_GRINDING)
+        let candidates: Vec<BRow> = main_specs(prover, suites, QUERY_POW, MAX_GRINDING)
             .into_iter()
             .filter(|s| s.statement == Statement::Pol && s.regime == Some(regime))
             .map(|s| Spec {
@@ -811,7 +822,7 @@ pub fn poq_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
 }
 
 /// The baseline rows of `prover`'s candidate: every statement, suite and
-/// extension, independent batching, no level claimed.
+/// extension of `suites`, independent batching, no level claimed.
 ///
 /// - FRI: A's baseline (`ZkParams::baseline`: `ρ = 1/8`, 38 queries, query
 ///   proof of work 16, binary folding to a constant, the root as the cap).
@@ -827,10 +838,10 @@ pub fn poq_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
 /// # Panics
 ///
 /// If `prover` is A.
-pub fn baseline_rows(instances: &BInstances, prover: Prover) -> Vec<BRow> {
+pub fn baseline_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
-        for suite_ext in SuiteExt::ALL {
+        for &suite_ext in suites {
             let p = ZkParams::baseline(suite_ext.ext().degree);
             let main = main_spec(
                 prover,
@@ -979,9 +990,9 @@ pub fn fri_shapes() -> Vec<Shape> {
 
 /// A shape sweep of section `section` over `shapes` × [`CAPS`]: for every
 /// (ZKTransfer or PoL, suite and extension, regime) with a feasible row in
-/// `main` (one candidate's main matrix), every shape at the blowup of its
-/// smallest main row, re-tuned once per shape and capped, the feasible ones
-/// ranked by expected bytes.
+/// `main` (one candidate's main matrix; its suites, in table order), every
+/// shape at the blowup of its smallest main row, re-tuned once per shape and
+/// capped, the feasible ones ranked by expected bytes.
 pub fn shape_cells(
     instances: &BInstances,
     main: &[BRow],
@@ -990,7 +1001,7 @@ pub fn shape_cells(
 ) -> Vec<BFriCell> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::ALL {
+        for suite_ext in SuiteExt::every() {
             for regime in Regime::ALL {
                 let Some(best) = smallest_by(main, |s| {
                     s.statement == statement && s.suite_ext == suite_ext && s.regime == Some(regime)

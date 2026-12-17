@@ -22,7 +22,7 @@ use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::Matrix;
 use p3_uni_stark::{prove_with_preprocessed, setup_preprocessed, verify_with_preprocessed};
-use pq_primitives::{Dst, GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_primitives::{Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 
 use crate::config::{LOG_BLOWUP, NUM_QUERIES, ProofHashSuite, QUERY_POW_BITS};
 use crate::{AirSuite, HashAir, HashCallShape, PermutationAir};
@@ -180,13 +180,17 @@ pub struct Measurement {
     pub keccak_prove_ms: Option<f64>,
 }
 
-/// The shape of every suite, in the order gl-p2, gl-rpo, kb-p2, kb-rpo.
+/// The shape of every suite, in the order gl-p2, gl-rpo, kb-p2, kb-rpo,
+/// gl-rpo-p2, kb-rpo-p2 (a mixed suite's AIR is its statement suite's; its
+/// proofs hash with Poseidon2).
 pub fn shapes() -> Vec<Shape> {
     vec![
         shape::<GlP2>("Goldilocks"),
         shape::<GlRpo>("Goldilocks"),
         shape::<KbP2>("KoalaBear"),
         shape::<KbRpo>("KoalaBear"),
+        shape::<GlRpoP2>("Goldilocks"),
+        shape::<KbRpoP2>("KoalaBear"),
     ]
 }
 
@@ -311,14 +315,16 @@ macro_rules! measure {
 pub fn measure_all(log_perms: &[usize], reps: usize, threads: &[Threads]) -> Vec<Measurement> {
     assert!(reps > 0, "at least one run");
     let mut rows = Vec::new();
-    for suite in 0..4 {
+    for suite in 0..6 {
         for &k in log_perms {
             for &pool in threads {
                 let (threads, run) = in_pool(pool, || match suite {
                     0 => measure!(GlP2, k, reps, crate::config::test_config_gl()),
                     1 => measure!(GlRpo, k, reps, crate::config::test_config_gl()),
                     2 => measure!(KbP2, k, reps, crate::config::test_config_kb()),
-                    _ => measure!(KbRpo, k, reps, crate::config::test_config_kb()),
+                    3 => measure!(KbRpo, k, reps, crate::config::test_config_kb()),
+                    4 => measure!(GlRpoP2, k, reps, crate::config::test_config_gl()),
+                    _ => measure!(KbRpoP2, k, reps, crate::config::test_config_kb()),
                 });
                 rows.push(Measurement { threads, ..run });
             }

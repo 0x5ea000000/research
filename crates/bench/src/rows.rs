@@ -426,13 +426,14 @@ impl Row {
     }
 }
 
-/// The main matrix's specs: {ZKTransfer, PoL} × suite and extension ×
-/// regime × blowup, binary folding to a constant, the root as the cap,
-/// `query_pow` and `max_grinding` as given.
-pub fn main_specs(query_pow: usize, max_grinding: usize) -> Vec<Spec> {
+/// The main matrix's specs: {ZKTransfer, PoL} × suite and extension of
+/// `suites` (the run's selection, [`SuiteExt::ALL`] by default) × regime ×
+/// blowup, binary folding to a constant, the root as the cap, `query_pow`
+/// and `max_grinding` as given.
+pub fn main_specs(suites: &[SuiteExt], query_pow: usize, max_grinding: usize) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::ALL {
+        for &suite_ext in suites {
             for regime in Regime::ALL {
                 for log_blowup in LOG_BLOWUPS {
                     specs.push(Spec {
@@ -466,9 +467,14 @@ pub fn evaluate_all(instances: &Instances, specs: &[Spec]) -> Vec<Row> {
         .collect()
 }
 
-/// The main matrix ([`main_specs`]), sized.
-pub fn main_rows(instances: &Instances, query_pow: usize, max_grinding: usize) -> Vec<Row> {
-    evaluate_all(instances, &main_specs(query_pow, max_grinding))
+/// The main matrix ([`main_specs`]) on `suites`, sized.
+pub fn main_rows(
+    instances: &Instances,
+    suites: &[SuiteExt],
+    query_pow: usize,
+    max_grinding: usize,
+) -> Vec<Row> {
+    evaluate_all(instances, &main_specs(suites, query_pow, max_grinding))
 }
 
 /// The feasible row of `rows` with the fewest expected bytes that `keep`
@@ -486,12 +492,13 @@ pub fn smallest(rows: &[Row], statement: Statement, regime: Regime) -> Option<&R
     })
 }
 
-/// PoQ's rows: per regime, the suite, extension and blowup of the main
-/// matrix's shape with the fewest expected PoQ bytes, in the three roles.
-pub fn poq_rows(instances: &Instances) -> Vec<Row> {
+/// PoQ's rows: per regime, the suite, extension (of `suites`) and blowup
+/// of the main matrix's shape with the fewest expected PoQ bytes, in the
+/// three roles.
+pub fn poq_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
     let mut rows = Vec::new();
     for regime in Regime::ALL {
-        let candidates: Vec<Row> = main_specs(QUERY_POW, MAX_GRINDING)
+        let candidates: Vec<Row> = main_specs(suites, QUERY_POW, MAX_GRINDING)
             .into_iter()
             .filter(|s| s.statement == Statement::Pol && s.regime == Some(regime))
             .map(|s| Spec {
@@ -514,12 +521,12 @@ pub fn poq_rows(instances: &Instances) -> Vec<Row> {
     rows
 }
 
-/// The baseline rows: every statement, suite and extension at
+/// The baseline rows: every statement, suite and extension of `suites` at
 /// `ZkParams::baseline` (the non-ZK baseline's FRI parameters, in zero knowledge).
-pub fn baseline_rows(instances: &Instances) -> Vec<Row> {
+pub fn baseline_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
-        for suite_ext in SuiteExt::ALL {
+        for &suite_ext in suites {
             let p = ZkParams::baseline(suite_ext.ext().degree);
             specs.push(Spec {
                 section: Section::Baseline,
@@ -583,14 +590,15 @@ pub fn grinding_rows(instances: &Instances, main: &[Row]) -> Vec<Row> {
 pub const MODEL_CHECK_SHAPES: [(usize, usize, usize); 5] =
     [(2, 3, 3), (2, 5, 4), (4, 4, 4), (4, 3, 3), (1, 4, 3)];
 
-/// The model check: PoL in the conjectured regime at ρ = 1/8 on gl-p2 GL³
-/// and kb-p2 KB⁵ (one suite per field, the fastest to prove) in every shape
-/// of [`MODEL_CHECK_SHAPES`]: the sweep's top ranks are all arity 8 or 16
-/// with a final polynomial of 32, so these shapes check `pq_security::size`
+/// The model check: PoL in the conjectured regime at ρ = 1/8 on one suite
+/// per field of `suites` (`SuiteExt::model_check`: gl-p2 GL³ and kb-p2 KB⁵
+/// by default, the fastest to prove) in every shape of
+/// [`MODEL_CHECK_SHAPES`]: the sweep's top ranks are all arity 8 or 16 with
+/// a final polynomial of 32, so these shapes check `pq_security::size`
 /// where no top-ranked row does.
-pub fn model_check_rows(instances: &Instances) -> Vec<Row> {
+pub fn model_check_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
     let mut specs = Vec::new();
-    for suite_ext in [SuiteExt::GlP2Gl3, SuiteExt::KbP2Kb5] {
+    for suite_ext in SuiteExt::model_check(suites) {
         for (log_arity, log_final, cap) in MODEL_CHECK_SHAPES {
             specs.push(Spec {
                 section: Section::ModelCheck,
@@ -626,13 +634,14 @@ pub struct FriCell {
 }
 
 /// The FRI shape sweep: for every (ZKTransfer or PoL, suite and extension,
-/// regime) with a feasible main row, every folding arity, final length and
-/// cap at the blowup of its smallest main row, the feasible ones ranked by
-/// expected bytes (queries and grinding re-tuned for each).
+/// regime) with a feasible main row (the suites of `main`, in table order),
+/// every folding arity, final length and cap at the blowup of its smallest
+/// main row, the feasible ones ranked by expected bytes (queries and
+/// grinding re-tuned for each).
 pub fn fri_cells(instances: &Instances, main: &[Row]) -> Vec<FriCell> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::ALL {
+        for suite_ext in SuiteExt::every() {
             for regime in Regime::ALL {
                 let Some(best) = smallest_by(main, |s| {
                     s.statement == statement && s.suite_ext == suite_ext && s.regime == Some(regime)

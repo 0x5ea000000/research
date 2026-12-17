@@ -1,13 +1,20 @@
 //! The cost-table generator (`pq_air::costs`, binary `hash_costs`) runs on
-//! 2^4 permutations for every suite: each proof verifies against a verifier
-//! key derived from the AIR alone, and the table and CSV carry every suite.
-//! No timing is asserted.
+//! 2^4 permutations for every suite, the mixed ones included: each proof
+//! verifies against a verifier key derived from the AIR alone, and the table
+//! and CSV carry every suite. No timing is asserted.
 
-use pq_air::costs::{Threads, csv, markdown, measure_all, shapes};
+use pq_air::costs::{Shape, Threads, csv, markdown, measure_all, shapes};
 use pq_air::{HashAir, PermutationAir};
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 
-const SUITES: [&str; 4] = ["gl-p2", "gl-rpo", "kb-p2", "kb-rpo"];
+const SUITES: [&str; 6] = [
+    "gl-p2",
+    "gl-rpo",
+    "kb-p2",
+    "kb-rpo",
+    "gl-rpo-p2",
+    "kb-rpo-p2",
+];
 
 #[test]
 fn generator_runs_on_all_suites() {
@@ -18,11 +25,14 @@ fn generator_runs_on_all_suites() {
         PermutationAir::<GlRpo>::rows_per_permutation(),
         PermutationAir::<KbP2>::rows_per_permutation(),
         PermutationAir::<KbRpo>::rows_per_permutation(),
+        PermutationAir::<GlRpoP2>::rows_per_permutation(),
+        PermutationAir::<KbRpoP2>::rows_per_permutation(),
     ];
     for (shape, rpp) in shapes.iter().zip(rpp) {
         assert_eq!(shape.rows_per_permutation, rpp, "{}", shape.suite);
-        // The RPO rounds (one per row) have degree 4.
-        let degree = if shape.suite.ends_with("rpo") { 4 } else { 3 };
+        // The RPO rounds (one per row) have degree 4; a mixed suite's AIR is
+        // its RPO parent's.
+        let degree = if shape.suite.contains("rpo") { 4 } else { 3 };
         assert_eq!(shape.max_degree, degree, "{}", shape.suite);
         // The round constants and selectors are periodic: no preprocessed
         // column.
@@ -48,6 +58,14 @@ fn generator_runs_on_all_suites() {
             HashAir::<KbRpo>::main_width(),
             HashAir::<KbRpo>::prep_width_of(2),
         ),
+        (
+            HashAir::<GlRpoP2>::main_width(),
+            HashAir::<GlRpoP2>::prep_width_of(2),
+        ),
+        (
+            HashAir::<KbRpoP2>::main_width(),
+            HashAir::<KbRpoP2>::prep_width_of(2),
+        ),
     ];
     for (shape, (main, prep)) in shapes.iter().zip(hash) {
         assert_eq!(shape.hash_main_columns, main, "{}", shape.suite);
@@ -58,11 +76,11 @@ fn generator_runs_on_all_suites() {
             "{}",
             shape.suite
         );
-        let degree = if shape.suite.ends_with("rpo") { 4 } else { 3 };
+        let degree = if shape.suite.contains("rpo") { 4 } else { 3 };
         assert_eq!(shape.hash_max_degree, degree, "{}", shape.suite);
         // The hash AIR holds the permutation's columns, not the standalone
         // AIR's input block.
-        let standalone_input = if shape.suite == "kb-rpo" {
+        let standalone_input = if shape.suite.starts_with("kb-rpo") {
             shape.width
         } else {
             0
@@ -85,6 +103,21 @@ fn generator_runs_on_all_suites() {
     // kb-rpo's standalone AIR: the 24-element state and its input block,
     // as measured (the hash-cost table's main columns).
     assert_eq!(shapes[3].main_columns, 48, "kb-rpo");
+    // A mixed suite's AIR shapes are its RPO parent's.
+    for (mixed, parent) in [(4, 1), (5, 3)] {
+        assert_eq!(
+            Shape {
+                suite: "",
+                ..shapes[mixed].clone()
+            },
+            Shape {
+                suite: "",
+                ..shapes[parent].clone()
+            },
+            "{}",
+            shapes[mixed].suite
+        );
+    }
     assert_eq!(
         (
             shapes[2].hash_main_columns,

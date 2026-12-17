@@ -22,7 +22,8 @@
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --features profile-b \
 //!     --bin profile_b -- [--reps 7] [--csv <path>] [--only <key substrings, comma-separated>] \
-//!     [--progress <path>] [--threads 16t,4t,1t] [--provers B,A] [--phase <name>] [--dry-run]
+//!     [--progress <path>] [--threads 16t,4t,1t] [--provers B,A] [--phase <name>] \
+//!     [--suites <suite>,…] [--dry-run]
 //! ```
 //!
 //! Every row appends one line to `target/pq-bench/progress.log`
@@ -51,6 +52,11 @@
 //! log blowup 1 to 3 and conjectured at log blowup 5 to 7; the provers are
 //! `B-WHIR`, `B-STIR` and `B-FRI`, the progress phase `whir-profile`. Its
 //! figures are exploratory: the CSV goes to `target/pq-bench/` by default.
+//!
+//! `--suites <list>` profiles the named suites (`SuiteExt::select`'s names,
+//! `all` for every one) instead of the run's, the mixed suites included, on
+//! the profile's extensions (KB⁵, GL³); it needs `--csv`, the default CSVs
+//! holding the run's own suites.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -66,7 +72,7 @@ use pq_bench::spec::{Section, Spec, Statement, SuiteExt, regime_name};
 use pq_bench::table;
 use pq_bench::{measure, rows};
 use pq_circuit::statements::pol::pol_circuit;
-use pq_primitives::{GlP2, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::{BulkRng, StatementId};
 use pq_prover_b::field::{BExt, Gl3, Kb5};
 use pq_prover_b::iopp::fri::FriParams;
@@ -175,15 +181,31 @@ struct Cell {
     log_blowup: usize,
 }
 
+/// The suites and extensions a profile can run: every suite on KB⁵ or GL³.
+const PROFILED: [SuiteExt; 6] = [
+    SuiteExt::KbP2Kb5,
+    SuiteExt::KbRpoKb5,
+    SuiteExt::GlP2Gl3,
+    SuiteExt::GlRpoGl3,
+    SuiteExt::KbRpoP2Kb5,
+    SuiteExt::GlRpoP2Gl3,
+];
+
 impl Cell {
-    fn grid(run: Run) -> Vec<Self> {
-        let suites: &[SuiteExt] = match run {
+    /// The run's cells on its own suites, or on `suites` (`--suites`,
+    /// restricted to [`PROFILED`]).
+    fn grid(run: Run, suites: Option<&[SuiteExt]>) -> Vec<Self> {
+        let own: &[SuiteExt] = match run {
             Run::Fri => &[SuiteExt::KbP2Kb5, SuiteExt::GlP2Gl3],
             Run::Stir | Run::Whir => &[SuiteExt::KbP2Kb5, SuiteExt::KbRpoKb5, SuiteExt::GlP2Gl3],
         };
+        let suites: Vec<SuiteExt> = match suites {
+            None => own.to_vec(),
+            Some(s) => s.iter().copied().filter(|s| PROFILED.contains(s)).collect(),
+        };
         let mut out = Vec::new();
         for statement in [Statement::Pol, Statement::ZkTransfer] {
-            for &suite_ext in suites {
+            for &suite_ext in &suites {
                 for regime in Regime::ALL {
                     let blowups = match (run, regime) {
                         (Run::Fri, _) => LOG_BLOWUPS,
@@ -205,11 +227,12 @@ impl Cell {
         out
     }
 
+    /// Every run's cells on every profiled suite.
     fn all() -> Vec<Self> {
-        let mut out = Self::grid(Run::Fri);
-        for c in Self::grid(Run::Stir)
+        let mut out = Self::grid(Run::Fri, Some(&PROFILED));
+        for c in Self::grid(Run::Stir, Some(&PROFILED))
             .into_iter()
-            .chain(Self::grid(Run::Whir))
+            .chain(Self::grid(Run::Whir, Some(&PROFILED)))
         {
             if !out.contains(&c) {
                 out.push(c);
@@ -405,6 +428,9 @@ fn b_configured(cell: &Cell, kind: BKind) -> Result<BConfigured, String> {
         SuiteExt::KbP2Kb5 => tune_b::<KbP2, Kb5>(cell, kind),
         SuiteExt::KbRpoKb5 => tune_b::<KbRpo, Kb5>(cell, kind),
         SuiteExt::GlP2Gl3 => tune_b::<GlP2, Gl3>(cell, kind),
+        SuiteExt::GlRpoGl3 => tune_b::<GlRpo, Gl3>(cell, kind),
+        SuiteExt::KbRpoP2Kb5 => tune_b::<KbRpoP2, Kb5>(cell, kind),
+        SuiteExt::GlRpoP2Gl3 => tune_b::<GlRpoP2, Gl3>(cell, kind),
         other => Err(format!("{other:?} is not profiled")),
     }
 }
@@ -605,6 +631,9 @@ fn child(prover: &str, key: &str, reps: usize, bulk: BulkRng) {
                 SuiteExt::KbP2Kb5 => measure_b::<KbP2, Kb5>(&cell, kind, reps, bulk),
                 SuiteExt::KbRpoKb5 => measure_b::<KbRpo, Kb5>(&cell, kind, reps, bulk),
                 SuiteExt::GlP2Gl3 => measure_b::<GlP2, Gl3>(&cell, kind, reps, bulk),
+                SuiteExt::GlRpoGl3 => measure_b::<GlRpo, Gl3>(&cell, kind, reps, bulk),
+                SuiteExt::KbRpoP2Kb5 => measure_b::<KbRpoP2, Kb5>(&cell, kind, reps, bulk),
+                SuiteExt::GlRpoP2Gl3 => measure_b::<GlRpoP2, Gl3>(&cell, kind, reps, bulk),
                 other => Err(format!("{other:?} is not profiled")),
             },
             (other, None) => Err(format!("no prover {other}")),
@@ -823,6 +852,7 @@ fn main() {
     let mut child_of: Option<(String, String)> = None;
     let mut bulk = BulkRng::ChaCha12;
     let mut pin: Option<Vec<usize>> = None;
+    let mut suites: Option<Vec<SuiteExt>> = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| panic!("{a}: a value"));
@@ -850,6 +880,13 @@ fn main() {
             }
             "--rng" => bulk = BulkRng::from_name(&val()).expect("--rng"),
             "--pin" => pin = Some(parse_cpus(&val()).expect("--pin")),
+            "--suites" => match SuiteExt::select(&val()) {
+                Ok(s) => suites = Some(s),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+            },
             other => panic!("unknown argument {other}"),
         }
     }
@@ -859,6 +896,12 @@ fn main() {
         }
         child(&prover, &key, reps, bulk);
         return;
+    }
+    if suites.is_some() && csv.is_none() {
+        eprintln!(
+            "error: --suites needs --csv <path> (the default CSV holds the run's own suites)"
+        );
+        std::process::exit(2);
     }
     let csv = csv.unwrap_or_else(|| {
         // WHIR's figures are exploratory (PR descriptions only).
@@ -877,7 +920,7 @@ fn main() {
     let provers = provers.unwrap_or_else(|| run.provers());
     let phase = phase.unwrap_or_else(|| run.phase().to_string());
 
-    let cells: Vec<Cell> = Cell::grid(run)
+    let cells: Vec<Cell> = Cell::grid(run, suites.as_deref())
         .into_iter()
         .filter(|c| {
             only.as_ref()
