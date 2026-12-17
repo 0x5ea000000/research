@@ -112,7 +112,39 @@ a unit test of `rpo.rs`).
 *Caveat*: no published third-party cryptanalysis of RPO over KoalaBear with `α = 3`
 exists. The 8 rounds are the generic Rescue-Prime count for `λ = 128`, not the result
 of an analysis specific to KoalaBear. `kb-rpo-p2` hashes its statements with this
-permutation, so the caveat applies to it as well.
+permutation, so the caveat applies to it as well. What the published bounds, evaluated
+at these parameters, do give:
+
+- *Statistical attacks* are out of reach from the first round. `x^3` is 2-uniform, so
+  an active S-box has differential probability at most `2/p = 2^-29.99` and (Weil
+  bound, eprint 2020/820 §3) linear correlation at most `2/√p`; the MDS matrix forces
+  at least `m + 1 = 25` active S-boxes per round (eprint 2019/426, Appendix H). One
+  round bounds a differential trail by `2^-749.7` and a linear correlation by
+  `2^-362.4`. The differential round count of eprint 2020/1143 §4.1 is `ℓ0 = 0.341`.
+  The bounds assume the matrix is MDS; its 1 × 1 to 3 × 3 minors are non-zero, as are
+  samples of the larger ones, which is evidence and not a proof.
+- *The Gröbner-basis estimate* of eprint 2020/1143 §2.4 first exceeds `2^128` at 3
+  rounds (`2^216.4`, against `2^119.6` at 2); at 8 rounds it is `2^696.2`.
+- *Degree-based arguments give no round-dependent margin over a 31-bit field.* The
+  inverse S-box has degree `1420470955`, so the univariate degree saturates at `p − 1`
+  after the first half-round and interpolation costs `O(p)` thereafter at any round
+  count. The margin rests on the multivariate algebraic bounds only; the same holds
+  for RPO-M31 (eprint 2024/1635).
+- *The published algebraic attacks on Rescue-type permutations do not reach this
+  instance.* The FreeLunch technique is excluded for RPO and Rescue-Prime by their
+  inversion in every branch (eprint 2024/347 §4.3); the resultant attacks (eprint
+  2024/886, 2025/259, 2026/1281) target width-3 instances over fields of 128 to 512
+  bits, whose deepest practical solution is 6 rounds (19 variables of the folded
+  system, against 193 at 8 rounds of `kb-rpo`). Modelling their cost by the ideal
+  degree of the folded system, `α^{m·N}`, that quantity is `2^114.1` at 3 rounds and
+  `2^304.3` at 8.
+- *The circulant MDS commutes with the cyclic rotation and the S-box layer is
+  element-wise*, so for every divisor `d` of 24 the subspace of period-`d` states is
+  preserved by both layers; the round constants break it in every round, each `ARK`
+  vector having minimal rotation period 24.
+
+None of this is specific cryptanalysis of `α = 3` over KoalaBear, and no external
+review of the instance has been published.
 
 **Poseidon2 margins.** Minimum round numbers for 128 bits (bounds of the Poseidon2
 paper, as in its round-number script) against the deployed ones:
