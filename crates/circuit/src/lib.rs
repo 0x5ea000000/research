@@ -189,6 +189,13 @@ impl<S: AirSuite> Circuit<S> {
         self.air.constraint_shape(usize::from(zk))
     }
 
+    /// The lookups as [`Self::constraint_shape`] packs them for the same
+    /// `zk`: the packed LogUp columns whose constraints and degree it counts
+    /// (empty without bus interactions).
+    pub fn packed_lookups(&self, zk: bool) -> p3_lookup::Lookups<S::F> {
+        self.air.packed_lookups_for(usize::from(zk)).0
+    }
+
     /// The row-0 tuples of the wire bus, each a public value or a constant
     /// (the count that opens their section of [`Self::digest_input`]): LogUp
     /// interactions whose denominator is the same on every row.

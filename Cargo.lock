@@ -757,6 +757,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-prover-a2"
+version = "0.1.0"
+dependencies = [
+ "p3-air",
+ "p3-batch-stark",
+ "p3-challenger",
+ "p3-commit",
+ "p3-dft",
+ "p3-field",
+ "p3-fri",
+ "p3-goldilocks",
+ "p3-koala-bear",
+ "p3-lookup",
+ "p3-matrix",
+ "p3-maybe-rayon",
+ "p3-merkle-tree",
+ "p3-uni-stark",
+ "pq-air",
+ "pq-circuit",
+ "pq-primitives",
+ "pq-prover",
+ "pq-prover-a2",
+ "pq-prover-b",
+ "pq-security",
+ "rand",
+]
+
+[[package]]
 name = "pq-prover-b"
 version = "0.1.0"
 dependencies = [
