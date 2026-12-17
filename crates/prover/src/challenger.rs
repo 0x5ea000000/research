@@ -78,7 +78,7 @@ impl<S: Suite<F = F>, F: core::fmt::Debug, const W: usize, const D: usize, P> co
 }
 
 impl<S: Suite, const W: usize, const D: usize> ProofChallenger<S, W, D> {
-    /// The transcript with the suite's permutation, `binding` observed
+    /// The transcript with the suite's proof permutation, `binding` observed
     /// (spec §2.6 O6, items 1–5).
     pub fn new(binding: &[S::F]) -> Self {
         Self::with_permutation(SuitePermutation::new(), binding)

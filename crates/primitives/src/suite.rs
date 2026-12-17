@@ -31,6 +31,11 @@ pub trait Suite: private::Sealed + Clone + Copy + Send + Sync + 'static {
     type F: PrimeField64;
     /// Short identifier: `"gl-p2" | "gl-rpo" | "kb-p2" | "kb-rpo"`.
     const NAME: &'static str;
+    /// The [`Self::NAME`] of the suite whose permutation is this suite's
+    /// statement hash ([`Self::permute`]): the statements, their AIRs and
+    /// their circuits depend on it, not on the proof hash. [`Self::NAME`]
+    /// unless set.
+    const STATEMENT_NAME: &'static str = Self::NAME;
     /// Permutation width (elements).
     const WIDTH: usize;
     /// Digest length in elements; also the sponge capacity.
@@ -44,7 +49,8 @@ pub trait Suite: private::Sealed + Clone + Copy + Send + Sync + 'static {
     /// (spec §2.4, §4.3).
     const TICKET_LIMBS: usize;
 
-    /// Applies the permutation in place. Panics unless `state.len() == WIDTH`.
+    /// Applies the permutation in place: the statement hash (spec §1.2–§1.4).
+    /// Panics unless `state.len() == WIDTH`.
     fn permute(state: &mut [Self::F]);
 
     /// Applies the permutation to every lane of a state of the field's
@@ -54,6 +60,22 @@ pub trait Suite: private::Sealed + Clone + Copy + Send + Sync + 'static {
     /// instance), `kb-rpo` through [`crate::CirculantRpo`], `gl-rpo` through
     /// Plonky3's scalar RPO lane by lane. Panics unless `state.len() == WIDTH`.
     fn permute_packed(state: &mut [<Self::F as Field>::Packing]);
+
+    /// The permutation of the proof system's hashing (spec §1.5): the Merkle
+    /// leaves and nodes of its commitments, its Fiat–Shamir transcript and
+    /// grinding, and the prover's RNG hedge. [`Self::permute`] unless set.
+    /// Panics unless `state.len() == WIDTH`.
+    fn proof_permute(state: &mut [Self::F]) {
+        Self::permute(state);
+    }
+
+    /// [`Self::proof_permute`] on every lane of a state of the field's
+    /// packing: lane `k` of the result is `proof_permute` of lane `k`.
+    /// [`Self::permute_packed`] unless set. Panics unless
+    /// `state.len() == WIDTH`.
+    fn proof_permute_packed(state: &mut [<Self::F as Field>::Packing]) {
+        Self::permute_packed(state);
+    }
 
     /// Poseidon2 of the suite's field and width with Plonky3's default
     /// constants (Poseidon2-GL-12 or Poseidon2-KB-24), whatever the suite's
@@ -355,12 +377,51 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::Dst;
+    use p3_field::{Field, PackedValue, PrimeCharacteristicRing};
+
+    use super::{Dst, GlP2, GlRpo, KbP2, KbRpo, Suite};
 
     #[test]
     fn dst_discriminant_is_index_in_all() {
         for (i, d) in Dst::ALL.into_iter().enumerate() {
             assert_eq!(d as usize, i);
         }
+    }
+
+    /// The four existing suites hash their proofs with their own permutation
+    /// (statement and proof hash alike) and keep their name as the
+    /// statement's: scalar and packed, on the zero state and on a state with
+    /// distinct lanes.
+    #[test]
+    fn proof_permute_is_permute_for_existing_suites() {
+        fn check<S: Suite>() {
+            assert_eq!(S::STATEMENT_NAME, S::NAME);
+            for start in [0, 1] {
+                let x: Vec<S::F> = (0..S::WIDTH)
+                    .map(|i| S::F::from_usize(start * (7 * i + 3)))
+                    .collect();
+                let (mut a, mut b) = (x.clone(), x.clone());
+                S::permute(&mut a);
+                S::proof_permute(&mut b);
+                assert_eq!(a, b, "{} scalar", S::NAME);
+
+                type Pk<S> = <<S as Suite>::F as Field>::Packing;
+                let packed: Vec<Pk<S>> = x
+                    .iter()
+                    .map(|&v| Pk::<S>::from_fn(|l| v + S::F::from_usize(start * l)))
+                    .collect();
+                let (mut a, mut b) = (packed.clone(), packed);
+                S::permute_packed(&mut a);
+                S::proof_permute_packed(&mut b);
+                for l in 0..Pk::<S>::WIDTH {
+                    let lane = |s: &[Pk<S>]| s.iter().map(|p| p.as_slice()[l]).collect::<Vec<_>>();
+                    assert_eq!(lane(&a), lane(&b), "{} packed lane {l}", S::NAME);
+                }
+            }
+        }
+        check::<GlP2>();
+        check::<GlRpo>();
+        check::<KbP2>();
+        check::<KbRpo>();
     }
 }

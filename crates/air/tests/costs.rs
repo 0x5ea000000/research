@@ -146,7 +146,7 @@ fn generator_runs_on_all_suites() {
 }
 
 /// The proof-hash permutation of the cost-table configuration is the suite's
-/// native permutation, on scalars and lane by lane on packed values.
+/// native proof permutation, on scalars and lane by lane on packed values.
 #[test]
 fn suite_permutation_is_native() {
     use p3_field::{Field, PackedValue, PrimeCharacteristicRing};
@@ -157,7 +157,7 @@ fn suite_permutation_is_native() {
     fn check<S: Suite, const W: usize>() {
         let x: [S::F; W] = core::array::from_fn(|i| S::F::from_usize(3 * i + 1));
         let mut native = x.to_vec();
-        S::permute(&mut native);
+        S::proof_permute(&mut native);
         assert_eq!(SuitePermutation::<S>::new().permute(x).to_vec(), native);
         let width = <S::F as Field>::Packing::WIDTH;
         let packed: [<S::F as Field>::Packing; W] = core::array::from_fn(|i| {
@@ -166,7 +166,7 @@ fn suite_permutation_is_native() {
         let out = SuitePermutation::<S>::new().permute(packed);
         for lane in 0..width {
             let mut native: Vec<S::F> = x.iter().map(|&v| v + S::F::from_usize(lane)).collect();
-            S::permute(&mut native);
+            S::proof_permute(&mut native);
             let got: Vec<S::F> = out.iter().map(|p| p.as_slice()[lane]).collect();
             assert_eq!(got, native, "{} lane {lane}", S::NAME);
         }

@@ -17,7 +17,7 @@ fn random_elems<S: Suite>(rng: &mut SmallRng, n: usize) -> Vec<S::F> {
 }
 
 fn permuted<S: Suite>(mut x: Vec<S::F>) -> Vec<S::F> {
-    S::permute(&mut x);
+    S::proof_permute(&mut x);
     x
 }
 
@@ -175,7 +175,7 @@ fn transcript_pow_state<S: Suite>() {
         for w in random_elems::<S>(&mut rng, 8) {
             let mut x = state.clone();
             x[lane] = w;
-            S::permute(&mut x);
+            S::proof_permute(&mut x);
             let mut check = t.clone();
             check.observe(w);
             assert_eq!(check.sample(), x[d], "{} queued {queued}", S::NAME);

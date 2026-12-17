@@ -6,7 +6,7 @@
 //!   lane `W − 1 = 1`; Jive_2 nodes on `l ‖ r ‖ 1 ‖ 0^{W−2D−1}`).
 //! - [`ProofChallenger`]: the Fiat–Shamir duplex of spec §1.5 (capacity
 //!   `[0, tag(PROOF_TRANSCRIPT_V1)]`, lane `W − 1 = 1`, overwrite
-//!   absorption, proof of work through its own permutation, `g = 0`
+//!   absorption, proof of work through its proof permutation, `g = 0`
 //!   accepting only the witness `0`), built with the transcript binding of
 //!   spec §2.6 O6 pre-absorbed.
 //! - [`ProofHashTypes`]: these types pinned per suite (the design's sizes,
@@ -52,7 +52,7 @@ pub use zk::{
 
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 
-/// The proof-hash types of a suite, with the suite's own permutation and
+/// The proof-hash types of a suite, with the suite's proof permutation and
 /// the design's sizes: width `W = S::WIDTH`, digest and capacity
 /// `D = S::DIGEST_LEN`.
 pub trait ProofHashTypes: Suite {

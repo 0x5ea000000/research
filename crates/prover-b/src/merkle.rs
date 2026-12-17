@@ -2,7 +2,7 @@
 //! §12.3), over the proof hash of §1.5: leaves are the proof-leaf sponge
 //! (capacity `[len, tag(PROOF_LEAF_V1)]`), nodes the proof compression
 //! (Jive_2 with lane `2D` set to `1`). The prover hashes leaves and nodes on
-//! the field's packing ([`Suite::permute_packed`]), in parallel with the
+//! the field's packing ([`Suite::proof_permute_packed`]), in parallel with the
 //! `parallel` feature; the result equals the scalar references
 //! `pq_primitives::{proof_leaf_hash, proof_compress}` bit for bit, whatever
 //! the thread count. The verifier uses the references themselves.
@@ -105,7 +105,7 @@ fn leaf_hash_packed<S: Suite>(buf: &[S::F], len: usize, tag: &[S::F], out: &mut 
     }
     if len == 0 {
         state[w - 1] = Packed::<S>::ONE;
-        S::permute_packed(&mut state);
+        S::proof_permute_packed(&mut state);
     }
     let rate = proof_rate::<S>();
     for start in (0..len).step_by(rate) {
@@ -118,7 +118,7 @@ fn leaf_hash_packed<S: Suite>(buf: &[S::F], len: usize, tag: &[S::F], out: &mut 
             };
         }
         state[w - 1] = Packed::<S>::ONE;
-        S::permute_packed(&mut state);
+        S::proof_permute_packed(&mut state);
     }
     for l in 0..lanes {
         for i in 0..d {
@@ -139,7 +139,7 @@ fn compress_packed<S: Suite>(prev: &[S::F], out: &mut [S::F]) {
     }
     x[2 * d] = Packed::<S>::ONE;
     let mut y = x.clone();
-    S::permute_packed(&mut y);
+    S::proof_permute_packed(&mut y);
     for i in 0..d {
         let o = x[i] + y[i] + x[d + i] + y[d + i];
         for l in 0..lanes {

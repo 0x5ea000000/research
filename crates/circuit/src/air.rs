@@ -632,7 +632,7 @@ mod tests {
             at += 1;
         }
         let mut constants = Vec::new();
-        if S::NAME == "kb-rpo" {
+        if S::STATEMENT_NAME == "kb-rpo" {
             // c_fin, then round 0's forward and inverse constants.
             constants.extend_from_slice(S::concluding_constants().expect("c_fin"));
             constants.extend_from_slice(S::round_constants(0));

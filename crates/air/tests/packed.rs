@@ -3,8 +3,8 @@
 //!
 //! - `packed_equals_scalar`: on every packing this build has (width 1, the
 //!   field's own packing, and generic arrays, which take the lane-by-lane
-//!   path), every lane of the result is the native permutation of that lane;
-//!   `Suite::permute_packed` likewise;
+//!   path), every lane of the result is the native proof permutation of
+//!   that lane; `Suite::permute_packed` likewise against `Suite::permute`;
 //! - `packing_width_matches_target`: the field's packing is the SIMD one of
 //!   the target features (`pq_air::costs::target_packing_widths`): AVX2 /
 //!   AVX-512 with `RUSTFLAGS="-C target-cpu=native"` on x86_64, width 1
@@ -29,7 +29,7 @@ fn random<S: Suite>(rng: &mut SmallRng) -> S::F {
     S::F::from_u64(rng.random::<u64>() % S::F::ORDER_U64)
 }
 
-/// `SuitePermutation<S>` on `P`: lane `k` of the output is `S::permute` of
+/// `SuitePermutation<S>` on `P`: lane `k` of the output is `S::proof_permute` of
 /// lane `k` of the input, on random states and on the all-zero state.
 fn check_packing<S: Suite, P: PackedValue<Value = S::F>, const W: usize>(seed: u64) {
     let mut rng = SmallRng::seed_from_u64(seed);
@@ -48,7 +48,7 @@ fn check_packing<S: Suite, P: PackedValue<Value = S::F>, const W: usize>(seed: u
         let y = perm.permute(x);
         for (k, lane) in lanes.iter().enumerate() {
             let mut native = lane.to_vec();
-            S::permute(&mut native);
+            S::proof_permute(&mut native);
             let got: Vec<S::F> = y.iter().map(|p| p.as_slice()[k]).collect();
             assert_eq!(got, native, "{} width {} lane {k}", S::NAME, P::WIDTH);
         }

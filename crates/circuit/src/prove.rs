@@ -15,7 +15,7 @@
 //!
 //! # Configurations
 //!
-//! - [`suite_config`]: the suite's own permutation as the proof hash
+//! - [`suite_config`]: the suite's proof permutation as the proof hash
 //!   (`pq_air::config::ProofHashSuite`), non-ZK.
 //! - [`test_config`] (feature `test-config`): the Keccak test configuration
 //!   of `pq_air::config`, non-ZK; tests only (Keccak is not a permitted
@@ -98,7 +98,7 @@ pub enum VerifyError {
     Rejected(String),
 }
 
-/// The configuration of `S` hashing with its own permutation: non-ZK.
+/// The configuration of `S` hashing with its proof permutation: non-ZK.
 pub fn suite_config<S: ProofHashSuite>() -> S::Config {
     S::proof_config()
 }
