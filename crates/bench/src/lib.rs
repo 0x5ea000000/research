@@ -27,6 +27,9 @@
 //!   and its document's tables, next to A's and B-FRI's.
 //! - [`rows_whir`], [`report_whir`]: WHIR's own sweeps and calibration rows,
 //!   and its document's tables, next to A's, B-FRI's and B-STIR's.
+//! - [`report_mixed`]: the tables of a CSV of the mixed suites: the
+//!   comparators restricted to its suites, and each mixed suite next to its
+//!   two parents on the same prover.
 //! - [`table`]: the resumable CSV.
 //! - [`repin`]: a CSV re-pinned on the current calculator (`--repin`).
 //! - [`report`]: the document's Markdown tables, from the CSV.
@@ -49,6 +52,7 @@ pub mod progress;
 pub mod repin;
 pub mod report;
 pub mod report_b;
+pub mod report_mixed;
 pub mod report_stir;
 pub mod report_whir;
 pub mod rows;

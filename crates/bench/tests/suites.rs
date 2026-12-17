@@ -13,6 +13,9 @@
 //! - The wallet pass measures only the selected suites' rows of its CSV.
 //! - The reports' per-cell tables read the suites a CSV holds: the four
 //!   suites' eight for the committed CSVs, the mixed suites' for theirs.
+//! - `--markdown` on a CSV of the mixed suites restricts every comparator
+//!   to its suites, reads them from the other provers' CSVs (`--peers`), and
+//!   adds each mixed suite next to its parents from the committed CSV.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -526,6 +529,49 @@ fn wallet_pass_takes_the_selected_suites() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The rows of the RPO suites of `records` renamed to their mixed suites
+/// (suite and key; every other column kept): a CSV of the mixed suites whose
+/// rows are their RPO parents' at the same parameters.
+fn renamed_mixed(records: &[Record]) -> Vec<Record> {
+    records
+        .iter()
+        .filter_map(|r| {
+            let se = SuiteExt::from_names(&r.get("suite"), &r.get("ext"))?;
+            let m = SuiteExt::MIXED.into_iter().find(|m| m.statement() == se)?;
+            let mut r = r.clone();
+            r.set("suite", m.suite());
+            let spec = Spec::from_key(&r.get("key")).expect("a row key");
+            r.set(
+                "key",
+                Spec {
+                    suite_ext: m,
+                    ..spec
+                }
+                .key(),
+            );
+            Some(r)
+        })
+        .collect()
+}
+
+/// The data rows of a Markdown table: its cells, trimmed.
+fn md_rows(table: &str) -> Vec<Vec<String>> {
+    table
+        .lines()
+        .skip(2)
+        .map(|l| {
+            l.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// The four suites' names as a table prints them before an extension.
+const PARENT_CELLS: [&str; 4] = ["gl-p2 ", "gl-rpo ", "kb-p2 ", "kb-rpo "];
+
 fn committed(stem: &str) -> Vec<Record> {
     table::read(&root().join(format!("docs/benchmarks/{stem}.csv"))).expect("a committed CSV")
 }
@@ -550,17 +596,7 @@ fn reports_read_the_suites_of_their_csv() {
         assert_eq!(suites_of(&committed(stem)), eight, "{stem}");
     }
     // A mixed CSV: B-FRI's records renamed to the mixed suites.
-    let fri = committed(rows_b::CSV_STEM);
-    let mixed: Vec<Record> = fri
-        .iter()
-        .filter_map(|r| {
-            let se = SuiteExt::from_names(&r.get("suite"), &r.get("ext"))?;
-            let m = SuiteExt::MIXED.into_iter().find(|m| m.statement() == se)?;
-            let mut r = r.clone();
-            r.set("suite", m.suite());
-            Some(r)
-        })
-        .collect();
+    let mixed = renamed_mixed(&committed(rows_b::CSV_STEM));
     let four: Vec<(&str, &str)> = SuiteExt::MIXED
         .iter()
         .map(|s| (s.suite(), s.ext_name()))
@@ -575,4 +611,240 @@ fn reports_read_the_suites_of_their_csv() {
     }
     // 2 statements × 4 suites and extensions × 3 regimes, header and rule.
     assert_eq!(table.lines().count(), 2 + 2 * 4 * 3);
+}
+
+/// `--markdown` on a mixed CSV compares it only with rows of its own suites:
+/// the comparators restricted to them hold no row of the four suites, so
+/// no headline or per-cell table pairs a mixed row with a parent's (which
+/// the committed comparators, unrestricted, do).
+#[test]
+fn mixed_comparators_hold_the_csv_suites_only() {
+    use pq_bench::report_mixed::{is_mixed, of_suites};
+    let a = committed(pq_bench::fast_report::CSV_STEM);
+    let fri = committed(rows_b::CSV_STEM);
+    let stir = committed(pq_bench::rows_stir::STIR_CSV_STEM);
+    let whir = committed(pq_bench::rows_whir::WHIR_CSV_STEM);
+    for four in [&a, &fri, &stir, &whir] {
+        assert!(!is_mixed(four));
+    }
+    let (ma, mfri, mstir, mwhir) = (
+        renamed_mixed(&a),
+        renamed_mixed(&fri),
+        renamed_mixed(&stir),
+        renamed_mixed(&whir),
+    );
+    assert!(is_mixed(&mfri) && is_mixed(&mwhir));
+    // The committed comparators hold none of the mixed suites' rows; the
+    // mixed ones keep every row.
+    assert!(of_suites(&a, &mfri).is_empty());
+    assert_eq!(of_suites(&ma, &mfri).len(), ma.len());
+    // Only KB⁵ rows: a comparator keeps KB⁵ rows only.
+    let kb5: Vec<Record> = mfri
+        .iter()
+        .filter(|r| r.get("ext") == "KB5")
+        .cloned()
+        .collect();
+    let kept = of_suites(&ma, &kb5);
+    assert!(!kept.is_empty());
+    assert!(
+        kept.iter()
+            .all(|r| r.get("suite") == "kb-rpo-p2" && r.get("ext") == "KB5")
+    );
+    let restricted = |c: &[Record]| of_suites(c, &mwhir);
+    let tables = [
+        pq_bench::report_b::headline(&mfri, &of_suites(&ma, &mfri)),
+        pq_bench::report_b::per_cell(&mfri, &of_suites(&ma, &mfri)),
+        pq_bench::report_whir::headline(
+            &mwhir,
+            &restricted(&mstir),
+            &restricted(&mfri),
+            &restricted(&ma),
+        ),
+        pq_bench::report_whir::per_cell(
+            &mwhir,
+            &restricted(&mstir),
+            &restricted(&mfri),
+            &restricted(&ma),
+        ),
+    ];
+    for table in &tables {
+        assert!(table.contains("rpo-p2 "), "{table}");
+        for parent in PARENT_CELLS {
+            assert!(!table.contains(parent), "{parent}: {table}");
+        }
+    }
+    // The comparator columns are filled, not all "—".
+    let rows = md_rows(&tables[1]);
+    assert!(rows.iter().any(|r| r[6] != "—"), "{}", tables[1]);
+    // Unrestricted, the committed comparator pairs mixed rows with the
+    // four suites' rows.
+    let unrestricted = pq_bench::report_b::headline(&mfri, &a);
+    assert!(PARENT_CELLS.iter().any(|p| unrestricted.contains(p)));
+}
+
+/// The parents section: per row of a mixed CSV, the same prover's rows of
+/// its two parents at the same parameters, and per statement, regime and
+/// mixed suite the smallest proof of each within the budget. On a mixed CSV
+/// that is its RPO parent's rows renamed, the mixed and RPO cells agree
+/// everywhere, and the Poseidon2 parent's are the committed rows of the
+/// same key with the suite replaced.
+#[test]
+fn parents_section_reads_the_parents_rows() {
+    use pq_bench::report::group;
+    use pq_bench::report_mixed::{parents, same_parameters, within_budget};
+    let a = committed(pq_bench::fast_report::CSV_STEM);
+    let mixed = renamed_mixed(&a);
+    let measured: Vec<&Record> = mixed
+        .iter()
+        .filter(|r| !r.get("bytes_mean").is_empty())
+        .collect();
+    assert!(!measured.is_empty());
+    // Same parameters: one row per measured mixed row, in CSV order.
+    let same = same_parameters(&mixed, &a);
+    let rows = md_rows(&same);
+    assert_eq!(rows.len(), measured.len());
+    let mut p2_differs = false;
+    for (row, r) in rows.iter().zip(&measured) {
+        assert_eq!(row[0], r.get("section"));
+        assert_eq!(row[4], r.get("params"));
+        let bytes: Vec<&str> = row[5].split(" / ").collect();
+        assert_eq!(bytes.len(), 3, "{row:?}");
+        assert_eq!(bytes[0], bytes[1], "{row:?}");
+        assert_eq!(bytes[0], group(r.num("bytes_mean").expect("bytes")));
+        // The Poseidon2 parent: the committed row of the key whose suite
+        // field is the parent's.
+        let p2 = if r.get("suite") == "kb-rpo-p2" {
+            "kb-p2"
+        } else {
+            "gl-p2"
+        };
+        let key: Vec<String> = r
+            .get("key")
+            .split('|')
+            .map(|f| {
+                if f == r.get("suite") {
+                    p2.to_string()
+                } else {
+                    f.to_string()
+                }
+            })
+            .collect();
+        let key = key.join("|");
+        let expected = match a.iter().find(|c| c.get("key") == key) {
+            Some(c) if !c.get("bytes_mean").is_empty() => {
+                group(c.num("bytes_mean").expect("bytes"))
+            }
+            Some(c) => c.get("status"),
+            None => "—".to_string(),
+        };
+        assert_eq!(bytes[2], expected, "{row:?}");
+        p2_differs |= bytes[2] != bytes[0];
+        for speed in [&row[9], &row[10]] {
+            assert!(speed == "1.00" || speed == "—", "{row:?}");
+        }
+    }
+    assert!(p2_differs, "the Poseidon2 parent's rows are read");
+    // Within the budget: 2 statements × 2 mixed suites × 3 regimes.
+    let within = within_budget(&mixed, &a);
+    let rows = md_rows(&within);
+    assert_eq!(rows.len(), 12);
+    for row in &rows {
+        assert!(
+            row[2].starts_with("gl-rpo-p2") || row[2].starts_with("kb-rpo-p2"),
+            "{row:?}"
+        );
+        assert!(
+            row[5].starts_with("gl-rpo") || row[5].starts_with("kb-rpo"),
+            "{row:?}"
+        );
+        assert!(
+            row[8].starts_with("gl-p2") || row[8].starts_with("kb-p2"),
+            "{row:?}"
+        );
+        assert!(row[11] == "1.00" || row[11] == "—", "{row:?}");
+    }
+    assert!(rows.iter().any(|r| r[12] != "—"), "{within}");
+    let section = parents(&mixed, &a);
+    assert!(section.starts_with("## Against the parent suites\n"));
+    assert!(section.contains(&within) && section.contains(&same));
+}
+
+/// The binary's `--markdown` on mixed CSVs: B-FRI's needs prover A's CSV of
+/// the same suites (`--peers a=<stem>`) and prints no row of the four
+/// suites before its parents section; prover A's needs none; a missing,
+/// unknown or absent peer, and `--peers` on a CSV of the four suites, exit
+/// with status 2 before anything is printed.
+#[test]
+fn mixed_markdown_reads_its_peers() {
+    let dir = scratch("markdown");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    table::write(
+        &dir.join("mixed-a.csv"),
+        &renamed_mixed(&committed(pq_bench::fast_report::CSV_STEM)),
+    )
+    .expect("write the CSV");
+    table::write(
+        &dir.join("mixed-fri.csv"),
+        &renamed_mixed(&committed(rows_b::CSV_STEM)),
+    )
+    .expect("write the CSV");
+    let fri = [
+        "--prover",
+        "b-fri",
+        "--markdown",
+        "--csv",
+        "mixed-fri",
+        "--out",
+        dir_str,
+    ];
+    let run = |extra: &[&str]| {
+        let mut args = fri.to_vec();
+        args.extend(extra);
+        matrix(&args).output().expect("run the matrix binary")
+    };
+    let out = run(&["--peers", "a=mixed-a"]);
+    assert!(out.status.success(), "{out:?}");
+    let (stdout, _) = text(&out);
+    let (tables, parents) = stdout
+        .split_once("## Against the parent suites")
+        .expect("the parents section");
+    assert!(tables.starts_with("Every comparator restricted to this CSV's suites"));
+    assert!(tables.contains("## Headline: prover B against prover A"));
+    for parent in PARENT_CELLS {
+        assert!(!tables.contains(parent), "{parent}");
+    }
+    assert!(parents.contains("### Same parameters"));
+    for (extra, error) in [
+        (&[][..], "--peers needs a=<stem>"),
+        (&["--peers", "a=absent"][..], "absent.csv does not exist"),
+        (
+            &["--peers", "a=mixed-a,b-stir=mixed-a"][..],
+            "b-stir is not a comparator",
+        ),
+        (&["--peers", "a"][..], "is not <prover>=<stem>"),
+        (&["--peers", "c=mixed-a"][..], "unknown prover"),
+    ] {
+        let out = run(extra);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        let (stdout, stderr) = text(&out);
+        assert!(stderr.contains(error), "{extra:?}: {stderr}");
+        assert!(stdout.is_empty(), "{extra:?}");
+    }
+    // Prover A's: the wallet table and the parents section.
+    let out = matrix(&["--markdown", "--csv", "mixed-a", "--out", dir_str])
+        .output()
+        .expect("run the matrix binary");
+    assert!(out.status.success(), "{out:?}");
+    let (stdout, _) = text(&out);
+    assert!(stdout.starts_with("## Wallet budget"));
+    assert!(stdout.contains("## Against the parent suites"));
+    // `--peers` on a CSV of the four suites (B-FRI's committed CSV).
+    let out = matrix(&["--prover", "b-fri", "--markdown", "--peers", "a=mixed-a"])
+        .output()
+        .expect("run the matrix binary");
+    assert_eq!(out.status.code(), Some(2));
+    let (stdout, stderr) = text(&out);
+    assert!(stderr.contains("holds no mixed suite's row"), "{stderr}");
+    assert!(stdout.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
 }

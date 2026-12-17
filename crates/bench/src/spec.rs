@@ -291,6 +291,28 @@ impl SuiteExt {
         }
     }
 
+    /// A mixed suite's parents over the same extension: its statement suite
+    /// (the RPO suite of its field, [`Self::statement`]) and the Poseidon2
+    /// suite of its field, whose permutation hashes its proofs (`gl-rpo-p2`:
+    /// `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`). `None` for
+    /// the four suites of [`Self::ALL`].
+    pub const fn parents(self) -> Option<[Self; 2]> {
+        match self {
+            Self::GlRpoP2Gl3 => Some([Self::GlRpoGl3, Self::GlP2Gl3]),
+            Self::GlRpoP2Gl5 => Some([Self::GlRpoGl5, Self::GlP2Gl5]),
+            Self::KbRpoP2Kb5 => Some([Self::KbRpoKb5, Self::KbP2Kb5]),
+            Self::KbRpoP2Kb8 => Some([Self::KbRpoKb8, Self::KbP2Kb8]),
+            Self::GlP2Gl3
+            | Self::GlP2Gl5
+            | Self::GlRpoGl3
+            | Self::GlRpoGl5
+            | Self::KbP2Kb5
+            | Self::KbP2Kb8
+            | Self::KbRpoKb5
+            | Self::KbRpoKb8 => None,
+        }
+    }
+
     /// The challenge extension.
     pub const fn ext(self) -> Extension {
         match self {

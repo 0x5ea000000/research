@@ -20,7 +20,8 @@
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     --repin <csv> [--dry-run]
 //! cargo run --release -p pq-bench --bin matrix -- [--prover a|b-fri|b-stir|b-whir] --markdown [--csv <stem>] \
-//!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks]
+//!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks] \
+//!     [--peers a=<stem>,b-fri=<stem>,b-stir=<stem>]
 //! ```
 //!
 //! - Every proven row is measured with each bulk generator of prover A
@@ -167,6 +168,24 @@
 //!   suites' rows of its CSV only, every row without `--suites`; `--repin`
 //!   refuses it (status 2); `--keys` ignores it (the keys name their
 //!   suites).
+//! - `--markdown` on a CSV that holds rows of a mixed suite
+//!   (`pq_bench::report_mixed`) prints the prover's tables with every
+//!   comparator (prover A's for B-FRI; A's and B-FRI's for B-STIR; A's,
+//!   B-FRI's and B-STIR's for B-WHIR) restricted to the CSV's suites and
+//!   extensions, and read from the other provers' CSVs of those suites that
+//!   `--peers <prover>=<stem>,…` names (in `--out`), not from the committed
+//!   CSVs of the four suites; a comparator `--peers` does not name, or a
+//!   stem whose CSV does not exist, exits with status 2 before anything is
+//!   printed, as does `--peers` on a CSV of the four suites. The first-fold
+//!   tables are sized on `--suites`, by default the CSV's suites. It then
+//!   adds each mixed suite next to its parents (`gl-rpo-p2`: `gl-rpo` and
+//!   `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`) on the same prover, from
+//!   the prover's committed CSV: per statement, regime and mixed suite the
+//!   smallest proof within the wallet budget of each, and per row of the
+//!   CSV the parents' rows at the same parameters (bytes, four- and
+//!   16-thread prove times, one-thread verification). Prover A's tables
+//!   of a mixed CSV are its wallet table and that section. A CSV of the four
+//!   suites prints as before.
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -234,6 +253,9 @@ struct Args {
     /// `--stir-recheck`: a re-measurement of some of B-STIR's rows (B-WHIR's
     /// `--markdown`).
     stir_recheck: Option<PathBuf>,
+    /// `--peers <prover>=<stem>,…`: the comparators' CSVs (in `--out`) of
+    /// `--markdown` on a CSV of the mixed suites.
+    peers: Vec<(Prover, String)>,
     child: Option<String>,
     rng: BulkRng,
     pin: Option<Vec<usize>>,
@@ -267,6 +289,7 @@ fn args() -> Args {
         before: None,
         fri_recheck: None,
         stir_recheck: None,
+        peers: Vec::new(),
         child: None,
         rng: BulkRng::CounterPoseidon2,
         pin: None,
@@ -334,6 +357,13 @@ fn args() -> Args {
             "--before" => a.before = Some(PathBuf::from(value())),
             "--fri-recheck" => a.fri_recheck = Some(PathBuf::from(value())),
             "--stir-recheck" => a.stir_recheck = Some(PathBuf::from(value())),
+            "--peers" => match parse_peers(&value()) {
+                Ok(peers) => a.peers = peers,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+            },
             "--child" => a.child = Some(value()),
             "--rng" => {
                 let v = value();
@@ -348,7 +378,7 @@ fn args() -> Args {
                 "unknown flag {flag} (--prover, --out, --csv, --query-pow, --max-grinding, --reps, \
                  --sections, --suites, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
                  --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, \
-                 --fri-recheck, --stir-recheck, --repin, --progress)"
+                 --fri-recheck, --stir-recheck, --peers, --repin, --progress)"
             ),
         }
     }
@@ -1146,13 +1176,20 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
 /// `--csv 2026-12-09-prover-a-matrix`, B-FRI's, B-STIR's and B-WHIR's with
 /// their `--prover`.
 fn markdown(a: &Args) {
-    let committed = |stem: &str| {
-        table::read(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("../../docs/benchmarks/{stem}.csv")),
-        )
-        .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
-    };
+    if a.csv != MATRIX_STEM {
+        let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
+        if pq_bench::report_mixed::is_mixed(&records) {
+            markdown_mixed(a, &records);
+            return;
+        }
+    }
+    if !a.peers.is_empty() {
+        eprintln!(
+            "error: --peers: {} holds no mixed suite's row; its comparators are the committed CSVs",
+            a.csv
+        );
+        std::process::exit(2);
+    }
     if a.prover == Prover::BWhir {
         let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
         // Prover A's, B-FRI's and B-STIR's committed CSVs, whatever `--out`
@@ -1239,6 +1276,159 @@ fn markdown(a: &Args) {
             fast_report::before_after(&before, &records, &Instances::build())
         );
     }
+}
+
+/// A committed CSV (in `docs/benchmarks`, whatever `--out` is).
+fn committed(stem: &str) -> Vec<Record> {
+    table::read(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../docs/benchmarks/{stem}.csv")),
+    )
+    .unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
+}
+
+/// `--peers <prover>=<stem>,…` (`a=…`, `b-fri=…`, `b-stir=…`): each prover
+/// once, each stem non-empty.
+fn parse_peers(list: &str) -> Result<Vec<(Prover, String)>, String> {
+    let mut peers: Vec<(Prover, String)> = Vec::new();
+    for item in list.split(',') {
+        let Some((name, stem)) = item.split_once('=') else {
+            return Err(format!("--peers: {item:?} is not <prover>=<stem>"));
+        };
+        let Some(prover) = Prover::from_name(name.trim()) else {
+            return Err(format!(
+                "--peers: unknown prover {name:?} (valid: a, b-fri, b-stir)"
+            ));
+        };
+        let stem = stem.trim();
+        if stem.is_empty() || peers.iter().any(|(p, _)| *p == prover) {
+            return Err(format!("--peers: {item:?}: one non-empty stem per prover"));
+        }
+        peers.push((prover, stem.to_string()));
+    }
+    Ok(peers)
+}
+
+/// `--markdown` on a CSV of the mixed suites (module documentation): the
+/// prover's tables with every comparator restricted to the CSV's suites
+/// and extensions and read from the CSVs `--peers` names, then each mixed
+/// suite next to its parents (`pq_bench::report_mixed::parents`) from the
+/// prover's committed CSV. A missing or unknown peer exits with status 2
+/// before anything is printed.
+fn markdown_mixed(a: &Args, records: &[Record]) {
+    use pq_bench::report_mixed::{of_suites, parents, suite_exts};
+    let needed: &[Prover] = match a.prover {
+        Prover::A => &[],
+        Prover::BFri => &[Prover::A],
+        Prover::BStir => &[Prover::A, Prover::BFri],
+        Prover::BWhir => &[Prover::A, Prover::BFri, Prover::BStir],
+    };
+    let own = match a.prover {
+        Prover::A => FAST_STEM,
+        Prover::BFri => rows_b::CSV_STEM,
+        Prover::BStir => rows_stir::STIR_CSV_STEM,
+        Prover::BWhir => rows_whir::WHIR_CSV_STEM,
+    };
+    if let Some((p, _)) = a.peers.iter().find(|(p, _)| !needed.contains(p)) {
+        eprintln!(
+            "error: --peers: {} is not a comparator of {}'s tables",
+            p.name(),
+            a.prover.name()
+        );
+        std::process::exit(2);
+    }
+    // Each comparator from its peer CSV, restricted to this CSV's suites.
+    let peer = |p: Prover| -> Vec<Record> {
+        if !needed.contains(&p) {
+            return Vec::new();
+        }
+        let Some((_, stem)) = a.peers.iter().find(|(q, _)| *q == p) else {
+            eprintln!(
+                "error: --markdown: {} holds rows of a mixed suite: --peers needs {}=<stem>, {}'s CSV of the same suites (in --out)",
+                a.csv,
+                p.name(),
+                p.name()
+            );
+            std::process::exit(2);
+        };
+        let path = a.out.join(format!("{stem}.csv"));
+        if !path.exists() {
+            eprintln!("error: --peers: {} does not exist", path.display());
+            std::process::exit(2);
+        }
+        let rows = table::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        of_suites(&rows, records)
+    };
+    let a_rows = peer(Prover::A);
+    let fri_rows = peer(Prover::BFri);
+    let stir_rows = peer(Prover::BStir);
+    let held = suite_exts(records);
+    let suites = a.suites.clone().unwrap_or_else(|| held.clone());
+    if !needed.is_empty() {
+        println!(
+            "Every comparator restricted to this CSV's suites and extensions ({}), from {}.\n",
+            held.iter()
+                .map(|s| format!(
+                    "{} {}",
+                    s.suite(),
+                    pq_bench::report::ext_label(s.ext_name())
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            a.peers
+                .iter()
+                .map(|(p, stem)| format!("{}: `{stem}.csv`", p.name()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    match a.prover {
+        Prover::A => {
+            println!("## Wallet budget: the smallest proof that proves in time\n");
+            print!("{}", fast_report::wallet_table(records));
+        }
+        Prover::BFri => print!("{}", pq_bench::report_b::markdown(records, &a_rows)),
+        Prover::BStir => {
+            let recheck = a
+                .fri_recheck
+                .as_ref()
+                .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
+            let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build(), &suites);
+            print!(
+                "{}",
+                pq_bench::report_stir::markdown_with(
+                    records,
+                    &a_rows,
+                    &fri_rows,
+                    recheck.as_deref(),
+                    Some((&shape, &extended)),
+                )
+            );
+        }
+        Prover::BWhir => {
+            let read = |p: &Option<PathBuf>, what: &str| {
+                p.as_ref()
+                    .map(|p| table::read(p).unwrap_or_else(|e| panic!("read the {what}: {e}")))
+            };
+            let fri_recheck = read(&a.fri_recheck, "B-FRI re-measurement");
+            let stir_recheck = read(&a.stir_recheck, "B-STIR re-measurement");
+            let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build(), &suites);
+            print!(
+                "{}",
+                pq_bench::report_whir::markdown_with(
+                    records,
+                    &a_rows,
+                    &fri_rows,
+                    &stir_rows,
+                    fri_recheck.as_deref(),
+                    stir_recheck.as_deref(),
+                    Some((&shape, &extended)),
+                )
+            );
+        }
+    }
+    println!();
+    print!("{}", parents(records, &committed(own)));
 }
 
 /// The AIR-version-1 document's tables (module documentation).
