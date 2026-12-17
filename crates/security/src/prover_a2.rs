@@ -213,6 +213,8 @@ pub enum Refusal {
     },
     /// `log_blowup = 0`.
     Blowup,
+    /// `num_queries = 0`.
+    NoQueries,
     /// A grinding site above the field's proof-of-work cap.
     Grinding {
         /// The site.
@@ -288,6 +290,7 @@ impl core::fmt::Display for Refusal {
                 ext.field, ext.degree
             ),
             Self::Blowup => write!(f, "log_blowup must be at least 1 (|K| > T)"),
+            Self::NoQueries => write!(f, "num_queries must be at least 1"),
             Self::Grinding { site, bits, cap } => {
                 write!(f, "{site} grinding of {bits} bits exceeds the cap of {cap}")
             }
@@ -431,7 +434,7 @@ fn ceil_log2(x: usize) -> usize {
 
 /// The sizes `params` derives for `shape`, with the refusals of spec §13.6
 /// in its order: a configuration value not below `p`; the extension; the
-/// blowup; the grinding cap; the fold arity and the final length; `|K|` and
+/// blowup; no query; the grinding cap; the fold arity and the final length; `|K|` and
 /// the quotient domain within the two-adicity; KoalaBear's 24-bit query
 /// indices; the leakage budget; the salt rule; LogUp's multiplicities.
 ///
@@ -460,6 +463,9 @@ pub fn dims_for(shape: &A2Shape, params: &A2Params) -> Result<A2Dims, Refusal> {
     }
     if params.log_blowup == 0 {
         return Err(Refusal::Blowup);
+    }
+    if params.num_queries == 0 {
+        return Err(Refusal::NoQueries);
     }
     let cap = field.max_pow_bits();
     let g = &params.grinding;

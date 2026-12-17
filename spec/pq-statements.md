@@ -4147,10 +4147,10 @@ term of §13.5; the six bulk generators are the computational terms of §1.5.
 
 At configuration time, before any commitment, in this order: a value of the
 configuration list (§13.2) not below `p`; an extension other than GL³, GL⁵ (Goldilocks),
-KB⁵, KB⁸ (KoalaBear); `log_blowup = 0`; a grinding site whose bits `g` give `⌊(p −
-1)/2^g⌋ + 1 < 89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6); `log_arity = 0`
-or `log_arity > log2 T`, and `log_final_len ≥ log2 T` (at least one fold); `|K|` or the
-quotient domain beyond the two-adicity of `F`; on KoalaBear `log2 |K| > 24` (query
-indices, §1.5); the leakage budget; the salt rule; the LogUp multiplicities `|H|·Σ_i w_i
-≥ p` (§12.6). The calculator (`pq-security`) refuses exactly the configurations A2
-refuses.
+KB⁵, KB⁸ (KoalaBear); `log_blowup = 0`; `num_queries = 0`; a grinding site whose bits
+`g` give `⌊(p − 1)/2^g⌋ + 1 < 89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6);
+`log_arity = 0` or `log_arity > log2 T`, and `log_final_len ≥ log2 T` (at least one
+fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear `log2 |K|
+> 24` (query indices, §1.5); the leakage budget; the salt rule; the LogUp multiplicities
+`|H|·Σ_i w_i ≥ p` (§12.6). The calculator (`pq-security`) refuses exactly the
+configurations A2 refuses.

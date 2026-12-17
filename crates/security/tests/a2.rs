@@ -163,8 +163,8 @@ fn a2_refuses_salt_rule_and_budget() {
     assert_eq!(d.private_leaves, leaves);
 
     // The order of §13.6: a value not below p before the extension, the
-    // extension before the blowup, the blowup before the grinding, the
-    // grinding before the fold arity.
+    // extension before the blowup, the blowup before no query, no query
+    // before the grinding, the grinding before the fold arity.
     let mut bad = params(Extension::KB4, 0, 1);
     bad.grinding.query = 25;
     bad.log_arity = 0;
@@ -181,6 +181,9 @@ fn a2_refuses_salt_rule_and_budget() {
     bad.ext = Extension::KB5;
     assert_eq!(prover_a2::dims_for(&shape, &bad), Err(Refusal::Blowup));
     bad.log_blowup = 2;
+    bad.num_queries = 0;
+    assert_eq!(prover_a2::dims_for(&shape, &bad), Err(Refusal::NoQueries));
+    bad.num_queries = 1;
     assert!(matches!(
         prover_a2::dims_for(&shape, &bad),
         Err(Refusal::Grinding {
