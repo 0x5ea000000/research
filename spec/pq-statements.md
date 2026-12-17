@@ -117,7 +117,7 @@ at these parameters, do give:
 
 - *Statistical attacks* are out of reach from the first round. `x^3` is 2-uniform, so
   an active S-box has differential probability at most `2/p = 2^-29.99` and (Weil
-  bound, eprint 2020/820 §3) linear correlation at most `2/√p`; the MDS matrix forces
+  bound, eprint 2020/820 §3.1) linear correlation at most `2/√p`; the MDS matrix forces
   at least `m + 1 = 25` active S-boxes per round (eprint 2019/426, Appendix H). One
   round bounds a differential trail by `2^-749.7` and a linear correlation by
   `2^-362.4`. The differential round count of eprint 2020/1143 §4.1 is `ℓ0 = 0.341`.
@@ -125,23 +125,29 @@ at these parameters, do give:
   samples of the larger ones, which is evidence and not a proof.
 - *The Gröbner-basis estimate* of eprint 2020/1143 §2.4 first exceeds `2^128` at 3
   rounds (`2^216.4`, against `2^119.6` at 2); at 8 rounds it is `2^696.2`.
-- *Degree-based arguments give no round-dependent margin over a 31-bit field.* The
-  inverse S-box has degree `1420470955`, so the univariate degree saturates at `p − 1`
-  after the first half-round and interpolation costs `O(p)` thereafter at any round
-  count. The margin rests on the multivariate algebraic bounds only; the same holds
-  for RPO-M31 (eprint 2024/1635).
-- *The published algebraic attacks on Rescue-type permutations do not reach this
-  instance.* The FreeLunch technique is excluded for RPO and Rescue-Prime by their
-  inversion in every branch (eprint 2024/347 §4.3); the resultant attacks (eprint
-  2024/886, 2025/259, 2026/1281) target width-3 instances over fields of 128 to 512
-  bits, whose deepest practical solution is 6 rounds (19 variables of the folded
-  system, against 193 at 8 rounds of `kb-rpo`). Modelling their cost by the ideal
-  degree of the folded system, `α^{m·N}`, that quantity is `2^114.1` at 3 rounds and
-  `2^304.3` at 8.
+- *Degree arguments give no security at this field size.* The inverse S-box gives
+  the univariate degree its maximum `p − 1` within the first round, at any field size
+  (the design intent of Rescue, eprint 2019/426). Over KoalaBear (`p ≈ 2^31`), as over
+  Goldilocks (`p ≈ 2^64`), that maximum is far below `2^128`, so degree arguments give
+  no security of their own, for `kb-rpo` as for `gl-rpo`; univariate interpolation is
+  no better than generic search. The margin rests on the multivariate algebraic
+  bounds.
+- *Published algebraic attacks on Rescue-type permutations.* Eprint 2024/347 §4.3
+  reports that the FreeLunch technique does not directly apply to RPO and
+  Rescue-Prime, which invert in every branch. The resultant attacks of eprint
+  2024/886, 2025/259 and 2026/1281 report results on width-3 Rescue instances over
+  large fields; the deepest practical solution they report is 6 rounds (19 variables
+  of the folded system, against 193 at 8 rounds of `kb-rpo`). Their complexities have
+  not been re-derived for a width-24 permutation over a 31-bit field. The Bézout
+  bound on the ideal degree of the folded system, `α^{m·N}`, is `2^114.1` at 3 rounds
+  and `2^304.3` at 8; it is an upper bound, so a cost estimate taken from it holds
+  only if the true ideal degree is close to it.
 - *The circulant MDS commutes with the cyclic rotation and the S-box layer is
   element-wise*, so for every divisor `d` of 24 the subspace of period-`d` states is
-  preserved by both layers; the round constants break it in every round, each `ARK`
-  vector having minimal rotation period 24.
+  preserved by both layers; as both S-boxes are odd, so is the subspace of
+  anti-periodic states (`v_{i+d} = −v_i`, `d ∈ {1, 2, 3, 4, 6, 12}`). The round
+  constants break all of them in every round: each `ARK` vector has minimal rotation
+  period 24 and lies in no anti-periodic subspace.
 
 None of this is specific cryptanalysis of `α = 3` over KoalaBear, and no external
 review of the instance has been published.
