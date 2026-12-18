@@ -1066,6 +1066,21 @@ fn markdown_refuses_flags_its_tables_do_not_use() {
             assert!(stdout.is_empty(), "{prover} {flag}");
         }
     }
+    // Prover A's document of the AIR of version 1 has no re-pin tables.
+    let out = matrix(&[
+        "--markdown",
+        "--csv",
+        "2026-12-09-prover-a-matrix",
+        "--before",
+        "any.csv",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let (stdout, stderr) = text(&out);
+    assert!(
+        stderr.contains("--before: not used by the tables of 2026-12-09-prover-a-matrix"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty());
 }
 
 /// A2 leaves the other provers' rows alone: B's instances and A's specs do

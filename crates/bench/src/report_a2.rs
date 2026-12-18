@@ -58,17 +58,6 @@ pub struct Peer {
     pub csv: Result<Csv, String>,
 }
 
-/// A prover's name in the tables.
-pub(crate) fn label(prover: Prover) -> &'static str {
-    match prover {
-        Prover::A => "prover A",
-        Prover::A2 => "A2",
-        Prover::BFri => "B-FRI",
-        Prover::BStir => "B-STIR",
-        Prover::BWhir => "B-WHIR",
-    }
-}
-
 /// A record of `prover` in words.
 fn describe(prover: Prover, r: &Record) -> String {
     match prover {
@@ -183,7 +172,7 @@ struct Side<'a> {
 
 impl Side<'_> {
     fn name(&self) -> &'static str {
-        label(self.prover)
+        self.prover.label()
     }
 
     /// Whether `r` is a row of the frontier pass alone.
@@ -400,7 +389,7 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
     };
     format!(
         "- **Search, {}.** Shape sweep, {SHAPE_SWEEP_BLOWUP}: {} shapes per cell ({shape_folds}; final length {}; cap height {caps}; {shape_leaves}; {} batching). Extended sweep, {EXTENDED_SWEEP_SUITES}: blowup {blowups}; final length {finals}; {widened}; {extended_folds}; cap height {caps}; {extended_leaves}; {} batching. Of each sweep the {TOP} shapes of each cell with the fewest expected bytes are measured; {pass}. `{}` holds {} measured rows of the shape sweep{} and {} of the extended sweep{}{}.\n",
-        label(prover),
+        prover.label(),
         shapes.len() * CAPS.len(),
         powers(shapes.iter().map(|s| s.2)),
         batchings.into_iter().collect::<Vec<_>>().join(" and "),
@@ -498,7 +487,7 @@ fn left_out(side: &Side<'_>) -> String {
 /// the ratios at the same cell of the main matrix. Without `peer`'s CSV, or
 /// without a cell both hold, it says so and prints no ratio.
 pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
-    let names = [label(subject), label(peer.prover)];
+    let names = [subject.label(), peer.prover.label()];
     let mut s = String::new();
     let _ = writeln!(s, "### {} next to {}\n", names[0], names[1]);
     let other = match &peer.csv {
@@ -765,8 +754,8 @@ pub fn header(csv: &Csv, peers: &[Peer]) -> String {
     let mut missing = Vec::new();
     for peer in peers {
         match &peer.csv {
-            Ok(other) => sources.push(format!("{}'s from `{}`", label(peer.prover), other.file)),
-            Err(reason) => missing.push(format!("{} ({reason})", label(peer.prover))),
+            Ok(other) => sources.push(format!("{}'s from `{}`", peer.prover.label(), other.file)),
+            Err(reason) => missing.push(format!("{} ({reason})", peer.prover.label())),
         }
     }
     let _ = writeln!(
@@ -879,7 +868,7 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> String {
     let _ = writeln!(s, "## Model accuracy\n");
     let _ = writeln!(
         s,
-        "The expected bytes are a mean over the query positions, which decide how many Merkle siblings a proof sends; every other part is exact. A row's error is that of the mean of its few proofs, so it includes their spread, which is larger with fewer queries.\n"
+        "The expected bytes are a mean over the query positions, which decide how many Merkle siblings a proof sends; the model gives every other part within a few bytes (the length prefixes of the encoding depend on the number of siblings). A row's error is that of the mean of its few proofs, so it includes their spread, which is larger with fewer queries.\n"
     );
     s += &crate::report_b::model_accuracy(records);
     s.push('\n');

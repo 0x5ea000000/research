@@ -163,8 +163,9 @@
 //!   there, and no ratio is printed.
 //! - `--markdown` refuses (status 2) `--before`, `--fri-recheck` and
 //!   `--stir-recheck` with a prover whose tables do not use them: the first is
-//!   prover A's, on a CSV of the four suites, the second B-STIR's and
-//!   B-WHIR's, the third B-WHIR's.
+//!   prover A's, on a CSV of the four suites other than
+//!   `2026-12-09-prover-a-matrix`, the second B-STIR's and B-WHIR's, the third
+//!   B-WHIR's.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
 //! - A `--sections` value the chosen prover's run does not build
@@ -508,6 +509,10 @@ fn args() -> Args {
                 );
                 std::process::exit(2);
             }
+        }
+        if a.before.is_some() && a.csv == MATRIX_STEM {
+            eprintln!("error: --before: not used by the tables of {MATRIX_STEM}");
+            std::process::exit(2);
         }
     }
     // A re-pin drops the rows the run no longer builds: on a selection, the

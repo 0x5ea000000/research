@@ -40,6 +40,17 @@ impl Prover {
         Self::ALL.into_iter().find(|p| p.name() == name)
     }
 
+    /// The name in the documents' tables.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::A => "prover A",
+            Self::A2 => "A2",
+            Self::BFri => "B-FRI",
+            Self::BStir => "B-STIR",
+            Self::BWhir => "B-WHIR",
+        }
+    }
+
     /// The stem of its committed CSV of the four suites (in
     /// `docs/benchmarks`).
     pub const fn csv_stem(self) -> &'static str {

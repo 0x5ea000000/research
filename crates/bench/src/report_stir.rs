@@ -17,7 +17,6 @@ use std::fmt::Write;
 
 use crate::fast_report::{configuration, grinding_words, smallest, times};
 use crate::report::{ext_label, group};
-use crate::report_a2::label;
 use crate::report_b::{
     any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
     section, suites_of, within,
@@ -250,7 +249,7 @@ pub(crate) fn sources(a: &Csv, others: &[(Prover, &Csv, &Rechecked)]) -> String 
     };
     for (i, (prover, csv, _)) in others.iter().enumerate() {
         s += if i + 1 == others.len() { " and " } else { ", " };
-        let _ = write!(s, "{}'s of its own (`{}`)", label(*prover), csv.file);
+        let _ = write!(s, "{}'s of its own (`{}`)", prover.label(), csv.file);
     }
     s += ", each from its own run";
     if committed {
@@ -259,7 +258,7 @@ pub(crate) fn sources(a: &Csv, others: &[(Prover, &Csv, &Rechecked)]) -> String 
     s += ", not from this run.";
     for (prover, _, rechecked) in others {
         if let Some((n, which)) = rechecked {
-            let name = label(*prover);
+            let name = prover.label();
             let _ = write!(
                 s,
                 " For {n} of {name}'s rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other {name} figure are its {}CSV's.",

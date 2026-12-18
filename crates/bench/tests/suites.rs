@@ -734,10 +734,10 @@ fn mixed_comparators_hold_the_csv_suites_only() {
 
 /// The parents section: per row of a mixed CSV, the same prover's rows of
 /// its two parents at the same parameters, and per statement, mixed suite and
-/// extension, regime and parent the smallest proof of each within the budget. On a mixed CSV
-/// that is its RPO parent's rows renamed, the mixed and RPO cells agree
-/// everywhere, and the Poseidon2 parent's are the committed rows of the
-/// same key with the suite replaced.
+/// extension, regime and parent the smallest proof of each within the budget.
+/// On a mixed CSV that is its RPO parent's rows renamed, the mixed and RPO
+/// cells agree everywhere, and the Poseidon2 parent's are the committed rows
+/// of the same key with the suite replaced.
 #[test]
 fn parents_section_reads_the_parents_rows() {
     use pq_bench::report::group;

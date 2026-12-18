@@ -57,13 +57,13 @@ use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_circuit::mutations::{Case, inventory};
 use pq_circuit::statements::encoding::{
-    pol_public_values, pol_witness, poq_public_values, poq_witness, transfer_public_values,
-    transfer_witness,
+    PublicEncodingError, pol_public_values, pol_witness, poq_public_values, poq_witness,
+    transfer_public_values, transfer_witness,
 };
-use pq_circuit::statements::pol::pol_circuit;
-use pq_circuit::statements::poq::poq_circuit;
-use pq_circuit::statements::transfer::transfer_circuit;
-use pq_circuit::{Circuit, TestConfigSuite, test_config};
+use pq_circuit::statements::pol::{PolVerifyError, pol_circuit};
+use pq_circuit::statements::poq::{PoqVerifyError, poq_circuit};
+use pq_circuit::statements::transfer::{TransferVerifyError, transfer_circuit};
+use pq_circuit::{Circuit, TestConfigSuite, VerifyError as AVerifyError, test_config};
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::statements::{ZkPol, ZkPoq, ZkTransfer};
 use pq_prover::{StatementId, ZkParams};
@@ -572,14 +572,51 @@ impl core::fmt::Display for Refusal {
     }
 }
 
+impl From<AVerifyError> for Refusal {
+    fn from(e: AVerifyError) -> Self {
+        let words = format!("{e:?}");
+        match e {
+            AVerifyError::PublicLength { .. } | AVerifyError::ByteInputs { .. } => {
+                Self::Instance(words)
+            }
+            AVerifyError::Shape | AVerifyError::ZkMismatch { .. } | AVerifyError::Rejected(_) => {
+                Self::Proof(words)
+            }
+        }
+    }
+}
+
+/// The refusals of A's statement verifiers, each with an error of its own.
+macro_rules! a_statement_refusal {
+    ($($error:ident),*) => {$(
+        impl From<$error> for Refusal {
+            fn from(e: $error) -> Self {
+                match e {
+                    $error::Malformed(e) => Self::Instance(e.to_string()),
+                    $error::Verify(e) => e.into(),
+                }
+            }
+        }
+    )*};
+}
+
+a_statement_refusal!(TransferVerifyError, PolVerifyError, PoqVerifyError);
+
 impl From<VerifyError> for Refusal {
     fn from(e: VerifyError) -> Self {
+        let words = e.to_string();
         match e {
             VerifyError::Publics { .. } | VerifyError::ByteInputs(_) | VerifyError::Key => {
-                Self::Instance(e.to_string())
+                Self::Instance(words)
             }
-            VerifyError::Decode(_) => Self::Decode(e.to_string()),
-            _ => Self::Proof(e.to_string()),
+            VerifyError::Decode(_) => Self::Decode(words),
+            VerifyError::Pow(_)
+            | VerifyError::Zeta
+            | VerifyError::Constraints
+            | VerifyError::InputOpening(_)
+            | VerifyError::LayerOpening(_)
+            | VerifyError::FinalPoly
+            | VerifyError::Pcs(_) => Self::Proof(words),
         }
     }
 }
@@ -587,13 +624,16 @@ impl From<VerifyError> for Refusal {
 impl From<StatementVerifyError> for Refusal {
     fn from(e: StatementVerifyError) -> Self {
         use pq_prover_b::stark::VerifyError as B;
-        match &e {
-            StatementVerifyError::Verify(B::Decode(_)) => Self::Decode(e.to_string()),
-            StatementVerifyError::Malformed(_)
-            | StatementVerifyError::Verify(B::Publics { .. } | B::ByteInputs(_)) => {
-                Self::Instance(e.to_string())
-            }
-            StatementVerifyError::Verify(_) => Self::Proof(e.to_string()),
+        let words = e.to_string();
+        match e {
+            StatementVerifyError::Malformed(_) => Self::Instance(words),
+            StatementVerifyError::Verify(e) => match e {
+                B::Publics { .. } | B::ByteInputs(_) => Self::Instance(words),
+                B::Decode(_) => Self::Decode(words),
+                B::Pow(_) | B::Zeta | B::Constraints | B::Merkle(..) | B::Input(_) | B::Iopp(_) => {
+                    Self::Proof(words)
+                }
+            },
         }
     }
 }
@@ -626,14 +666,53 @@ fn rejects_content<E: Into<Refusal>>(what: &str, verify: impl FnOnce() -> Result
     println!("{what}: {refusal}");
 }
 
-/// A's verdict on proof bytes: decoded as A's proof, then `verify` (A's
-/// statement verifier, on an instance that is well formed).
-fn a_verdict<P: serde::de::DeserializeOwned, E: core::fmt::Debug>(
+/// A's verdict on proof bytes: decoded as A's proof, then `verify`, A's
+/// statement verifier.
+fn a_verdict<P: serde::de::DeserializeOwned, E: Into<Refusal>>(
     bytes: &[u8],
     verify: impl FnOnce(&P) -> Result<(), E>,
 ) -> Result<(), Refusal> {
     let proof = postcard::from_bytes::<P>(bytes).map_err(|e| Refusal::Decode(e.to_string()))?;
-    verify(&proof).map_err(|e| Refusal::Proof(format!("{e:?}")))
+    verify(&proof).map_err(Into::into)
+}
+
+/// [`a_verdict`] tells an error of the instance from a check on the proof,
+/// as A2's and B's verdicts do: an instance error is not a refusal of the
+/// proof given.
+#[test]
+fn a_verdict_tells_the_instance_from_the_proof() {
+    let verdict = |e: PolVerifyError| {
+        let mut e = Some(e);
+        a_verdict::<u8, _>(&[0], |_| Err(e.take().expect("one call"))).expect_err("a refusal")
+    };
+    for e in [
+        PolVerifyError::Malformed(PublicEncodingError::SlotCount {
+            field: "nullifiers",
+            expected: 4,
+            got: 3,
+        }),
+        PolVerifyError::Verify(AVerifyError::PublicLength {
+            expected: 2,
+            got: 1,
+        }),
+        PolVerifyError::Verify(AVerifyError::ByteInputs {
+            expected: vec![32],
+            got: vec![],
+        }),
+    ] {
+        let refusal = verdict(e);
+        assert!(matches!(refusal, Refusal::Instance(_)), "{refusal}");
+    }
+    for e in [
+        AVerifyError::Shape,
+        AVerifyError::ZkMismatch { verifier_zk: true },
+        AVerifyError::Rejected("the constraints".into()),
+    ] {
+        let refusal = verdict(PolVerifyError::Verify(e));
+        assert!(matches!(refusal, Refusal::Proof(_)), "{refusal}");
+    }
+    let refusal = a_verdict::<u8, PolVerifyError>(&[], |_| Ok(())).expect_err("no byte");
+    assert!(matches!(refusal, Refusal::Decode(_)), "{refusal}");
 }
 
 /// One statement case `c`: A (`a`), A2 (`a2`, with the case's public values,
