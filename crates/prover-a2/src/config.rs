@@ -80,6 +80,29 @@ pub struct A2Key<F: Clone + Send + Sync, const D: usize> {
     pub digest: Digest<F>,
 }
 
+impl<F: Clone + Send + Sync, const D: usize> A2Key<F, D> {
+    /// The verifier's part of this key. A verifier builds it once and
+    /// passes it to every [`A2Config::verify`], which recomputes nothing of
+    /// it.
+    pub fn verifier_key(&self) -> A2VerifierKey<F, D> {
+        A2VerifierKey {
+            prep_cap: self.prep.as_ref().map(|p| p.cap.clone()),
+            digest: self.digest.clone(),
+        }
+    }
+}
+
+/// What a verifier holds of a key ([`A2Key::verifier_key`]): the
+/// preprocessed tree's cap and the circuit digest, without the prover's
+/// tree, traces and evaluations.
+#[derive(Clone, Debug)]
+pub struct A2VerifierKey<F: Clone, const D: usize> {
+    /// The preprocessed tree's cap, if the AIR has preprocessed columns.
+    pub prep_cap: Option<Cap<F, D>>,
+    /// A2's circuit digest (§13.2, item 4).
+    pub digest: Digest<F>,
+}
+
 /// Prover A2's configuration of one statement (module documentation). `W`,
 /// `D` are the suite's width and digest length and `SALT` its salt length,
 /// checked when it is built; use [`GlA2Config`] or [`KbA2Config`].
@@ -246,6 +269,15 @@ where
         )
     }
 
+    /// The verifier's PCS. Its generators exist because the trees' type has
+    /// one; a verifier never draws from them.
+    pub(crate) fn verifier_pcs(&self) -> A2Pcs<S, EF, W, D, SALT> {
+        let mut root = self.key_root();
+        let input = ProofRng::from_rng(&mut root);
+        let fri = ProofRng::from_rng(&mut root);
+        self.pcs(input, fri)
+    }
+
     /// The binding of a proof with the key `key` and the byte inputs
     /// `byte_inputs` (spec §13.2).
     ///
@@ -257,10 +289,19 @@ where
         key: &A2Key<S::F, D>,
         byte_inputs: &[&[u8]],
     ) -> Result<Vec<S::F>, ByteInputsError> {
+        self.binding_of(&key.digest, byte_inputs)
+    }
+
+    /// [`Self::binding`] with the circuit digest `digest`.
+    pub(crate) fn binding_of(
+        &self,
+        digest: &Digest<S::F>,
+        byte_inputs: &[&[u8]],
+    ) -> Result<Vec<S::F>, ByteInputsError> {
         transcript::binding::<S>(
             &self.statement,
             &self.params.config_list(),
-            &key.digest,
+            digest,
             byte_inputs,
         )
     }

@@ -4,16 +4,12 @@
 //! exactly `2^{c'}` digests, a proof-of-work witness one element at every
 //! site, a variable length a minimal LEB128 integer (prover B's
 //! `pq_prover_b::encode`). Lengths the statement and the configuration fix
-//! are not encoded ([`ProofShape`]).
-//!
-//! [`decode`] reads the structure back at a configuration's shape; it
-//! rejects a short input, a non-canonical element, a non-minimal or
-//! over-long length, a sibling count above `num_queries·(log2 L − c')` and
-//! trailing bytes, and never panics on its input.
+//! are not encoded ([`ProofShape`]). [`crate::decode`] reads the structure
+//! back.
 
 use p3_field::BasedVectorSpace;
 use pq_primitives::Suite;
-use pq_prover_b::encode::{DecodeError, Reader, Writer};
+use pq_prover_b::encode::Writer;
 use pq_security::prover_a2::{A2Dims, A2Params};
 
 /// A Merkle cap or a sibling list: digests of `D` elements.
@@ -219,120 +215,4 @@ where
         digests(&mut w, &opening.siblings);
     }
     w.finish()
-}
-
-/// `n` digests.
-fn read_digests<S: Suite, const D: usize>(
-    r: &mut Reader<'_, S>,
-    n: usize,
-) -> Result<Digests<S::F, D>, DecodeError> {
-    (0..n)
-        .map(|_| {
-            let d = r.elems(D)?;
-            Ok(core::array::from_fn(|i| d[i]))
-        })
-        .collect()
-}
-
-/// `n` extension elements.
-fn read_exts<S: Suite, EF: BasedVectorSpace<S::F>>(
-    r: &mut Reader<'_, S>,
-    n: usize,
-) -> Result<Vec<EF>, DecodeError> {
-    (0..n).map(|_| r.ext()).collect()
-}
-
-/// The proof `bytes` encodes at the shape `shape` (spec §13.4).
-///
-/// # Errors
-///
-/// A [`DecodeError`]: the bytes end early, an element is not canonical, a
-/// length is not minimal or exceeds 64 bits, a sibling count exceeds its
-/// bound, or bytes remain after the last item.
-pub fn decode<S, EF, const D: usize>(
-    bytes: &[u8],
-    shape: &ProofShape,
-) -> Result<A2Proof<S::F, EF, D>, DecodeError>
-where
-    S: Suite,
-    EF: BasedVectorSpace<S::F>,
-{
-    let q = shape.num_queries;
-    let mut r = Reader::<S>::new(bytes);
-    let main_cap = read_digests(&mut r, shape.input_cap)?;
-    let lookup_witness = r.elem()?;
-    let logup_cap = if shape.logup {
-        Some(read_digests(&mut r, shape.input_cap)?)
-    } else {
-        None
-    };
-    let quotient_cap = read_digests(&mut r, shape.input_cap)?;
-    let ood_witness = r.elem()?;
-    let opened = shape
-        .trees
-        .iter()
-        .map(|t| {
-            (0..t.points)
-                .map(|_| read_exts(&mut r, t.width))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let batch_witness = r.elem()?;
-    let mut layer_caps = Vec::with_capacity(shape.layers.len());
-    let mut commit_witnesses = Vec::with_capacity(shape.layers.len());
-    for layer in &shape.layers {
-        layer_caps.push(read_digests(&mut r, layer.cap)?);
-        commit_witnesses.push(r.elem()?);
-    }
-    let final_poly = read_exts(&mut r, shape.final_len)?;
-    let query_witness = r.elem()?;
-    let mut input_openings = Vec::with_capacity(shape.trees.len());
-    for t in &shape.trees {
-        let mut rows = Vec::with_capacity(q);
-        let mut salts = Vec::with_capacity(q);
-        for _ in 0..q {
-            rows.push(r.elems(t.width)?);
-            salts.push(r.elems(shape.salt_elems)?);
-        }
-        let n = r.count(shape.input_max_siblings)?;
-        let siblings = read_digests(&mut r, n)?;
-        input_openings.push(InputOpening {
-            rows,
-            salts,
-            siblings,
-        });
-    }
-    let mut layer_openings = Vec::with_capacity(shape.layers.len());
-    for layer in &shape.layers {
-        let siblings_per_query = (1usize << layer.log_arity) - 1;
-        let mut values = Vec::with_capacity(q);
-        let mut salts = Vec::with_capacity(q);
-        for _ in 0..q {
-            values.push(read_exts(&mut r, siblings_per_query)?);
-            salts.push(r.elems(shape.salt_elems)?);
-        }
-        let n = r.count(layer.max_siblings)?;
-        let siblings = read_digests(&mut r, n)?;
-        layer_openings.push(LayerOpening {
-            values,
-            salts,
-            siblings,
-        });
-    }
-    r.finish()?;
-    Ok(A2Proof {
-        main_cap,
-        lookup_witness,
-        logup_cap,
-        quotient_cap,
-        ood_witness,
-        opened,
-        batch_witness,
-        layer_caps,
-        commit_witnesses,
-        final_poly,
-        query_witness,
-        input_openings,
-        layer_openings,
-    })
 }

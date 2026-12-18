@@ -160,11 +160,8 @@ pub fn quotient_at<F: Field, EF: ExtensionField<F>>(
 }
 
 /// The verifier's check of A2's constraints at `ζ` (spec §13.6): their
-/// combination by the powers of `alpha` ([`fold_at`]) at the opened values
-/// — the main matrix as the main row, the LogUp values recombined per
-/// extension column, the selectors and periodic columns of `H`
-/// (`2^log_h` rows) at `ζ`, the preprocessed next row zero when it is not
-/// opened — equals `Z_H(ζ)·q(ζ)`, `q(ζ)` from the quotient tree's first
+/// combination at the opened values divided by `Z_H(ζ)`
+/// ([`expected_quotient_at`]) equals `q(ζ)` from the quotient tree's first
 /// `d·k` columns ([`quotient_at`]).
 #[allow(clippy::too_many_arguments)]
 pub fn constraints_hold_at<SC, A>(
@@ -184,12 +181,39 @@ where
     Val<SC>: TwoAdicField,
     A: BaseAir<Val<SC>> + for<'a> Air<VerifierConstraintFolderWithLookups<'a, SC>>,
 {
+    let expected = expected_quotient_at::<SC, A>(
+        air, lookups, publics, log_h, openings, challenges, alpha, zeta,
+    );
+    let q = quotient_at::<Val<SC>, SC::Challenge>(&openings.quotient[0], d, chunk, zeta);
+    expected == Some(q)
+}
+
+/// A2's constraints at `ζ`, combined by the powers of `alpha` ([`fold_at`])
+/// and divided by `Z_H(ζ)`, at the opened values: the main matrix as the
+/// main row, the LogUp values recombined per extension column, the
+/// selectors and periodic columns of `H` (`2^log_h` rows) at `ζ ∉ H`, the
+/// preprocessed next row zero when it is not opened. `None` if the AIR's
+/// periodic columns do not fit `H`.
+#[allow(clippy::too_many_arguments)]
+pub fn expected_quotient_at<SC, A>(
+    air: &A,
+    lookups: &[Lookup<Val<SC>>],
+    publics: &[Val<SC>],
+    log_h: usize,
+    openings: &Openings<'_, SC::Challenge>,
+    challenges: &[SC::Challenge],
+    alpha: SC::Challenge,
+    zeta: SC::Challenge,
+) -> Option<SC::Challenge>
+where
+    SC: StarkGenericConfig,
+    Val<SC>: TwoAdicField,
+    A: BaseAir<Val<SC>> + for<'a> Air<VerifierConstraintFolderWithLookups<'a, SC>>,
+{
     let h = TwoAdicMultiplicativeCoset::new(Val::<SC>::ONE, log_h).expect("H");
     let sels = h.selectors_at_point(zeta);
     let declared = air.periodic_columns();
-    let Ok(periodic) = PeriodicColumns::new(&declared, 1 << log_h) else {
-        return false;
-    };
+    let periodic = PeriodicColumns::new(&declared, 1 << log_h).ok()?;
     let periodic = h.evaluate_periodic_columns_at(periodic, zeta);
     let w_prep = air.preprocessed_width();
     let zeros = vec![SC::Challenge::ZERO; w_prep];
@@ -219,8 +243,7 @@ where
         logup_next: &logup_next,
     };
     let folded = fold_at::<SC, A>(air, lookups, publics, &values, alpha);
-    let q = quotient_at::<Val<SC>, SC::Challenge>(&openings.quotient[0], d, chunk, zeta);
-    folded * sels.inv_vanishing == q
+    Some(folded * sels.inv_vanishing)
 }
 
 /// The polynomials A2's quotient reads, evaluated on the quotient domain
@@ -281,24 +304,21 @@ where
 }
 
 /// The coefficients of `q` from its values on `s·⟨ω_Q⟩` (natural order,
-/// `s = F::GENERATOR`): `None` if a coefficient of index `≥ k_q` is not
-/// zero (the trace does not satisfy the constraints), else the first
-/// `k_q`.
+/// `s = F::GENERATOR`): the first `k_q`, as an `Err` if another is not
+/// zero (the trace does not satisfy the constraints).
 pub fn interpolate<F, EF>(
     dft: &Radix2DitParallel<F>,
     values: Vec<EF>,
     k_q: usize,
-) -> Option<Vec<EF>>
+) -> Result<Vec<EF>, Vec<EF>>
 where
     F: TwoAdicField + Ord,
     EF: ExtensionField<F>,
 {
     let mut coeffs = dft.coset_idft_algebra(values, F::GENERATOR);
-    if coeffs[k_q.min(coeffs.len())..].iter().any(|c| !c.is_zero()) {
-        return None;
-    }
+    let exact = coeffs[k_q.min(coeffs.len())..].iter().all(|c| c.is_zero());
     coeffs.truncate(k_q);
-    Some(coeffs)
+    if exact { Ok(coeffs) } else { Err(coeffs) }
 }
 
 /// The quotient tree's matrix on `H′` (`t = T` rows, natural order):

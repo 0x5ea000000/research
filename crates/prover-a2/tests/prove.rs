@@ -1,5 +1,6 @@
-//! Prover A2 (spec §13): every statement, suite and extension proves, and
-//! the proof's decoding encodes back to the same bytes; fixed entropy gives
+//! Prover A2 (spec §13): every statement, suite and extension proves, the
+//! verifier accepts the proof, and its decoding encodes back to the same
+//! bytes; a proof released after restarts verifies; fixed entropy gives
 //! fixed bytes (pinned per suite); two proofs share no salt; forced bad
 //! challenges restart the attempt without a panic; the masks, the
 //! randomizer and the salts come from their own generators; a configuration
@@ -8,234 +9,27 @@
 //! In debug builds the gate and hash circuits are proven; release builds
 //! add ZKTransfer, PoL and PoQ in its three roles.
 
-use p3_field::extension::{
-    BinomialExtensionField, CubicTrinomialExtensionField, QuinticTrinomialExtensionField,
+mod common;
+
+use common::{
+    Gl3, Gl5, Instance, Kb5, Kb8, entropy, fnv1a64, gate, hash, hash_circuit, instances, params,
 };
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
-use pq_air::AirSuite;
-use pq_circuit::mutations;
-use pq_circuit::statements::pol::pol_circuit;
-use pq_circuit::statements::poq::poq_circuit;
-use pq_circuit::statements::transfer::transfer_circuit;
-use pq_circuit::{Circuit, CircuitBuilder, Wire};
-use pq_primitives::{
-    Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, MerklePath, Suite, path_root,
-};
-use pq_prover::{Binding, ProofRng, StatementId};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
+use pq_prover::{Binding, ProofRng};
+use pq_prover_a2::decode;
 use pq_prover_a2::encode::{self, A2Proof};
 use pq_prover_a2::prove::{ProveError, Restart};
 use pq_prover_a2::testing::{BadZeta, Faults};
 use pq_prover_a2::transcript;
 use pq_prover_a2::{A2Config, A2Params, GlA2Config, KbA2Config, Refusal};
 use pq_prover_b::zk::{masks, randomizer};
+use pq_security::BaseField;
 use pq_security::prover_a2::{self, A2Shape};
-use pq_security::{BaseField, Extension, Grinding};
 use rand::SeedableRng;
-
-type Gl3 = CubicTrinomialExtensionField<Goldilocks>;
-type Gl5 = BinomialExtensionField<Goldilocks, 5>;
-type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
-type Kb8 = BinomialExtensionField<KoalaBear, 8>;
-
-// ---------------------------------------------------------------------------
-// Fixtures.
-
-/// The gate and hash smoke circuits' statements: no byte inputs.
-const GATE: StatementId = StatementId::new("logos-pq/test/gate/v1", &[]);
-const HASH: StatementId = StatementId::new("logos-pq/test/hash/v1", &[]);
-
-/// A statement instance: its name, ID, circuit, public values, witness and
-/// byte inputs.
-struct Instance<S: AirSuite> {
-    name: &'static str,
-    id: StatementId,
-    circuit: fn() -> Circuit<S>,
-    publics: Vec<S::F>,
-    witness: Vec<S::F>,
-    bytes: Vec<Vec<u8>>,
-}
-
-impl<S: AirSuite> Instance<S> {
-    fn byte_inputs(&self) -> Vec<&[u8]> {
-        self.bytes.iter().map(Vec::as_slice).collect()
-    }
-}
-
-/// `c = a·b`, `d = c + 5`, `a` witness, `b` and `d` public.
-fn gate_circuit<S: AirSuite>() -> Circuit<S> {
-    let mut b = CircuitBuilder::<S>::new();
-    let publics = b.public(2);
-    let a = b.witness();
-    let c = b.mul(a, publics[0]);
-    let d = b.lin(&[(S::F::ONE, c)], S::F::from_u64(5));
-    b.assert_eq(d, publics[1]);
-    b.build()
-}
-
-fn gate<S: AirSuite>(a: u64) -> Instance<S> {
-    let f = S::F::from_u64;
-    Instance {
-        name: "gate",
-        id: GATE,
-        circuit: gate_circuit::<S>,
-        publics: vec![f(7), f(7 * a + 5)],
-        witness: vec![f(a)],
-        bytes: Vec::new(),
-    }
-}
-
-const DEPTH: usize = 2;
-
-/// `leaf = hash(KDF, sk)` and a 2-level Merkle path from it to the public
-/// root: preprocessed and periodic columns, both buses, ports, `Link`.
-fn hash_circuit<S: AirSuite>() -> Circuit<S> {
-    let d = S::DIGEST_LEN;
-    let mut b = CircuitBuilder::<S>::new();
-    let root_pub = b.public(d);
-    let sk: Vec<Wire> = (0..S::SECRET_LEN).map(|_| b.witness()).collect();
-    let siblings: Vec<Vec<Wire>> = (0..DEPTH)
-        .map(|_| (0..d).map(|_| b.witness()).collect())
-        .collect();
-    let bits: Vec<Wire> = (0..DEPTH).map(|_| b.witness()).collect();
-    b.assert_bool(bits[0]);
-    let leaf = b.hash(Dst::Kdf, &sk);
-    let root = b.merkle_root(&leaf, &siblings, &bits);
-    for (&p, &r) in root_pub.iter().zip(&root.digest) {
-        b.assert_eq(p, r);
-    }
-    b.build()
-}
-
-fn hash<S: AirSuite>() -> Instance<S> {
-    let d = S::DIGEST_LEN;
-    let elems = |from: u64, n: u64| (from..from + n).map(S::F::from_u64).collect::<Vec<_>>();
-    let sk = elems(11, S::SECRET_LEN as u64);
-    let path = MerklePath {
-        nodes: (0..DEPTH as u64)
-            .map(|i| Digest(elems(100 * (i + 1), d as u64)))
-            .collect(),
-        selectors: vec![true, false],
-    };
-    let publics = path_root::<S>(&S::hash(Dst::Kdf, &sk), &path).0;
-    let mut witness = sk;
-    for node in &path.nodes {
-        witness.extend_from_slice(&node.0);
-    }
-    witness.extend(path.selectors.iter().map(|&bit| S::F::from_bool(bit)));
-    Instance {
-        name: "hash",
-        id: HASH,
-        circuit: hash_circuit::<S>,
-        publics,
-        witness,
-        bytes: Vec::new(),
-    }
-}
-
-/// ZKTransfer (two inputs, three outputs), PoL and PoQ in its three roles.
-fn statements<S: AirSuite>() -> Vec<Instance<S>> {
-    let mut out = Vec::new();
-    let (p, w) = mutations::transfer::instance::<S>(1, 2, 3);
-    let [publics, witness] = mutations::transfer::honest_io::<S>(&p, &w);
-    out.push(Instance {
-        name: "transfer",
-        id: StatementId::ZK_TRANSFER,
-        circuit: transfer_circuit::<S>,
-        publics,
-        witness,
-        bytes: vec![p.msg.to_vec()],
-    });
-    let (_, p, w) = mutations::pol::instance::<S>(1);
-    let [publics, witness] = mutations::pol::io::<S>(&p, &w);
-    out.push(Instance {
-        name: "pol",
-        id: StatementId::POL,
-        circuit: pol_circuit::<S>,
-        publics,
-        witness,
-        bytes: vec![p.msg.to_vec()],
-    });
-    for (name, role) in ["poq-core", "poq-leader", "poq-pow"]
-        .into_iter()
-        .zip(mutations::poq::ROLES)
-    {
-        let (p, w) = mutations::poq::instance::<S>(1, role);
-        let [publics, witness] = mutations::poq::io::<S>(&p, &w);
-        out.push(Instance {
-            name,
-            id: StatementId::POQ,
-            circuit: poq_circuit::<S>,
-            publics,
-            witness,
-            bytes: vec![p.k_part_one.to_vec(), p.k_part_two.to_vec()],
-        });
-    }
-    out
-}
-
-/// The gate and hash circuits, and in release builds every statement.
-fn instances<S: AirSuite>() -> Vec<Instance<S>> {
-    let mut out = vec![gate::<S>(3), hash::<S>()];
-    if !cfg!(debug_assertions) {
-        out.extend(statements::<S>());
-    }
-    out
-}
-
-/// The calculator's extension of `EF` over `S`'s field.
-fn extension<S: Suite, EF: BasedVectorSpace<S::F>>() -> Extension {
-    let field = if S::F::ORDER_U64 > u64::from(u32::MAX) {
-        BaseField::Goldilocks
-    } else {
-        BaseField::KoalaBear
-    };
-    Extension {
-        field,
-        degree: EF::DIMENSION,
-    }
-}
-
-/// Test parameters: blowup 2, 8 queries, a little grinding at every site,
-/// arity 4 to a final polynomial of 4 coefficients, cap height 2.
-fn params<S: Suite, EF: BasedVectorSpace<S::F>>() -> A2Params {
-    A2Params {
-        ext: extension::<S, EF>(),
-        log_blowup: 1,
-        num_queries: 8,
-        grinding: Grinding {
-            lookup: 2,
-            ood: 3,
-            batch: 1,
-            commit_per_round: 1,
-            query: 2,
-        },
-        log_arity: 2,
-        log_final_len: 2,
-        cap_height: 2,
-        salt_elems: pq_prover::salt_elems::<S>(),
-    }
-}
-
-/// The entropy of every attempt: `i` in the first bytes.
-fn entropy(i: u64) -> impl FnMut() -> Result<[u8; 32], String> {
-    let mut e = [0u8; 32];
-    e[..8].copy_from_slice(&i.to_le_bytes());
-    e[31] = 0x5a;
-    move || Ok(e)
-}
-
-/// FNV-1a-64 of `bytes`.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
 
 // ---------------------------------------------------------------------------
 // The tests, per suite.
@@ -251,8 +45,9 @@ macro_rules! ext_helpers {
             A2Config::new(inst.id, (inst.circuit)(), params)
         }
 
-        /// Proves `inst` with the entropy `seed`; checks that the decoding
-        /// encodes back to the bytes. (The prover itself refuses openings
+        /// Proves `inst` with the entropy `seed`; checks that the verifier
+        /// accepts the proof, with a key from its own setup, and that the
+        /// decoding encodes back to the bytes. (The prover itself refuses openings
         /// whose batched terms are not the calculator's `N`.)
         pub fn prove(inst: &Instance<S>, seed: u64) -> (Vec<u8>, Proof) {
             let cfg = config(inst, params::<S, EF>()).expect("accepted");
@@ -266,7 +61,16 @@ macro_rules! ext_helpers {
                     entropy(seed),
                 )
                 .unwrap_or_else(|e| panic!("{} {}: {e}", S::NAME, inst.name));
-            let proof: Proof = encode::decode::<S, EF, $d>(&proven.bytes, &cfg.proof_shape())
+            let verifier = config(inst, params::<S, EF>()).expect("accepted");
+            verifier
+                .verify(
+                    &verifier.setup().verifier_key(),
+                    &inst.publics,
+                    &inst.byte_inputs(),
+                    &proven.bytes,
+                )
+                .unwrap_or_else(|e| panic!("{} {}: rejected: {e}", S::NAME, inst.name));
+            let proof: Proof = decode::decode::<S, EF, $d>(&proven.bytes, &cfg.proof_shape())
                 .unwrap_or_else(|e| panic!("{} {}: decode: {e}", S::NAME, inst.name));
             assert_eq!(
                 encode::encode::<S, EF, $d>(&proof),
@@ -280,7 +84,7 @@ macro_rules! ext_helpers {
 
         #[allow(dead_code)]
         pub fn decode(cfg: &$cfg<S, EF>, bytes: &[u8]) -> Proof {
-            encode::decode::<S, EF, $d>(bytes, &cfg.proof_shape()).expect("decode")
+            decode::decode::<S, EF, $d>(bytes, &cfg.proof_shape()).expect("decode")
         }
     };
 }
@@ -304,7 +108,7 @@ macro_rules! suite_tests {
             }
 
             #[test]
-            fn every_statement_suite_extension_proves() {
+            fn every_statement_suite_extension_proves_and_verifies() {
                 for inst in instances::<S>() {
                     ea::prove(&inst, 1);
                     eb::prove(&inst, 1);
@@ -381,6 +185,8 @@ macro_rules! suite_tests {
                     .expect("released at the fourth attempt");
                 assert_eq!(proven.attempts, 4);
                 assert_eq!(proven.restarts, vec![Restart::Zeta; 3]);
+                cfg.verify(&key.verifier_key(), &inst.publics, &[], &proven.bytes)
+                    .expect("a proof released after restarts verifies");
                 assert_eq!(draws.len(), 4);
                 assert_eq!(draws[3].restart, None);
                 // The released proof is that of the fourth attempt.
@@ -425,6 +231,8 @@ macro_rules! suite_tests {
                     .expect("released at the third attempt");
                 assert_eq!(proven.attempts, 3);
                 assert_eq!(proven.restarts, vec![Restart::LogUpZero; 2]);
+                cfg.verify(&key.verifier_key(), &inst.publics, &[], &proven.bytes)
+                    .expect("a proof released after restarts verifies");
                 // The restart comes before the LogUp masks are drawn.
                 assert!(draws[0].main.is_some() && draws[0].logup.is_none());
                 assert!(draws[2].logup.is_some() && draws[2].restart.is_none());
@@ -454,6 +262,8 @@ macro_rules! suite_tests {
                     .expect("released at the third attempt");
                 assert_eq!(proven.attempts, 3);
                 assert_eq!(proven.restarts, vec![Restart::Alpha; 2]);
+                cfg.verify(&key.verifier_key(), &inst.publics, &[], &proven.bytes)
+                    .expect("a proof released after restarts verifies");
                 // The whole attempt ran, and the next one drew afresh.
                 assert!(draws[0].randomizer.is_some());
                 assert_ne!(draws[0].randomizer, draws[2].randomizer);

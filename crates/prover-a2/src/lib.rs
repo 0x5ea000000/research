@@ -2,9 +2,9 @@
 //! commitment scheme as it stands at the pinned revision, unpatched —
 //! `TwoAdicFriPcs` commits, opens and checks the input trees, which are
 //! `MerkleTreeHidingMmcs` trees of the §1.5 proof hash, FRI's layers an
-//! `ExtensionMmcs` over such trees — around A2's own prover: prover B's
-//! zero knowledge (spec §12.6, after Haböck–Al Kindi, ePrint 2024/1037),
-//! one salt per tree and a canonical encoding.
+//! `ExtensionMmcs` over such trees — around A2's own prover and verifier:
+//! prover B's zero knowledge (spec §12.6, after Haböck–Al Kindi, ePrint
+//! 2024/1037), one salt per tree and a canonical encoding.
 //!
 //! - [`config`]: the configuration ([`A2Config`]: one statement, its
 //!   circuit and an [`A2Params`] the calculator accepts, refused exactly
@@ -22,11 +22,13 @@
 //!   generators (§13.5), restarted on `ζ = 0`, `ζ ∈ H′ ∪ K`, a zero LogUp
 //!   fingerprint or a batching challenge in a proper subfield, each checked
 //!   before anything is inverted.
-//! - [`encode`]: the proof's parts ([`A2Proof`]) and their canonical
-//!   encoding (§13.4).
+//! - [`verify`]: the verifier — the decoded proof, the transcript's replay,
+//!   the constraints at `ζ`, then Plonky3's `TwoAdicFriPcs::verify`.
+//! - [`encode`], [`decode`]: the proof's parts ([`A2Proof`]), their
+//!   canonical encoding (§13.4) and its decoder.
 //!
-//! The prover's test hooks (forced restarts, the attempts' draws) are in
-//! `hooks`, inert without the feature `test-config`.
+//! The prover's test hooks (forced restarts, cheating provers, the
+//! attempts' draws) are in `hooks`, inert without the feature `test-config`.
 //!
 //! The masks and the quotient split are prover B's (`pq_prover_b::zk`),
 //! the proof hash, the transcript and the generators prover A's
@@ -34,18 +36,22 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "test-config")]
+mod cheat;
 pub mod config;
+pub mod decode;
 pub mod encode;
 mod hooks;
 pub mod prove;
 pub mod quotient;
 pub mod transcript;
+pub mod verify;
 
 /// The test entry points' inputs and records (feature `test-config`).
 #[cfg(feature = "test-config")]
 #[doc(hidden)]
 pub mod testing {
-    pub use crate::hooks::{BadZeta, Draws, Faults, Traced};
+    pub use crate::hooks::{BadZeta, Cheat, Draws, Faults, Traced};
 }
 
 use p3_commit::ExtensionMmcs;
@@ -55,10 +61,11 @@ use p3_uni_stark::StarkConfig;
 use pq_primitives::Suite;
 use pq_prover::{ProofChallenger, ZkMmcs};
 
-pub use config::{A2Config, A2Key, GlA2Config, KbA2Config};
+pub use config::{A2Config, A2Key, A2VerifierKey, GlA2Config, KbA2Config};
 pub use encode::A2Proof;
 pub use pq_security::prover_a2::{A2Dims, A2Params, MAX_ATTEMPTS, Refusal};
 pub use prove::{ProveError, Proven, Restart};
+pub use verify::VerifyError;
 
 /// The input trees: the hiding Merkle trees of the §1.5 proof hash, `SALT`
 /// salt elements per leaf (prover A's).

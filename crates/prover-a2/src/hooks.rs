@@ -1,7 +1,7 @@
-//! The prover's test hooks: restarts forced on given attempts ([`Faults`])
-//! and the record of each attempt's draws ([`Draws`]). They exist with the
-//! feature `test-config` only; without it every hook of [`Hooks`] does
-//! nothing.
+//! The prover's test hooks: restarts forced on given attempts and a
+//! cheating prover ([`Faults`], [`Cheat`]), and the record of each attempt's
+//! draws ([`Draws`]). They exist with the feature `test-config` only;
+//! without it every hook of [`Hooks`] does nothing.
 
 use core::marker::PhantomData;
 
@@ -10,7 +10,7 @@ use p3_matrix::dense::RowMajorMatrix;
 
 #[cfg(feature = "test-config")]
 use crate::prove::Proven;
-use crate::prove::Restart;
+use crate::prove::{ProveError, Restart};
 
 /// Which bad out-of-domain point a forced attempt draws.
 #[cfg(feature = "test-config")]
@@ -40,11 +40,27 @@ impl BadZeta {
     }
 }
 
+/// A prover that deviates from §13.6, its transcript otherwise consistent.
+#[cfg(feature = "test-config")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cheat {
+    /// The main trace's masks are zero.
+    UnmaskedTrace,
+    /// A trace that does not satisfy the constraints: the quotient's
+    /// coefficients of index `≥ K_q` are dropped, and the prover's own check
+    /// at `ζ` is ignored.
+    WrongQuotient,
+    /// As `WrongQuotient`, and the quotient claimed at `ζ` is the one the
+    /// constraints ask for: FRI runs on the committed quotient shifted by a
+    /// constant, with the openings of the tree committed first.
+    FalseOpening,
+}
+
 /// Restarts forced on given attempts: the attempt's `ζ` replaced by a bad
 /// point, its `α_L` shifted so that the first tuple of the first lookup has
 /// a zero fingerprint on row 0, or the batching challenge it recovers
 /// replaced by a base-field element. The prover's own checks then see a bad
-/// challenge.
+/// challenge. `cheat` applies to every attempt.
 #[cfg(feature = "test-config")]
 #[derive(Clone, Debug, Default)]
 pub struct Faults {
@@ -54,6 +70,8 @@ pub struct Faults {
     pub zero_fingerprint: Vec<usize>,
     /// The attempts whose recovered `α` is in a proper subfield.
     pub alpha: Vec<usize>,
+    /// How the prover cheats, if it does.
+    pub cheat: Option<Cheat>,
 }
 
 /// A released proof and every attempt's draws.
@@ -75,6 +93,10 @@ pub struct Draws<F: Clone + Send + Sync> {
     pub quotient: Option<Vec<RowMajorMatrix<F>>>,
     /// Fork 4: the randomizer's values on `H′`, `T × k`.
     pub randomizer: Option<RowMajorMatrix<F>>,
+    /// The input trees' committed rows on `K` (bit-reversed, without their
+    /// salts), in the order of the openings; empty if the attempt did not
+    /// reach the opening.
+    pub committed: Vec<RowMajorMatrix<F>>,
     /// Why the attempt restarted (`None`: released).
     pub restart: Option<Restart>,
 }
@@ -130,6 +152,7 @@ impl<'a, F: Clone + Send + Sync> Hooks<'a, F> {
                 logup: None,
                 quotient: None,
                 randomizer: None,
+                committed: Vec::new(),
                 restart: None,
             });
         }
@@ -146,6 +169,59 @@ impl<'a, F: Clone + Send + Sync> Hooks<'a, F> {
                 Draw::Randomizer(m) => last.randomizer = Some(m.clone()),
             }
         }
+    }
+
+    /// Records the open attempt's committed rows.
+    #[cfg(feature = "test-config")]
+    pub(crate) fn committed(&mut self, rows: impl FnOnce() -> Vec<RowMajorMatrix<F>>) {
+        if let Some(last) = self.draws.as_mut().and_then(|d| d.last_mut()) {
+            last.committed = rows();
+        }
+    }
+
+    /// How the prover cheats.
+    #[cfg(feature = "test-config")]
+    fn cheat(&self) -> Option<Cheat> {
+        self.faults.and_then(|f| f.cheat)
+    }
+
+    /// The main trace's masks: `mask`, or zeros.
+    pub(crate) fn main_mask(&self, mask: RowMajorMatrix<F>) -> RowMajorMatrix<F>
+    where
+        F: TwoAdicField,
+    {
+        #[cfg(feature = "test-config")]
+        if self.cheat() == Some(Cheat::UnmaskedTrace) {
+            return RowMajorMatrix::new(F::zero_vec(mask.values.len()), mask.width);
+        }
+        mask
+    }
+
+    /// The quotient of a trace that does not satisfy the constraints, cut
+    /// to its first coefficients `cut`: refused, unless the prover cheats.
+    pub(crate) fn unsatisfied<EF>(&self, cut: Vec<EF>) -> Result<Vec<EF>, ProveError> {
+        #[cfg(feature = "test-config")]
+        if self.wrong_quotient() {
+            return Ok(cut);
+        }
+        Err(ProveError::Unsatisfied)
+    }
+
+    /// Whether the prover proves with a wrong quotient.
+    pub(crate) fn wrong_quotient(&self) -> bool {
+        #[cfg(feature = "test-config")]
+        return matches!(
+            self.cheat(),
+            Some(Cheat::WrongQuotient | Cheat::FalseOpening)
+        );
+        #[cfg(not(feature = "test-config"))]
+        false
+    }
+
+    /// Whether the prover claims a false opening.
+    #[cfg(feature = "test-config")]
+    pub(crate) fn false_opening(&self) -> bool {
+        self.cheat() == Some(Cheat::FalseOpening)
     }
 
     /// Records why the open attempt restarted.
@@ -186,16 +262,26 @@ impl<'a, F: Clone + Send + Sync> Hooks<'a, F> {
         zeta
     }
 
-    /// Attempt `attempt`'s batching challenge: `alpha`, or a base-field
-    /// element if it is forced into a proper subfield.
-    pub(crate) fn alpha<EF: ExtensionField<F>>(&self, attempt: usize, alpha: EF) -> EF
+    /// Attempt `attempt`'s batching challenge, recovered by the replay
+    /// `replay`: a base-field element if it is forced into a proper
+    /// subfield, some other element if the replay fails on a false opening.
+    pub(crate) fn alpha<EF: ExtensionField<F>>(
+        &self,
+        attempt: usize,
+        replay: Result<EF, ProveError>,
+    ) -> Result<EF, ProveError>
     where
         F: TwoAdicField,
     {
         #[cfg(feature = "test-config")]
-        if self.faults.is_some_and(|f| f.alpha.contains(&attempt)) {
-            return EF::from(F::GENERATOR);
+        {
+            if self.faults.is_some_and(|f| f.alpha.contains(&attempt)) {
+                return Ok(EF::from(F::GENERATOR));
+            }
+            if self.false_opening() {
+                return Ok(EF::ith_basis_element(1).expect("a basis element"));
+            }
         }
-        alpha
+        replay
     }
 }

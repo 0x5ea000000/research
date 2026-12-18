@@ -202,8 +202,13 @@ impl<'a, S: Suite> Reader<'a, S> {
         Ok(head)
     }
 
-    /// Fails unless `n` items of `size` bytes each can remain.
-    fn room(&self, n: usize, size: usize) -> Result<(), DecodeError> {
+    /// Fails unless `n` items of `size` bytes each can remain: the check to
+    /// make before allocating for `n` items.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Eof`].
+    pub fn room(&self, n: usize, size: usize) -> Result<(), DecodeError> {
         match n.checked_mul(size) {
             Some(total) if total <= self.bytes.len() => Ok(()),
             _ => Err(DecodeError::Eof),

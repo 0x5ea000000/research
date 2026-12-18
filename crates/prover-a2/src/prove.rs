@@ -142,7 +142,7 @@ type Committed<F, const D: usize> = (Cap<F, D>, TreeData<F, D>);
 
 /// The input-tree multi-opening Plonky3 returns: per query the salts of the
 /// tree's one matrix, and the pruned siblings.
-type MultiProof<F, const D: usize> = (Vec<Vec<Vec<F>>>, PrunedMerklePaths<F, D>);
+pub(crate) type MultiProof<F, const D: usize> = (Vec<Vec<Vec<F>>>, PrunedMerklePaths<F, D>);
 
 /// Plonky3's opening proof over A2's trees.
 pub type OpeningProof<S, EF, const W: usize, const D: usize, const SALT: usize> = FriProof<
@@ -153,10 +153,10 @@ pub type OpeningProof<S, EF, const W: usize, const D: usize, const SALT: usize> 
 >;
 
 /// An input tree of an attempt: its cap, its prover data and its points.
-struct Opened<'a, F: Clone + Send + Sync, EF, const D: usize> {
-    cap: Cap<F, D>,
-    data: &'a TreeData<F, D>,
-    points: Vec<EF>,
+pub(crate) struct Opened<'a, F: Clone + Send + Sync, EF, const D: usize> {
+    pub(crate) cap: Cap<F, D>,
+    pub(crate) data: &'a TreeData<F, D>,
+    pub(crate) points: Vec<EF>,
 }
 
 impl<S, EF, const W: usize, const D: usize, const SALT: usize> A2Config<S, EF, W, D, SALT>
@@ -179,6 +179,7 @@ where
     A2Mmcs<S, W, D, SALT>: p3_commit::Mmcs<
             S::F,
             Commitment = Cap<S::F, D>,
+            ProverData<RowMajorMatrix<S::F>> = TreeData<S::F, D>,
             MultiProof = MultiProof<S::F, D>,
             Error: Sync,
             MultiProof: Sync,
@@ -375,6 +376,7 @@ where
 
         // 2. The main tree.
         let main_mask = masks::draw_trace(&mut main_rng, dims.trace_mask, dims.main_width);
+        let main_mask = hooks.main_mask(main_mask);
         hooks.record(Draw::Main(&main_mask));
         let main_coeffs = self.masked(trace.clone(), &main_mask);
         let main_q = quotient::on_coset(&self.dft, &main_coeffs, dims.log_quotient_domain);
@@ -470,7 +472,7 @@ where
         );
         drop((main_q, logup_q));
         let q = quotient::interpolate(&self.dft, values, dims.quotient_coeffs)
-            .ok_or(ProveError::Unsatisfied)?;
+            .or_else(|cut| hooks.unsatisfied(cut))?;
         let q_masks = masks::draw_quotient(&mut quotient_rng, dims.chunks, dims.quotient_mask, k);
         hooks.record(Draw::Quotient(&q_masks));
         let r = randomizer::draw(&mut randomizer_rng, t, k);
@@ -522,6 +524,8 @@ where
             data: &quotient_data,
             points: vec![zeta],
         });
+        #[cfg(feature = "test-config")]
+        hooks.committed(|| self.committed_rows(&trees));
         let before = challenger.clone();
         let requests = trees
             .iter()
@@ -544,7 +548,7 @@ where
             logup: logup_at.first().map_or(&[][..], |r| &r[0][..]),
             quotient: &quotient_at[0][0],
         };
-        if !quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
+        let holds = quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
             air,
             lookups,
             publics,
@@ -555,13 +559,30 @@ where
             zeta,
             dims.chunks,
             dims.chunk_span,
-        ) {
+        );
+        if !holds && !hooks.wrong_quotient() {
             return Err(ProveError::Constraints);
         }
+        #[cfg(feature = "test-config")]
+        let (opened, fri) = if hooks.false_opening() {
+            let expected = quotient::expected_quotient_at::<A2Stark<S, EF, W, D, SALT>, _>(
+                air,
+                lookups,
+                publics,
+                dims.log_h,
+                &openings,
+                &challenges,
+                alpha_c,
+                zeta,
+            );
+            let expected = expected.expect("the AIR's periodic columns fit H");
+            self.false_opening(&pcs, before.clone(), &trees, &opened, zeta, expected)?
+        } else {
+            (opened, fri)
+        };
 
         // 11. α, from a replay of `open`'s transcript.
-        let alpha = self.recover_alpha(before, &trees, &opened, &fri)?;
-        let alpha = hooks.alpha(attempt, alpha);
+        let alpha = hooks.alpha(attempt, self.recover_alpha(before, &trees, &opened, &fri))?;
         if transcript::alpha_in_proper_subfield::<S::F, EF>(alpha) {
             return Ok(Err(Restart::Alpha));
         }
