@@ -1,0 +1,77 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.28s
+     Running tests/akita_zk_e2e.rs (target/release/deps/akita_zk_e2e-69a7f915a9197c98)
+
+running 1 test
+
+running 1 test
+pol mode=clear trace_length=1048576 cycles=881723 chunk_bits=4 K=16 threads=8
+Prove iterations=3
+akita_stage0 min_ms=204.785 median_ms=207.665
+  akita_stage0/TraceOneHotColumn::commit_inner min_ms=155.797 median_ms=158.982
+  akita_stage0/akita_catalog_setup min_ms=6.707 median_ms=6.714
+  akita_stage0/prove_stage0 min_ms=204.784 median_ms=207.664
+  akita_stage0/trace_onehot_commit_accumulate min_ms=145.235 median_ms=148.736
+  akita_stage0/trace_onehot_commit_merge_partials min_ms=2.055 median_ms=2.157
+  akita_stage0/trace_onehot_commit_prepare min_ms=0.000 median_ms=0.001
+  akita_stage0/trace_onehot_commit_prepare_ntt min_ms=8.156 median_ms=8.368
+akita_stage8 min_ms=278.870 median_ms=279.349
+  akita_stage8/TraceOneHotColumn::decompose_fold_batch min_ms=22.011 median_ms=22.726
+  akita_stage8/prove_stage8 min_ms=278.869 median_ms=279.347
+  akita_stage8/trace_onehot_coefficient_packing min_ms=16.140 median_ms=16.235
+  akita_stage8/trace_onehot_decompose_accumulate min_ms=21.510 median_ms=22.254
+  akita_stage8/trace_onehot_decompose_build_witness min_ms=0.044 median_ms=0.052
+  akita_stage8/trace_onehot_decompose_expand_digits min_ms=0.000 median_ms=0.001
+  akita_stage8/trace_onehot_decompose_prepare_rotations min_ms=0.146 median_ms=0.154
+prove_stage1 min_ms=30.389 median_ms=30.425
+prove_stage2 min_ms=39.857 median_ms=40.202
+prove_stage3 min_ms=25.490 median_ms=25.493
+prove_stage4 min_ms=46.111 median_ms=46.231
+prove_stage5 min_ms=121.552 median_ms=122.552
+prove_stage6a min_ms=34.646 median_ms=34.734
+prove_stage6b min_ms=134.733 median_ms=135.253
+prove_stage7 min_ms=5.802 median_ms=5.914
+release_retained_memory min_ms=0.001 median_ms=0.001
+total min_ms=927.182 median_ms=927.220
+unattributed min_ms=0.034 median_ms=0.035
+Verify 1T iterations=5
+preamble min_ms=0.097 median_ms=0.099
+stage8 min_ms=10.396 median_ms=10.452
+stages_1_to_7 min_ms=0.896 median_ms=0.900
+total min_ms=11.400 median_ms=11.467
+unattributed min_ms=0.006 median_ms=0.006
+Verify 8T iterations=5
+preamble min_ms=0.099 median_ms=0.102
+stage8 min_ms=4.518 median_ms=4.665
+stages_1_to_7 min_ms=0.887 median_ms=0.911
+total min_ms=5.534 median_ms=5.711
+unattributed min_ms=0.006 median_ms=0.007
+pol proof_bytes=94973 sizes_bytes={"claims":4404,"opening_narg":73628,"stages":16000} prover_preprocess_ms=162.342 verifier_preprocess_cold_ms=0.993 verifier_preprocess_warm_ms=0.946 witness_ms=0.000
+  setup_nested_ns={"nested":{"akita_catalog_setup/akita_schedule_lookup":41209},"phases":{"akita_catalog_setup":96521875}}
+test benchmark::clear_vs_akita_zk ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 16.22s
+
+       16.22 real        42.75 user         4.14 sys
+           981909504  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1215159  page reclaims
+                2554  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                  92  signals received
+                 512  voluntary context switches
+              128092  involuntary context switches
+        303637565589  instructions retired
+         80521107452  cycles elapsed
+           962938536  peak memory footprint
+pol peak_rss_bytes=981909504 peak_rss_mib=936.422
+BENCH_JSON {"chunk_bits":4,"mode":"clear","peak_rss_bytes":981909504,"proof_bytes":94973,"prove":{"iterations":3,"nested":{"akita_stage0/TraceOneHotColumn::commit_inner":{"median_ms":158.981875,"min_ms":155.796958},"akita_stage0/akita_catalog_setup":{"median_ms":6.713875,"min_ms":6.706666},"akita_stage0/prove_stage0":{"median_ms":207.664084,"min_ms":204.783958},"akita_stage0/trace_onehot_commit_accumulate":{"median_ms":148.735542,"min_ms":145.234542},"akita_stage0/trace_onehot_commit_merge_partials":{"median_ms":2.157292,"min_ms":2.054625},"akita_stage0/trace_onehot_commit_prepare":{"median_ms":0.000542,"min_ms":0.000417},"akita_stage0/trace_onehot_commit_prepare_ntt":{"median_ms":8.368125,"min_ms":8.156167},"akita_stage8/TraceOneHotColumn::decompose_fold_batch":{"median_ms":22.725583,"min_ms":22.010958},"akita_stage8/prove_stage8":{"median_ms":279.347417,"min_ms":278.868959},"akita_stage8/trace_onehot_coefficient_packing":{"median_ms":16.235375,"min_ms":16.139791},"akita_stage8/trace_onehot_decompose_accumulate":{"median_ms":22.254208,"min_ms":21.510208},"akita_stage8/trace_onehot_decompose_build_witness":{"median_ms":0.051792,"min_ms":0.044125},"akita_stage8/trace_onehot_decompose_expand_digits":{"median_ms":0.000542,"min_ms":0.000416},"akita_stage8/trace_onehot_decompose_prepare_rotations":{"median_ms":0.153833,"min_ms":0.1465}},"phases":{"akita_stage0":{"median_ms":207.665,"min_ms":204.785208},"akita_stage8":{"median_ms":279.3485,"min_ms":278.870292},"prove_stage1":{"median_ms":30.425333,"min_ms":30.389},"prove_stage2":{"median_ms":40.202084,"min_ms":39.856833},"prove_stage3":{"median_ms":25.493334,"min_ms":25.489833},"prove_stage4":{"median_ms":46.231416,"min_ms":46.111291},"prove_stage5":{"median_ms":122.552166,"min_ms":121.552209},"prove_stage6a":{"median_ms":34.734083,"min_ms":34.646459},"prove_stage6b":{"median_ms":135.252875,"min_ms":134.733125},"prove_stage7":{"median_ms":5.914166,"min_ms":5.801916},"release_retained_memory":{"median_ms":0.000584,"min_ms":0.000583},"unattributed":{"median_ms":0.035253,"min_ms":0.034417}},"total":{"median_ms":927.219875,"min_ms":927.182166}},"prover_preprocess_ms":162.341583,"setup_nested_ns":{"nested":{"akita_catalog_setup/akita_schedule_lookup":41209},"phases":{"akita_catalog_setup":96521875}},"sizes_bytes":{"claims":4404,"opening_narg":73628,"stages":16000},"threads":8,"trace_length":1048576,"verifier_preprocess_cold_ms":0.992583,"verifier_preprocess_warm_ms":0.946,"verify":{"1":{"iterations":5,"nested":{},"phases":{"preamble":{"median_ms":0.0985,"min_ms":0.097209},"stage8":{"median_ms":10.45225,"min_ms":10.396416},"stages_1_to_7":{"median_ms":0.899625,"min_ms":0.895875},"unattributed":{"median_ms":0.005916,"min_ms":0.005583}},"total":{"median_ms":11.46675,"min_ms":11.400333}},"8":{"iterations":5,"nested":{},"phases":{"preamble":{"median_ms":0.10175,"min_ms":0.0985},"stage8":{"median_ms":4.664625,"min_ms":4.517667},"stages_1_to_7":{"median_ms":0.911333,"min_ms":0.887292},"unattributed":{"median_ms":0.006709,"min_ms":0.006292}},"total":{"median_ms":5.710667,"min_ms":5.533792}}},"witness_ms":0.000125,"workload":"pol"}
+test benchmark::clear_vs_akita_zk ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 16.23s
+

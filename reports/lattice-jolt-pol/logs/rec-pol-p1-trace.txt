@@ -1,0 +1,33 @@
+2026-12-18T07:10:40.323700Z  INFO recursion: Verifying proofs for pol-blake3-guest guest program...
+2026-12-18T07:10:40.323854Z  INFO recursion: Using embed mode: true
+2026-12-18T07:10:40.323864Z  INFO recursion: Loading proof data for pol-blake3-guest from ~/jolt-pol/runs/rec-pol/p1
+2026-12-18T07:10:40.331891Z  INFO recursion: Loaded proof data from ~/jolt-pol/runs/rec-pol/p1/pol-blake3-guest_proofs.bin (27001448 bytes)
+2026-12-18T07:10:40.331922Z  INFO recursion: Checking data integrity...
+2026-12-18T07:10:40.333605Z  INFO recursion: Record: 325208 encoded bytes, 2474362 charged bytes
+2026-12-18T07:10:40.334058Z  INFO recursion: ✓ Verifier preprocessing deserialized successfully (325208 bytes)
+2026-12-18T07:10:40.334070Z  INFO recursion: Record: 1 encoded bytes, 0 charged bytes
+2026-12-18T07:10:40.334075Z  INFO recursion: Setup payload 0: 6667690 bytes
+2026-12-18T07:10:40.334080Z  INFO recursion: Setup payload 1: 18317425 bytes
+2026-12-18T07:10:40.334084Z  INFO recursion: Setup payload 2: 17963 bytes
+2026-12-18T07:10:40.334088Z  INFO recursion: Setup payload 3: 1572992 bytes
+2026-12-18T07:10:40.334093Z  INFO recursion: Record: 1 encoded bytes, 0 charged bytes
+2026-12-18T07:10:40.334100Z  INFO recursion: ✓ Number of proofs deserialized: 1
+2026-12-18T07:10:40.334243Z  INFO recursion: Record: 94391 encoded bytes, 347516 charged bytes
+2026-12-18T07:10:40.334290Z  INFO recursion: Record: 5672 encoded bytes, 11766 charged bytes
+2026-12-18T07:10:40.334300Z  INFO recursion: Decoded proof and device 0
+2026-12-18T07:10:40.334304Z  INFO recursion: ✓ Remaining data size: 0 bytes
+2026-12-18T07:10:40.334314Z  INFO recursion: Running pol-blake3-guest recursion with the setup baked into the guest image...
+2026-12-18T07:10:40.338517Z  INFO recursion: Generating embedded setup for pol-blake3-guest guest program (26623952 bytes)...
+2026-12-18T07:10:40.355762Z  INFO recursion: Embedded setup written to ~/jolt-pol/jolt/examples/recursion/guest/src/embedded.bin
+2026-12-18T07:10:40.355892Z  INFO recursion: Generated ~/jolt-pol/jolt/examples/recursion/guest/src/provable_macro.rs with config: input=131072, output=4096, memory=134217728, stack=33554432, trace=536870912
+2026-12-18T07:10:40.355993Z  INFO recursion: Serialized input size: 100112 bytes (1 proofs)
+2026-12-18T07:10:40.356043Z  INFO Program::build_with_features: jolt_host::program: 
+jolt build -p recursion-guest --mode std --backtrace off --stack-size 33554432 --heap-size 134217728 -- --release --target-dir /tmp/jolt-guest-targets/recursion-guest-verify-fp128 --features guest,field-inline,field-inline-fp128,akita,ntt-inline,fast-alloc,hash-inlines
+2026-12-18T07:11:44.714658Z  INFO Program::build_with_features: jolt_host::program: Built guest binary with jolt: /tmp/jolt-guest-targets/recursion-guest-verify-fp128/riscv64imac-zero-linux-musl/release/recursion-guest
+2026-12-18T07:11:55.097555Z  INFO Program::execute_with_output:execute: tracer::emulator::cpu: "deserialize preprocessing": 1012946 RV64IMAC cycles + 432590 virtual instructions = 1445536 total cycles marker="deserialize preprocessing" real_cycles=1012946 virtual_instructions=432590 total_cycles=1445536
+2026-12-18T07:11:55.097672Z  INFO Program::execute_with_output:execute: tracer::emulator::cpu: "deserialize count of proofs": 161 RV64IMAC cycles + 46 virtual instructions = 207 total cycles marker="deserialize count of proofs" real_cycles=161 virtual_instructions=46 total_cycles=207
+2026-12-18T07:11:55.117190Z  INFO Program::execute_with_output:execute: tracer::emulator::cpu: "deserialize proof": 549372 RV64IMAC cycles + 103440 virtual instructions = 652812 total cycles marker="deserialize proof" real_cycles=549372 virtual_instructions=103440 total_cycles=652812
+2026-12-18T07:11:55.120451Z  INFO Program::execute_with_output:execute: tracer::emulator::cpu: "deserialize device": 82121 RV64IMAC cycles + 39651 virtual instructions = 121772 total cycles marker="deserialize device" real_cycles=82121 virtual_instructions=39651 total_cycles=121772
+2026-12-18T07:11:58.874583Z  INFO Program::execute_with_output:execute: tracer::emulator::cpu: "verification": 116341161 RV64IMAC cycles + 19170389 virtual instructions = 135511550 total cycles marker="verification" real_cycles=116341161 virtual_instructions=19170389 total_cycles=135511550
+2026-12-18T07:11:58.882341Z  INFO recursion:   trace length: 137959929
+2026-12-18T07:11:58.882397Z  INFO recursion:   Recursion output (trace-only): 1

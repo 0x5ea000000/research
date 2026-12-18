@@ -1,0 +1,121 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.38s
+     Running tests/akita_zk_e2e.rs (target/release/deps/akita_zk_e2e-1a4f44a8e59cb532)
+
+running 1 test
+
+running 1 test
+pol mode=zk trace_length=1048576 cycles=881723 chunk_bits=4 K=16 threads=8
+Prove iterations=3
+akita_stage0 min_ms=202.654 median_ms=204.834
+  akita_stage0/TraceOneHotColumn::commit_inner min_ms=162.401 median_ms=164.098
+  akita_stage0/akita_schedule_lookup min_ms=0.000 median_ms=0.000
+  akita_stage0/trace_onehot_commit_accumulate min_ms=150.660 median_ms=152.591
+  akita_stage0/trace_onehot_commit_merge_partials min_ms=2.159 median_ms=2.198
+  akita_stage0/trace_onehot_commit_prepare min_ms=0.000 median_ms=0.000
+  akita_stage0/trace_onehot_commit_prepare_ntt min_ms=9.161 median_ms=9.502
+akita_zk_finish_relation min_ms=1.780 median_ms=1.782
+akita_zk_masked_prefix min_ms=317.287 median_ms=327.273
+  akita_zk_masked_prefix/TraceOneHotColumn::decompose_fold_batch min_ms=26.431 median_ms=26.652
+  akita_zk_masked_prefix/trace_onehot_coefficient_packing min_ms=16.738 median_ms=17.301
+  akita_zk_masked_prefix/trace_onehot_decompose_accumulate min_ms=25.812 median_ms=26.099
+  akita_zk_masked_prefix/trace_onehot_decompose_build_witness min_ms=0.060 median_ms=0.081
+  akita_zk_masked_prefix/trace_onehot_decompose_expand_digits min_ms=0.000 median_ms=0.000
+  akita_zk_masked_prefix/trace_onehot_decompose_prepare_rotations min_ms=0.191 median_ms=0.193
+akita_zk_pad_commit min_ms=1.430 median_ms=1.455
+akita_zk_pad_layout min_ms=0.003 median_ms=0.003
+akita_zk_replay_and_claims min_ms=1.130 median_ms=1.246
+akita_zk_tail min_ms=222.530 median_ms=226.822
+    akita_zk_tail/completion/completion_commit min_ms=9.403 median_ms=9.423
+    akita_zk_tail/completion/completion_opening min_ms=94.380 median_ms=98.218
+    akita_zk_tail/completion/fused_sumcheck min_ms=28.126 median_ms=28.913
+    akita_zk_tail/completion/linear_weights min_ms=21.550 median_ms=22.382
+    akita_zk_tail/completion/product_sumcheck min_ms=0.057 median_ms=0.090
+    akita_zk_tail/completion/projection min_ms=4.116 median_ms=4.137
+  akita_zk_tail/sigma min_ms=58.950 median_ms=61.621
+      akita_zk_tail/sigma/gaussian/sigma_cdt_worker min_ms=56.519 median_ms=62.295
+      akita_zk_tail/sigma/gaussian/sigma_coins_worker min_ms=40.774 median_ms=44.253
+      akita_zk_tail/sigma/gaussian/sigma_exp_worker min_ms=65.462 median_ms=66.374
+    akita_zk_tail/sigma/sigma_attempts min_count=1.000 median_count=1.000
+    akita_zk_tail/sigma/sigma_commit min_ms=2.607 median_ms=2.646
+    akita_zk_tail/sigma/sigma_encode min_ms=0.148 median_ms=0.157
+    akita_zk_tail/sigma/sigma_map min_ms=3.179 median_ms=3.194
+    akita_zk_tail/sigma/sigma_quadratic min_ms=12.682 median_ms=13.262
+    akita_zk_tail/sigma/sigma_response min_ms=3.040 median_ms=3.073
+prove_stage1 min_ms=31.693 median_ms=32.162
+prove_stage2 min_ms=41.922 median_ms=42.838
+prove_stage3 min_ms=27.303 median_ms=30.093
+prove_stage4 min_ms=48.811 median_ms=53.600
+prove_stage5 min_ms=125.776 median_ms=126.659
+prove_stage6a min_ms=36.296 median_ms=37.641
+prove_stage6b min_ms=140.375 median_ms=142.282
+prove_stage7 min_ms=6.647 median_ms=6.752
+release_retained_memory min_ms=0.001 median_ms=0.001
+total min_ms=1219.491 median_ms=1222.776
+unattributed min_ms=0.236 median_ms=0.242
+Verify 1T iterations=5
+akita_zk_tail min_ms=7.106 median_ms=7.156
+  akita_zk_tail/completion_opening min_ms=3.593 median_ms=3.630
+  akita_zk_tail/fused_sumcheck min_ms=3.168 median_ms=3.184
+    akita_zk_tail/fused_sumcheck/matrix_scan min_ms=2.571 median_ms=2.586
+    akita_zk_tail/fused_sumcheck/pad_adjoint min_ms=0.085 median_ms=0.086
+  akita_zk_tail/product_sumcheck min_ms=0.001 median_ms=0.002
+  akita_zk_tail/projection min_ms=0.003 median_ms=0.003
+  akita_zk_tail/sigma min_ms=0.029 median_ms=0.030
+finish_relation min_ms=0.468 median_ms=0.486
+masked_prefix_akita min_ms=11.014 median_ms=11.156
+  masked_prefix_akita/replay min_ms=0.000 median_ms=0.000
+shape_and_pad_layout min_ms=0.101 median_ms=0.103
+stages_replay min_ms=1.011 median_ms=1.062
+  stages_replay/pad_check min_ms=0.000 median_ms=0.000
+total min_ms=19.738 median_ms=19.977
+unattributed min_ms=0.004 median_ms=0.004
+verify_claims min_ms=0.009 median_ms=0.010
+Verify 8T iterations=5
+akita_zk_tail min_ms=3.711 median_ms=4.632
+  akita_zk_tail/completion_opening min_ms=2.292 median_ms=2.377
+  akita_zk_tail/fused_sumcheck min_ms=1.092 median_ms=1.220
+    akita_zk_tail/fused_sumcheck/matrix_scan min_ms=0.811 median_ms=0.848
+    akita_zk_tail/fused_sumcheck/pad_adjoint min_ms=0.098 median_ms=0.169
+  akita_zk_tail/product_sumcheck min_ms=0.001 median_ms=0.002
+  akita_zk_tail/projection min_ms=0.002 median_ms=0.003
+  akita_zk_tail/sigma min_ms=0.028 median_ms=0.031
+finish_relation min_ms=0.458 median_ms=0.481
+masked_prefix_akita min_ms=4.368 median_ms=5.082
+  masked_prefix_akita/replay min_ms=0.000 median_ms=0.000
+shape_and_pad_layout min_ms=0.104 median_ms=0.106
+stages_replay min_ms=1.020 median_ms=1.067
+  stages_replay/pad_check min_ms=0.000 median_ms=0.000
+total min_ms=9.674 median_ms=11.855
+unattributed min_ms=0.004 median_ms=0.004
+verify_claims min_ms=0.009 median_ms=0.010
+pol proof_bytes=108770 sizes_bytes={"completion_opening":71493,"masked_prefix":12238,"masked_tape":20455,"pad":256,"run_salt":32,"tail":74850} prover_preprocess_ms=51.385 verifier_preprocess_cold_ms=11.929 verifier_preprocess_warm_ms=0.116 witness_ms=0.000
+  setup_nested_ns={"nested":{"akita_zk_shape_setup/akita_schedule_lookup":4959},"phases":{"akita_zk_catalog_load":8512583,"akita_zk_shape_setup":15094666,"akita_zk_tail_setup":483916}}
+test benchmark::clear_vs_akita_zk ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.71s
+
+        5.71 real        27.84 user         2.20 sys
+          1148731392  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               87202  page reclaims
+                1457  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   1  signals received
+                  97  voluntary context switches
+              215009  involuntary context switches
+        355536133930  instructions retired
+         95868035052  cycles elapsed
+          1123469352  peak memory footprint
+pol peak_rss_bytes=1148731392 peak_rss_mib=1095.516
+ZK-minus-clear unavailable without JOLT_BENCH_CLEAR_LOG
+BENCH_JSON {"chunk_bits":4,"mode":"zk","peak_rss_bytes":1148731392,"proof_bytes":108770,"prove":{"iterations":3,"nested":{"akita_stage0/TraceOneHotColumn::commit_inner":{"median_ms":164.097708,"min_ms":162.40125},"akita_stage0/akita_schedule_lookup":{"median_ms":0.000458,"min_ms":0.000416},"akita_stage0/trace_onehot_commit_accumulate":{"median_ms":152.591334,"min_ms":150.659875},"akita_stage0/trace_onehot_commit_merge_partials":{"median_ms":2.197542,"min_ms":2.159125},"akita_stage0/trace_onehot_commit_prepare":{"median_ms":0.000459,"min_ms":0.000458},"akita_stage0/trace_onehot_commit_prepare_ntt":{"median_ms":9.5015,"min_ms":9.161167},"akita_zk_masked_prefix/TraceOneHotColumn::decompose_fold_batch":{"median_ms":26.652208,"min_ms":26.43075},"akita_zk_masked_prefix/trace_onehot_coefficient_packing":{"median_ms":17.300709,"min_ms":16.738417},"akita_zk_masked_prefix/trace_onehot_decompose_accumulate":{"median_ms":26.098583,"min_ms":25.811875},"akita_zk_masked_prefix/trace_onehot_decompose_build_witness":{"median_ms":0.081042,"min_ms":0.059958},"akita_zk_masked_prefix/trace_onehot_decompose_expand_digits":{"median_ms":0.000291,"min_ms":0.00025},"akita_zk_masked_prefix/trace_onehot_decompose_prepare_rotations":{"median_ms":0.193125,"min_ms":0.190625},"akita_zk_tail/completion/completion_commit":{"median_ms":9.42275,"min_ms":9.402917},"akita_zk_tail/completion/completion_opening":{"median_ms":98.218292,"min_ms":94.379625},"akita_zk_tail/completion/fused_sumcheck":{"median_ms":28.912583,"min_ms":28.125583},"akita_zk_tail/completion/linear_weights":{"median_ms":22.382041,"min_ms":21.549875},"akita_zk_tail/completion/product_sumcheck":{"median_ms":0.09,"min_ms":0.056667},"akita_zk_tail/completion/projection":{"median_ms":4.137333,"min_ms":4.115875},"akita_zk_tail/sigma":{"median_ms":61.621417,"min_ms":58.950417},"akita_zk_tail/sigma/gaussian/sigma_cdt_worker":{"median_ms":62.294991,"min_ms":56.519029},"akita_zk_tail/sigma/gaussian/sigma_coins_worker":{"median_ms":44.253384,"min_ms":40.774293},"akita_zk_tail/sigma/gaussian/sigma_exp_worker":{"median_ms":66.373796,"min_ms":65.462497},"akita_zk_tail/sigma/sigma_attempts":{"median_count":1.0,"min_count":1.0},"akita_zk_tail/sigma/sigma_commit":{"median_ms":2.64575,"min_ms":2.6075},"akita_zk_tail/sigma/sigma_encode":{"median_ms":0.156709,"min_ms":0.14825},"akita_zk_tail/sigma/sigma_map":{"median_ms":3.193875,"min_ms":3.1795},"akita_zk_tail/sigma/sigma_quadratic":{"median_ms":13.261833,"min_ms":12.681625},"akita_zk_tail/sigma/sigma_response":{"median_ms":3.07275,"min_ms":3.04025}},"phases":{"akita_stage0":{"median_ms":204.833916,"min_ms":202.6535},"akita_zk_finish_relation":{"median_ms":1.781917,"min_ms":1.779709},"akita_zk_masked_prefix":{"median_ms":327.272916,"min_ms":317.28725},"akita_zk_pad_commit":{"median_ms":1.455333,"min_ms":1.429917},"akita_zk_pad_layout":{"median_ms":0.003209,"min_ms":0.002875},"akita_zk_replay_and_claims":{"median_ms":1.246416,"min_ms":1.12975},"akita_zk_tail":{"median_ms":226.82225,"min_ms":222.530292},"prove_stage1":{"median_ms":32.162459,"min_ms":31.692875},"prove_stage2":{"median_ms":42.838375,"min_ms":41.921542},"prove_stage3":{"median_ms":30.093125,"min_ms":27.30325},"prove_stage4":{"median_ms":53.600208,"min_ms":48.810708},"prove_stage5":{"median_ms":126.659,"min_ms":125.776459},"prove_stage6a":{"median_ms":37.640709,"min_ms":36.295667},"prove_stage6b":{"median_ms":142.282208,"min_ms":140.375208},"prove_stage7":{"median_ms":6.752166,"min_ms":6.647417},"release_retained_memory":{"median_ms":0.00079,"min_ms":0.000624},"unattributed":{"median_ms":0.242165,"min_ms":0.235543}},"total":{"median_ms":1222.775583,"min_ms":1219.490833}},"prover_preprocess_ms":51.384583,"setup_nested_ns":{"nested":{"akita_zk_shape_setup/akita_schedule_lookup":4959},"phases":{"akita_zk_catalog_load":8512583,"akita_zk_shape_setup":15094666,"akita_zk_tail_setup":483916}},"sizes_bytes":{"completion_opening":71493,"masked_prefix":12238,"masked_tape":20455,"pad":256,"run_salt":32,"tail":74850},"threads":8,"trace_length":1048576,"verifier_preprocess_cold_ms":11.928833,"verifier_preprocess_warm_ms":0.115708,"verify":{"1":{"iterations":5,"nested":{"akita_zk_tail/completion_opening":{"median_ms":3.630416,"min_ms":3.592708},"akita_zk_tail/fused_sumcheck":{"median_ms":3.184208,"min_ms":3.168},"akita_zk_tail/fused_sumcheck/matrix_scan":{"median_ms":2.585834,"min_ms":2.570625},"akita_zk_tail/fused_sumcheck/pad_adjoint":{"median_ms":0.086167,"min_ms":0.085084},"akita_zk_tail/product_sumcheck":{"median_ms":0.0015,"min_ms":0.001291},"akita_zk_tail/projection":{"median_ms":0.00275,"min_ms":0.002542},"akita_zk_tail/sigma":{"median_ms":0.030375,"min_ms":0.028959},"masked_prefix_akita/replay":{"median_ms":0.0,"min_ms":0.0},"stages_replay/pad_check":{"median_ms":0.0,"min_ms":0.0}},"phases":{"akita_zk_tail":{"median_ms":7.156125,"min_ms":7.106042},"finish_relation":{"median_ms":0.486375,"min_ms":0.468042},"masked_prefix_akita":{"median_ms":11.15625,"min_ms":11.014458},"shape_and_pad_layout":{"median_ms":0.103084,"min_ms":0.101083},"stages_replay":{"median_ms":1.0615,"min_ms":1.01075},"unattributed":{"median_ms":0.003917,"min_ms":0.003625},"verify_claims":{"median_ms":0.010458,"min_ms":0.008917}},"total":{"median_ms":19.977292,"min_ms":19.737667}},"8":{"iterations":5,"nested":{"akita_zk_tail/completion_opening":{"median_ms":2.377083,"min_ms":2.291833},"akita_zk_tail/fused_sumcheck":{"median_ms":1.22025,"min_ms":1.091792},"akita_zk_tail/fused_sumcheck/matrix_scan":{"median_ms":0.847583,"min_ms":0.810833},"akita_zk_tail/fused_sumcheck/pad_adjoint":{"median_ms":0.169208,"min_ms":0.097542},"akita_zk_tail/product_sumcheck":{"median_ms":0.0015,"min_ms":0.001416},"akita_zk_tail/projection":{"median_ms":0.002584,"min_ms":0.002458},"akita_zk_tail/sigma":{"median_ms":0.030709,"min_ms":0.028},"masked_prefix_akita/replay":{"median_ms":0.0,"min_ms":0.0},"stages_replay/pad_check":{"median_ms":0.0,"min_ms":0.0}},"phases":{"akita_zk_tail":{"median_ms":4.632083,"min_ms":3.710833},"finish_relation":{"median_ms":0.481041,"min_ms":0.458084},"masked_prefix_akita":{"median_ms":5.0815,"min_ms":4.367958},"shape_and_pad_layout":{"median_ms":0.105584,"min_ms":0.103792},"stages_replay":{"median_ms":1.067458,"min_ms":1.019958},"unattributed":{"median_ms":0.004417,"min_ms":0.003667},"verify_claims":{"median_ms":0.010125,"min_ms":0.009125}},"total":{"median_ms":11.854709,"min_ms":9.673583}}},"witness_ms":0.000209,"workload":"pol"}
+test benchmark::clear_vs_akita_zk ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.72s
+
