@@ -361,15 +361,27 @@ fn every_cap(shapes: &A2Shapes, spec: Spec, ranked: &mut Vec<A2Row>) -> usize {
 /// of prover A's sweep ([`FRI_SHAPES`]) at the blowup of its smallest main
 /// row, re-tuned, the feasible ones ranked by expected bytes.
 pub fn fri_cells(shapes: &A2Shapes, main: &[A2Row]) -> Vec<BFriCell<A2Row>> {
-    let mut grid: Vec<rows_b::Shape> = Vec::new();
+    rows_b::shape_cells_of(main, Section::FriShape, &fri_shapes(), |spec, ranked| {
+        every_cap(shapes, spec, ranked)
+    })
+}
+
+/// The shapes of one FRI shape cell without the caps: prover A's arities
+/// and final lengths ([`FRI_SHAPES`] with the caps).
+pub fn fri_shapes() -> Vec<rows_b::Shape> {
+    let mut grid = Vec::new();
     for log_arity in LOG_ARITIES {
         for log_final in LOG_FINALS {
             grid.push((0, log_arity, log_final, false, Batching::Powers));
         }
     }
-    rows_b::shape_cells_of(main, Section::FriShape, &grid, |spec, ranked| {
-        every_cap(shapes, spec, ranked)
-    })
+    grid
+}
+
+/// The folds of the extended sweep, `(log_first_folding, log_arity,
+/// coset_leaves)`.
+pub fn fri_folds() -> Vec<(usize, usize, bool)> {
+    LOG_ARITIES.map(|a| (0, a, false)).to_vec()
 }
 
 /// The extended sweep (module documentation) on the suites
@@ -380,7 +392,6 @@ pub fn fri_extended_cells(
     main: &[A2Row],
     cells: &[BFriCell<A2Row>],
 ) -> Vec<BFriCell<A2Row>> {
-    let folds: Vec<(usize, usize, bool)> = LOG_ARITIES.map(|a| (0, a, false)).to_vec();
     rows_b::extended_cells_of(
         main,
         cells,
@@ -390,7 +401,7 @@ pub fn fri_extended_cells(
             regime: Some(regime),
             ..main_specs(&[suite_ext], QUERY_POW, MAX_GRINDING)[0]
         },
-        &folds,
+        &fri_folds(),
         |spec, ranked| every_cap(shapes, spec, ranked),
     )
 }

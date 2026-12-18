@@ -1214,20 +1214,26 @@ pub fn fri_extended_cells(
     main: &[BRow],
     cells: &[BFriCell],
 ) -> Vec<BFriCell> {
-    let mut folds = Vec::new();
-    for log_arity in LOG_ARITIES {
-        for coset_leaves in [false, true] {
-            folds.push((0, log_arity, coset_leaves));
-        }
-    }
     extended_cells(
         instances,
         main,
         cells,
         Prover::BFri,
         Section::FriExtended,
-        &folds,
+        &fri_folds(),
     )
+}
+
+/// The folds of FRI's extended sweep, `(log_first_folding, log_arity,
+/// coset_leaves)`.
+pub fn fri_folds() -> Vec<(usize, usize, bool)> {
+    let mut folds = Vec::new();
+    for log_arity in LOG_ARITIES {
+        for coset_leaves in [false, true] {
+            folds.push((0, log_arity, coset_leaves));
+        }
+    }
+    folds
 }
 
 /// `n` rows of `rows` spread evenly over them (all of them if fewer).

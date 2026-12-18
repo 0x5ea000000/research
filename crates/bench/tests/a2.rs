@@ -668,18 +668,43 @@ fn peer(prover: Prover, file: &str, records: Vec<Record>) -> Peer {
     }
 }
 
-/// The last cell of each PoL conjectured row of a comparison's table of
-/// smallest proofs (the bytes' ratio), by scope.
-fn ratios(table: &str) -> Vec<String> {
-    table
+/// The cells of column `head` (its `nth` of that name) of a comparison's
+/// table of smallest proofs, in the rows of `row` (statement, regime), by
+/// scope.
+fn column(table: &str, row: (&str, &str), head: &str, nth: usize) -> Vec<String> {
+    let cells = |l: &str| -> Vec<String> {
+        l.trim_matches('|')
+            .split('|')
+            .map(|c| c.trim().to_string())
+            .collect()
+    };
+    let mut lines = table
         .lines()
-        .take_while(|l| !l.starts_with("| statement"))
-        .filter(|l| l.contains("| PoL | conjectured |"))
-        .map(|l| {
-            let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
-            cells.last().expect("a cell").to_string()
-        })
+        .skip_while(|l| !l.starts_with("| smallest"))
+        .take_while(|l| l.starts_with('|'));
+    let heads = cells(lines.next().expect("the table of smallest proofs"));
+    let at = heads
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| *h == head)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("{head}: {heads:?}"))
+        .0;
+    lines
+        .filter(|l| l.contains(&format!("| {} | {} |", row.0, row.1)))
+        .map(|l| cells(l).swap_remove(at))
         .collect()
+}
+
+/// The ratio of the bytes in each PoL conjectured row of a comparison's
+/// table of smallest proofs, by scope.
+fn ratios(table: &str) -> Vec<String> {
+    let head = table
+        .lines()
+        .find(|l| l.starts_with("| smallest"))
+        .and_then(|l| l.split('|').map(str::trim).find(|c| c.ends_with(" bytes")))
+        .unwrap_or_else(|| panic!("a ratio column: {table}"));
+    column(table, ("PoL", "conjectured"), head, 0)
 }
 
 /// A ratio compares the cells (section, statement, regime, suite and
@@ -709,7 +734,6 @@ fn ratios_compare_what_both_csvs_hold() {
             peer(Prover::A, "a.csv", vec![a_main(100_000)]),
         );
         assert_eq!(ratios(&table), ["0.80", "0.80"], "{table}");
-        assert!(!table.contains("10 000"), "{table}");
         // The same the other way round.
         let table = report_a2::against(
             Prover::A,
@@ -961,4 +985,310 @@ fn a2_keys_are_its_own() {
         rows_b::evaluate(&a2[0], instances.get(a2[0].suite_ext, a2[0].statement))
     }));
     assert!(refused.is_err(), "an A2 spec is not prover B's");
+}
+
+/// Each comparison states what each side searched, from the sweeps' own
+/// grids: the shapes per cell of the shape sweep and their axes, the
+/// extended sweep's, what is measured of them, and whether a frontier is.
+#[test]
+fn comparisons_state_each_search() {
+    let row = |p| synthetic(p, Section::Main, SuiteExt::KbRpoKb5, POL, 3, 80_000);
+    let own = csv("a2.csv", vec![row(Prover::A2)]);
+    let table = |p| report_a2::against(Prover::A2, &own, &peer(p, "peer.csv", vec![row(p)]));
+    let search = |table: &str, name: &str| -> String {
+        table
+            .lines()
+            .find(|l| l.starts_with(&format!("- **Search, {name}.**")))
+            .unwrap_or_else(|| panic!("{name}'s search: {table}"))
+            .to_string()
+    };
+    let holds = |line: &str, parts: &[&str]| {
+        for part in parts {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+    };
+    let frontier = "a frontier pass measures";
+    let a = table(Prover::A);
+    holds(
+        &search(&a, "A2"),
+        &[
+            "120 shapes per cell (arity 2, 4, 8, 16; final length 1, 2, 4, 8, 16, 32; cap height 0, 1, 2, 3, 4; no input coset leaves; powers batching)",
+            "blowup 2, 4, 8, 16, 32, 64, 128; final length 1, 2, 4, 8, 16, 32, 64, 128; both widened up to 1024",
+            "the 3 shapes of each cell",
+            frontier,
+        ],
+    );
+    let line = search(&a, "prover A");
+    holds(
+        &line,
+        &[
+            "120 shapes per cell",
+            "blowup 2, 4, 8, 16, 32, 64, 128; final length 32, 64, 128; not widened; arity 8, 16;",
+            "the 3 shapes of each cell",
+            "no frontier pass",
+        ],
+    );
+    assert!(!line.contains(frontier), "{line}");
+    for (prover, name, parts) in [
+        (
+            Prover::BFri,
+            "B-FRI",
+            [
+                "480 shapes per cell (arity 2, 4, 8, 16;",
+                "with and without input coset leaves; independent and powers batching",
+            ],
+        ),
+        (
+            Prover::BStir,
+            "B-STIR",
+            [
+                "840 shapes per cell (first fold 2, 4, 8, 16; later folds 4, 8, 16; final length 1, 2, 4, 8, 16, 32, 64;",
+                "input leaves the first fold's cosets; independent and powers batching",
+            ],
+        ),
+        (
+            Prover::BWhir,
+            "B-WHIR",
+            [
+                "1280 shapes per cell (first fold 2, 4, 8, 16; later folds 2, 4, 8, 16; final length 1, 2, 4, 8, 16, 32, 64, 128;",
+                "input leaves the first fold's cosets; independent and powers batching",
+            ],
+        ),
+    ] {
+        let table = table(prover);
+        holds(&search(&table, name), &parts);
+        holds(
+            &search(&table, name),
+            &["both widened up to 1024", frontier],
+        );
+        holds(&search(&table, "A2"), &["120 shapes per cell", frontier]);
+    }
+    let doc = report_a2::markdown(&own, &[]);
+    assert!(
+        !doc.to_lowercase().contains("like for like"),
+        "the searches differ"
+    );
+}
+
+/// What pairing leaves out is named, by section, suite and extension, regime
+/// and statement, on each side, with its rows.
+#[test]
+fn cells_left_out_are_named() {
+    use Section::{FriExtended, Main, WhirExtended};
+    use SuiteExt::{KbP2Kb5, KbRpoKb5, KbRpoKb8};
+    let jb = |st| (st, Regime::ProvenJb);
+    let a2 = |section, se, cell| synthetic(Prover::A2, section, se, cell, 3, 80_000);
+    let whir = |section, se, cell| synthetic(Prover::BWhir, section, se, cell, 3, 80_000);
+    let mine = vec![
+        a2(Main, KbRpoKb5, POL),
+        a2(FriExtended, KbRpoKb5, jb(Statement::Pol)),
+        a2(FriExtended, KbRpoKb5, jb(Statement::ZkTransfer)),
+        a2(FriExtended, KbRpoKb5, POL),
+        a2(Main, KbP2Kb5, POL),
+    ];
+    let theirs = vec![
+        whir(Main, KbRpoKb5, POL),
+        whir(WhirExtended, KbRpoKb8, jb(Statement::Pol)),
+    ];
+    let table = report_a2::against(
+        Prover::A2,
+        &csv("a2.csv", mine),
+        &peer(Prover::BWhir, "whir.csv", theirs),
+    );
+    for line in [
+        "- A2, 4 rows: extended sweep: kb-rpo KB⁵ proven-JB (ZKTransfer, PoL), conjectured (PoL); main: kb-p2 KB⁵ conjectured (PoL).",
+        "- B-WHIR, 1 row: extended sweep: kb-rpo KB⁸ proven-JB (PoL).",
+    ] {
+        assert!(table.lines().any(|l| l == line), "{line}\n{table}");
+    }
+    // Nothing left out: said.
+    let table = report_a2::against(
+        Prover::A2,
+        &csv("a2.csv", vec![a2(Main, KbRpoKb5, POL)]),
+        &peer(Prover::BWhir, "whir.csv", vec![whir(Main, KbRpoKb5, POL)]),
+    );
+    assert!(table.lines().any(|l| l == "- A2: nothing."), "{table}");
+    assert!(table.lines().any(|l| l == "- B-WHIR: nothing."), "{table}");
+}
+
+/// A prover's smaller proof that pairing leaves out stands next to its
+/// paired one, labelled, on either side and in both tables; it enters no
+/// ratio, and without one nothing is added.
+#[test]
+fn smaller_unpaired_proofs_are_shown() {
+    use Section::{Main, StirExtended, StirShape};
+    let se = SuiteExt::KbRpoKb5;
+    let a2 = |bytes| synthetic(Prover::A2, Main, se, POL, 3, bytes);
+    let stir = |section, lb, bytes| synthetic(Prover::BStir, section, se, POL, lb, bytes);
+    let table = report_a2::against(
+        Prover::A2,
+        &csv("a2.csv", vec![a2(80_000)]),
+        &peer(
+            Prover::BStir,
+            "stir.csv",
+            vec![
+                stir(Main, 3, 100_000),
+                stir(StirShape, 3, 70_000),
+                stir(StirExtended, 9, 40_000),
+            ],
+        ),
+    );
+    assert_eq!(ratios(&table), ["0.80"; 3], "{table}");
+    let row = ("PoL", "conjectured");
+    let g = |x: f64| pq_bench::report::group(x);
+    assert_eq!(
+        column(&table, row, "bytes", 0),
+        vec![format!("**{}**", g(80_000.0)); 3]
+    );
+    let with = |x: f64, what: &str| {
+        format!(
+            "**{}** (not paired: {}, {what} on kb-rpo KB⁵)",
+            g(100_000.0),
+            g(x)
+        )
+    };
+    assert_eq!(
+        column(&table, row, "bytes", 1),
+        [
+            with(70_000.0, "shape sweep"),
+            with(40_000.0, "extended sweep"),
+            with(40_000.0, "extended sweep"),
+        ]
+    );
+    let cell = format!("{} (not paired: {})", g(100_000.0), g(70_000.0));
+    assert!(
+        table.contains(&format!("| {} | {cell} | 0.80 |", g(80_000.0))),
+        "{table}"
+    );
+    assert!(table.contains("“Not paired”"), "{table}");
+    // Next to prover A, within the budget, a smaller A2 proof beyond the
+    // range A searched is shown too.
+    let a = peer(
+        Prover::A,
+        "a.csv",
+        vec![synthetic(Prover::A, Main, se, POL, 3, 100_000)],
+    );
+    let far = synthetic(Prover::A2, Main, se, POL, 9, 30_000);
+    let table = report_a2::against(Prover::A2, &csv("a2.csv", vec![a2(80_000), far]), &a);
+    assert_eq!(ratios(&table), ["0.80"; 2], "{table}");
+    assert_eq!(
+        column(&table, row, "bytes", 0),
+        [
+            format!("**{}**", g(80_000.0)),
+            format!(
+                "**{}** (not paired: {}, main on kb-rpo KB⁵)",
+                g(80_000.0),
+                g(30_000.0)
+            ),
+        ]
+    );
+}
+
+/// A figure that only a frontier pass measured says so on its row, and next
+/// to prover A, which has none, a second ratio leaves such rows out. On
+/// B-FRI's committed CSV, whose extended sweep and frontier A2's follow, the
+/// rows named are those outside the three smallest shapes by the size model
+/// of their cell.
+#[test]
+fn frontier_rows_are_marked_next_to_prover_a() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks");
+    let read = |stem: &str| Csv::read(&dir.join(format!("{stem}.csv"))).expect("a committed CSV");
+    let (fri, a) = (
+        read(rows_b::CSV_STEM),
+        read(pq_bench::fast_report::CSV_STEM),
+    );
+    let mut cells: BTreeMap<[String; 4], Vec<&Record>> = BTreeMap::new();
+    for r in &fri.records {
+        if r.get("section") == "fri-extended" && r.get("status") == "feasible" {
+            let cell = ["statement", "regime", "suite", "ext"].map(|c| r.get(c));
+            cells.entry(cell).or_default().push(r);
+        }
+    }
+    let mut frontier = BTreeSet::new();
+    for rows in cells.values_mut() {
+        rows.sort_by(|a, b| {
+            let m = |r: &Record| r.num("model_bytes").expect("a model");
+            m(a).total_cmp(&m(b))
+        });
+        for r in &rows[rows::TOP..] {
+            assert!(r.num("log_blowup") <= Some(7.0) && r.num("log_final") <= Some(7.0));
+            frontier.insert(r.get("key"));
+        }
+    }
+    assert!(frontier.len() > 20, "{} frontier rows", frontier.len());
+    let peer_a = Peer {
+        prover: Prover::A,
+        csv: Ok(a.clone()),
+    };
+    let table = report_a2::against(Prover::BFri, &fri, &peer_a);
+    assert!(
+        table.contains(&format!(
+            "{} of them by the frontier pass alone",
+            frontier.len()
+        )),
+        "{table}"
+    );
+    // The paired CSVs, recomputed here.
+    let [own, theirs] = report_a2::paired(&fri.records, &a.records);
+    let in_range =
+        |r: &&Record| r.num("log_blowup") <= Some(7.0) && r.num("log_final") <= Some(7.0);
+    let mut marked = 0;
+    for statement in ["ZKTransfer", "PoL"] {
+        for regime in ["proven-UDR", "proven-JB", "conjectured"] {
+            let smallest = |rows: &[Record], keep: &dyn Fn(&Record) -> bool| -> (f64, String) {
+                rows.iter()
+                    .filter(|r| {
+                        r.get("statement") == statement
+                            && r.get("regime") == regime
+                            && r.get("status") == "feasible"
+                            && r.num("bytes_mean").is_some()
+                    })
+                    .filter(in_range)
+                    .filter(|r| keep(r))
+                    .map(|r| (r.num("bytes_mean").expect("bytes"), r.get("key")))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .expect("a row")
+            };
+            let within = |r: &Record| r.get("within_budget") == "true";
+            let expected: Vec<(bool, String, String)> = [false, true]
+                .into_iter()
+                .map(|budget| {
+                    let keep = |r: &Record| !budget || within(r);
+                    let (b, key) = smallest(&own, &keep);
+                    let (bare, _) =
+                        smallest(&own, &|r| keep(r) && !frontier.contains(&r.get("key")));
+                    let (a, _) = smallest(&theirs, &keep);
+                    let ratio = |x: f64| format!("{:.2}", x / a);
+                    (frontier.contains(&key), ratio(b), ratio(bare))
+                })
+                .collect();
+            let row = (statement, regime);
+            let names = column(&table, row, "B-FRI", 0);
+            let ratio = column(&table, row, "B-FRI / prover A bytes", 0);
+            let bare = column(
+                &table,
+                row,
+                "B-FRI / prover A bytes, without frontier rows",
+                0,
+            );
+            for (i, (is_frontier, with, without)) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    names[i].ends_with(" (frontier row)"),
+                    is_frontier,
+                    "{row:?}"
+                );
+                assert_eq!((&ratio[i], &bare[i]), (&with, &without), "{row:?}");
+                marked += usize::from(is_frontier);
+            }
+        }
+    }
+    assert!(marked > 0, "a headline figure comes from the frontier");
+    // Prover A's rows are never marked, and next to B, which has a frontier
+    // pass too, there is no second ratio.
+    assert!(!column(&table, ("PoL", "conjectured"), "prover A", 0)[0].contains("frontier"));
+    let same = Peer {
+        prover: Prover::BFri,
+        csv: Ok(fri.clone()),
+    };
+    assert!(!report_a2::against(Prover::A2, &fri, &same).contains("without frontier rows"));
 }

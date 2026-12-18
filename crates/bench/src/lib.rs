@@ -22,7 +22,7 @@
 //! - [`mod@measure`]: one row's proofs, verifications and byte breakdown.
 //! - [`rows_a2`], [`measure_a2`], [`report_a2`]: prover A2's row sets (sized
 //!   by `pq_security::prover_a2`), its measurement and its document's tables,
-//!   next to each other prover's, like for like.
+//!   next to each other prover's over the cells both CSVs hold.
 //! - [`rows_b`], [`measure_b`], [`report_b`]: prover B's row sets (sized by
 //!   `pq_security::prover_b`, `pq_security::prover_b_stir` and
 //!   `pq_security::prover_b_whir`), its measurement and its FRI document's
