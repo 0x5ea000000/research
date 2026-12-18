@@ -60,7 +60,7 @@ use crate::rng::{BulkRng, ProofRng, os_entropy};
 use crate::{ProofChallenger, ProofCompression, ProofLeafHasher};
 
 /// Salt elements per leaf of a hiding Merkle tree (D4, spec §1.5): 3 on
-/// Goldilocks (192 bits), 5 on KoalaBear (154.9 bits).
+/// Goldilocks (191 bits, floored), 5 on KoalaBear (154).
 pub const fn salt_elems<S: Suite>() -> usize {
     if S::F::ORDER_U64 > u32::MAX as u64 {
         3
@@ -120,6 +120,27 @@ impl ZkParams {
         }
     }
 
+    /// The named minimum of a verifier of the statements: the baseline's
+    /// shape (`ρ = 1/8`, binary folding to a constant, the root as the cap,
+    /// 16 bits of query grinding) with the fewest queries that reach 128
+    /// classical bits, composed, in the proven unique-decoding regime: 137 on
+    /// Goldilocks, 135 on KoalaBear. The same for ZKTransfer, PoL and PoQ, the
+    /// suites of the field and its two extensions; `pq-security`'s tests
+    /// check every combination, the zero-knowledge accounting included.
+    /// Other shapes, or the other regimes, take the calculator
+    /// (`pq_security::assess`): a verifier that takes its parameters from
+    /// elsewhere has no 128-bit claim from this crate.
+    pub const fn minimum<F: PrimeField64>(extension_degree: usize) -> Self {
+        Self {
+            num_queries: if F::ORDER_U64 > u32::MAX as u64 {
+                137
+            } else {
+                135
+            },
+            ..Self::baseline(extension_degree)
+        }
+    }
+
     /// The proof-of-work bit counts, in transcript order: lookup,
     /// out-of-domain, batch, commit, query.
     pub const fn pow_bits(&self) -> [usize; 5] {
@@ -132,14 +153,30 @@ impl ZkParams {
         ]
     }
 
-    /// Every proof-of-work bit count `g` has `2^g < p`: the challenger
-    /// samples a `g`-bit value from one element (spec §1.5, "Proof of
-    /// work"), and panics otherwise.
+    /// Every proof-of-work bit count is at most the field's cap
+    /// ([`max_pow_bits`]).
     pub fn pow_bits_fit<F: PrimeField64>(&self) -> bool {
-        self.pow_bits()
-            .iter()
-            .all(|&g| g < u64::BITS as usize && (1u64 << g) < F::ORDER_U64)
+        self.pow_bits().iter().all(|&g| g <= max_pow_bits::<F>())
     }
+}
+
+/// The least number `λ_g = ⌊(p − 1)/2^g⌋ + 1` of valid proof-of-work
+/// outcomes admitted ([`max_pow_bits`]): `e^{−λ_g} ≤ 2^−128` needs `λ_g ≥
+/// 128·ln 2`.
+const MIN_WITNESSES: u64 = 89;
+
+/// The largest proof-of-work bits `g` of `F` with `⌊(p − 1)/2^g⌋ + 1 ≥ 89`:
+/// 24 on KoalaBear, 57 on Goldilocks (spec §1.5, *Proof of work*). The
+/// witness is one element, so a transcript state has none with probability
+/// about `e^{−λ_g}`: up to the cap an honest prover fails with probability
+/// below `2^−128`. The security calculator has the same cap
+/// (`pq_security::pow::max_pow_bits`).
+pub const fn max_pow_bits<F: PrimeField64>() -> usize {
+    let mut g = 0;
+    while g < 63 && ((F::ORDER_U64 - 1) >> (g + 1)) + 1 >= MIN_WITNESSES {
+        g += 1;
+    }
+    g
 }
 
 type Packing<S> = <<S as Suite>::F as Field>::Packing;
@@ -202,11 +239,12 @@ pub enum ZkProveError {
     Entropy(String),
     /// The replay of an attempt's proof failed (a prover bug).
     Replay(String),
-    /// Plonky3's prover panicked, other than on `ζ` in the LDE coset
-    /// ([`retry::LDE_COSET_PANIC`]): its message; not retried.
+    /// Plonky3's prover panicked, other than on `ζ = 0` or `ζ` in the LDE
+    /// coset ([`retry::ZERO_POINT_PANIC`], [`retry::LDE_COSET_PANIC`]): its
+    /// message; not retried.
     Panic(String),
-    /// Every attempt drew a rejected challenge or hit Plonky3's panic on `ζ`
-    /// in the LDE coset ([`retry::LDE_COSET_PANIC`]).
+    /// Every attempt drew a rejected challenge or hit one of Plonky3's panics
+    /// on `ζ` ([`retry::ZERO_POINT_PANIC`], [`retry::LDE_COSET_PANIC`]).
     TooManyRetries {
         /// The attempts made.
         attempts: usize,
@@ -263,10 +301,13 @@ where
     /// length, `SALT` not its salt length, or `EF` not a permitted extension
     /// ([`pq_air::config::permitted_extension`]: GL³ or GL⁵ on Goldilocks,
     /// KB⁵ or KB⁸ on KoalaBear; never GL² or KB⁴). When called, if `params`
-    /// has fewer random codewords than the extension degree, a proof-of-work
-    /// bit count `g` with `2^g ≥ p` ([`ZkParams::pow_bits_fit`]: the
-    /// prover's and the verifier's challenger would panic), or a parameter
-    /// not below `p` (the binding encodes each as one element).
+    /// has a zero blowup, query count or folding arity (Plonky3's verifier
+    /// accepts no proof of it), fewer random codewords than the extension
+    /// degree, a proof-of-work bit count above the field's cap
+    /// ([`ZkParams::pow_bits_fit`]: an honest prover could find no witness),
+    /// or a parameter not below `p` (the binding encodes each as one
+    /// element). The checks that need the circuit are
+    /// [`Self::check_circuit`]'s.
     ///
     /// GL³, GL⁵, KB⁵ and KB⁸ build:
     ///
@@ -325,13 +366,21 @@ where
                 "the challenge extension must be GL³, GL⁵, KB⁵ or KB⁸ (never GL² or KB⁴)"
             );
         };
+        assert!(params.log_blowup > 0, "log_blowup must be at least 1");
+        assert!(params.num_queries > 0, "at least one query");
+        assert!(
+            params.max_log_arity > 0,
+            "the folding arity must be at least 2"
+        );
         assert!(
             params.num_random_codewords >= EF::DIMENSION,
             "at least one random codeword per extension coordinate"
         );
         assert!(
             params.pow_bits_fit::<S::F>(),
-            "every proof-of-work bit count g must have 2^g below p"
+            "{} grinding bits exceed the field's proof-of-work cap of {}",
+            params.pow_bits().into_iter().max().unwrap_or(0),
+            max_pow_bits::<S::F>()
         );
         let config = Self {
             statement,
@@ -576,10 +625,68 @@ where
         }
     }
 
+    /// The checks of this configuration that depend on the circuit's height,
+    /// the refusals of the security calculator (`pq_security`) among them:
+    /// the final polynomial below the committed height `2h`; the LDE coset
+    /// `2h·blowup` within the field's two-adicity (so a query index has at
+    /// most 24 bits on KoalaBear, spec §1.5); the salt rule of the
+    /// zero-knowledge accounting, `⌊SALT·log2 p⌋ ≥ 128 + log2 L` over the
+    /// `L` salted leaves of a proof's private trees (spec §1.5), which fails
+    /// on KoalaBear for an LDE coset of `2^24` points. [`Self::setup_key`]
+    /// and [`Self::verify`] run them before committing anything.
+    ///
+    /// # Errors
+    ///
+    /// The first refusal, in words.
+    pub fn check_circuit(&self, circuit: &Circuit<S>) -> Result<(), String> {
+        let p = &self.params;
+        let log_trace = circuit.height().trailing_zeros() as usize + 1;
+        if log_trace <= p.log_final_poly_len {
+            return Err(format!(
+                "the committed height 2^{log_trace} must exceed the final polynomial 2^{}",
+                p.log_final_poly_len
+            ));
+        }
+        let log_lde = log_trace.saturating_add(p.log_blowup);
+        let two_adicity = S::F::TWO_ADICITY;
+        if log_lde > two_adicity {
+            return Err(format!(
+                "the LDE coset 2^{log_lde} exceeds the two-adicity 2^{two_adicity}"
+            ));
+        }
+        // The randomizer, main and quotient trees, the LogUp tree, then
+        // every FRI layer.
+        let input_trees = 3 + u64::from(!circuit.packed_lookups(true).is_empty());
+        let mut leaves = input_trees << log_lde;
+        let mut height = log_lde;
+        for log_arity in p3_fri::fold_schedule(
+            &[log_lde],
+            p.log_blowup + p.log_final_poly_len,
+            p.max_log_arity,
+        ) {
+            height -= log_arity;
+            leaves += 1 << height;
+        }
+        let salt_bits = (SALT as f64 * (S::F::ORDER_U64 as f64).log2()).floor();
+        if salt_bits < 128.0 + (leaves as f64).log2() {
+            return Err(format!(
+                "salt rule: {salt_bits} salt bits below 128 + log2 of {leaves} leaves"
+            ));
+        }
+        Ok(())
+    }
+
     /// The circuit's prover data with the public preprocessed salts (a
     /// verifier rebuilds the key);
     /// its `common` part is the verifier key, the same on every call.
+    ///
+    /// # Errors
+    ///
+    /// [`ProveError::Configuration`] for a circuit [`Self::check_circuit`]
+    /// refuses, before anything is committed.
     pub fn setup_key(&self, circuit: &Circuit<S>) -> Result<ZkKey<S, EF, W, D, SALT>, ProveError> {
+        self.check_circuit(circuit)
+            .map_err(ProveError::Configuration)?;
         // Plonky3's setup commits the preprocessed columns with the PCS
         // alone (`ProverData::from_airs_and_degrees`): no transcript is
         // read, and no binding exists before a proof's byte inputs.
@@ -609,7 +716,8 @@ where
     /// [`Self::checks_trace`], then proven with fresh hedged randomness
     /// (operating-system entropy, the bulk generator [`Self::bulk_rng`]) until
     /// the proof's challenges are good ([`Challenges::is_good`]: `α` in no
-    /// proper subfield, `ζ` in neither the trace domain nor the LDE coset),
+    /// proper subfield, `ζ` not `0` and in neither the trace domain nor the
+    /// LDE coset),
     /// at most [`retry::MAX_ATTEMPTS`] attempts. The transcript and the hedge
     /// start with the binding of `circuit` and `byte_inputs`
     /// ([`Self::binding`]; byte inputs not the statement's are
@@ -646,9 +754,10 @@ where
     /// a verifier key rebuilt from the circuit and this configuration
     /// (statement, suite, parameters), the transcript bound to them
     /// ([`Self::binding`]). Byte inputs not the statement's are
-    /// [`VerifyError::ByteInputs`], before anything is absorbed. Malformed
-    /// input is an `Err`, never a panic; a proof of the non-ZK degree is
-    /// [`VerifyError::ZkMismatch`].
+    /// [`VerifyError::ByteInputs`], before anything is absorbed; a circuit
+    /// [`Self::check_circuit`] refuses is [`VerifyError::Configuration`].
+    /// Malformed input is an `Err`, never a panic; a proof of the non-ZK
+    /// degree is [`VerifyError::ZkMismatch`].
     pub fn verify(
         &self,
         circuit: &Circuit<S>,
@@ -657,6 +766,8 @@ where
         proof: &ZkProof<S, EF, W, D, SALT>,
     ) -> Result<(), VerifyError> {
         let binding = self.binding(circuit, byte_inputs)?;
+        self.check_circuit(circuit)
+            .map_err(VerifyError::Configuration)?;
         circuit.verify(&self.key_config(self.challenger(&binding)), publics, proof)
     }
 
@@ -796,13 +907,113 @@ mod tests {
         }
     }
 
-    /// A proof-of-work bit count `g` with `2^g ≥ p`, at any site, is refused
-    /// when the configuration is built, not by a panic of the challenger
-    /// inside the prover or the verifier; `2^g < p` builds.
+    type Gl3 = CubicTrinomialExtensionField<Goldilocks>;
+    type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
+
+    /// The panic message of `ZkConfig::new` with `params` on kb-rpo, KB⁵;
+    /// `None` if it builds.
+    fn refused_kb(params: ZkParams) -> Option<String> {
+        std::panic::catch_unwind(|| {
+            ZkConfig::<KbRpo, Kb5, 24, 9, 5>::new(StatementId::POL, params);
+        })
+        .err()
+        .map(|e| match e.downcast::<String>() {
+            Ok(message) => *message,
+            Err(e) => e.downcast_ref::<&str>().expect("a message").to_string(),
+        })
+    }
+
+    /// A zero blowup, query count or folding arity is refused when the
+    /// configuration is built: Plonky3's verifier accepts no proof of it.
+    #[test]
+    fn degenerate_parameters_refused() {
+        let baseline = ZkParams::baseline(5);
+        assert_eq!(refused_kb(baseline), None);
+        for (params, message) in [
+            (
+                ZkParams {
+                    log_blowup: 0,
+                    ..baseline
+                },
+                "log_blowup must be at least 1",
+            ),
+            (
+                ZkParams {
+                    num_queries: 0,
+                    ..baseline
+                },
+                "at least one query",
+            ),
+            (
+                ZkParams {
+                    max_log_arity: 0,
+                    ..baseline
+                },
+                "the folding arity must be at least 2",
+            ),
+        ] {
+            assert_eq!(refused_kb(params).as_deref(), Some(message));
+        }
+    }
+
+    /// The checks that need the circuit's height: the final polynomial
+    /// below the committed height, the LDE coset within the two-adicity and
+    /// the salt rule. Their boundaries, then refused by `setup_key` before
+    /// anything is committed, and by `verify`.
+    #[test]
+    fn circuit_height_checked_at_setup() {
+        let kb = circuit::<KbRpo>();
+        let gl = circuit::<GlP2>();
+        let refused_kb = |params: ZkParams| {
+            ZkConfig::<KbRpo, Kb5, 24, 9, 5>::new(StatementId::POL, params).check_circuit(&kb)
+        };
+        let refused_gl = |params: ZkParams| {
+            ZkConfig::<GlP2, Gl3, 12, 4, 3>::new(StatementId::POL, params).check_circuit(&gl)
+        };
+        let blowup = |degree: usize, log_blowup: usize| ZkParams {
+            log_blowup,
+            ..ZkParams::baseline(degree)
+        };
+        let (log_kb, log_gl) = [kb.height(), gl.height()]
+            .map(|h| h.trailing_zeros() as usize + 1)
+            .into();
+        // KoalaBear: 2^24 points have more than 2^26 salted leaves, against
+        // ⌊5·log2 p⌋ = 154 salt bits; 2^25 have no coset.
+        assert_eq!(refused_kb(blowup(5, 23 - log_kb)), Ok(()));
+        let salt = refused_kb(blowup(5, 24 - log_kb)).expect_err("the salt rule");
+        assert!(salt.contains("salt rule: 154 salt bits"), "{salt}");
+        let domain = refused_kb(blowup(5, 25 - log_kb)).expect_err("the two-adicity");
+        assert_eq!(domain, "the LDE coset 2^25 exceeds the two-adicity 2^24");
+        // Goldilocks: the two-adicity alone.
+        assert_eq!(refused_gl(blowup(3, 32 - log_gl)), Ok(()));
+        let domain = refused_gl(blowup(3, 33 - log_gl)).expect_err("the two-adicity");
+        assert_eq!(domain, "the LDE coset 2^33 exceeds the two-adicity 2^32");
+        // The final polynomial.
+        let last = |log_final_poly_len: usize| ZkParams {
+            log_final_poly_len,
+            ..ZkParams::baseline(5)
+        };
+        assert_eq!(refused_kb(last(log_kb - 1)), Ok(()));
+        let height = refused_kb(last(log_kb)).expect_err("no fold");
+        assert_eq!(
+            height,
+            format!("the committed height 2^{log_kb} must exceed the final polynomial 2^{log_kb}")
+        );
+
+        for params in [blowup(5, 25 - log_kb), last(log_kb)] {
+            let zk = ZkConfig::<KbRpo, Kb5, 24, 9, 5>::new(StatementId::POL, params);
+            assert!(matches!(
+                zk.setup_key(&kb),
+                Err(ProveError::Configuration(_))
+            ));
+        }
+    }
+
+    /// A proof-of-work bit count above the field's cap (24 on KoalaBear, 57
+    /// on Goldilocks), at any site, is refused when the configuration is
+    /// built: above it an honest prover may find no witness; the cap builds.
     #[test]
     fn pow_bits_checked_at_construction() {
-        type Gl3 = CubicTrinomialExtensionField<Goldilocks>;
-        type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
         let with = |degree: usize, site: usize, g: usize| {
             let mut params = ZkParams::baseline(degree);
             *[
@@ -827,24 +1038,18 @@ mod tests {
             .is_ok()
         };
         for site in 0..5 {
-            // Goldilocks: 2^63 < p < 2^64; KoalaBear: 2^30 < p < 2^31.
-            assert!(gl(with(3, site, 63)), "GL site {site}");
-            assert!(kb(with(5, site, 30)), "KB site {site}");
-            for g in [64, 65, 200] {
+            assert!(gl(with(3, site, 57)), "GL site {site}");
+            assert!(kb(with(5, site, 24)), "KB site {site}");
+            for g in [58, 63, 64, 65, 200] {
                 assert!(!gl(with(3, site, g)), "GL site {site}, {g} bits");
             }
-            for g in [31, 32, 64] {
+            for g in [25, 30, 31, 32, 64] {
                 assert!(!kb(with(5, site, g)), "KB site {site}, {g} bits");
             }
         }
-        let message = std::panic::catch_unwind(|| {
-            ZkConfig::<KbRpo, Kb5, 24, 9, 5>::new(StatementId::POL, with(5, 4, 31))
-        })
-        .err()
-        .and_then(|e| e.downcast_ref::<&str>().map(|m| m.to_string()));
         assert_eq!(
-            message.as_deref(),
-            Some("every proof-of-work bit count g must have 2^g below p")
+            refused_kb(with(5, 4, 31)).as_deref(),
+            Some("31 grinding bits exceed the field's proof-of-work cap of 24")
         );
     }
 }

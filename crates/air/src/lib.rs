@@ -3,6 +3,8 @@
 //! sponge and Jive modes, each matching the native `pq-primitives` suite.
 //! Normative description: `spec/pq-statements.md` §1, §2.6 (O4).
 
+#![forbid(unsafe_code)]
+
 pub mod config;
 pub mod costs;
 mod hash;

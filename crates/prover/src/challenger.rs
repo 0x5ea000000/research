@@ -22,7 +22,8 @@ use crate::proof_hash::check_shape;
 /// - An extension element is observed and sampled as its coefficients in
 ///   Plonky3's basis order (`k` base samples, no rejection); a digest as its
 ///   `D` elements; a Merkle cap as its digests in order.
-/// - `sample_bits(b)`: the low `b` bits of one base sample (`2^b < p`).
+/// - `sample_bits(b)`: the low `b` bits of one base sample (`2^b < p`, and
+///   `b ≤ 24` on KoalaBear).
 /// - Proof of work of `g ≥ 1` bits: observe the witness, then `g` sampled
 ///   bits must be zero; [`GrindingChallenger::grind`] returns the smallest
 ///   such witness. At `g = 0` nothing is observed or sampled, `grind`
@@ -144,9 +145,18 @@ impl<S: Suite, const W: usize, const D: usize, P, F> ProofChallenger<S, W, D, P,
     pub const RESERVED_LANE: usize = W - 1;
 }
 
+/// The largest bit sample on KoalaBear, a query index's or a proof of
+/// work's: `p = 127·2^24 + 1`, so the low `b ≤ 24` bits of a uniform element
+/// are uniform up to `1/p`, and more are not (spec §1.5).
+pub(crate) const KB_MAX_INDEX_BITS: usize = 24;
+
 /// The bit mask of a `bits`-bit sample, after the checks of spec §1.5
-/// (`2^bits < p`).
+/// (`2^bits < p`; on KoalaBear at most [`KB_MAX_INDEX_BITS`]).
 fn bit_mask<F: PrimeField64>(bits: usize) -> u64 {
+    assert!(
+        F::ORDER_U64 > u32::MAX as u64 || bits <= KB_MAX_INDEX_BITS,
+        "sample_bits: {bits} bits on KoalaBear: at most {KB_MAX_INDEX_BITS}"
+    );
     assert!(
         bits < u64::BITS as usize && bits < usize::BITS as usize && (1u64 << bits) < F::ORDER_U64,
         "sample_bits: 2^{bits} must be below p"

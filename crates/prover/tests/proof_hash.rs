@@ -403,6 +403,24 @@ fn transcript_capacity_tag<S: Suite, const W: usize, const D: usize>() {
     }
 }
 
+/// A bit sample (a query index, a proof of work) has at most 24 bits on
+/// KoalaBear, where more low bits of an element are not uniform up to `1/p`;
+/// on Goldilocks any `b` with `2^b < p` is allowed.
+#[test]
+fn koalabear_bit_samples_are_capped() {
+    let kb = |bits: usize| {
+        std::panic::catch_unwind(|| ProofChallenger::<KbP2, 24, 9>::new(&[]).sample_bits(bits))
+            .map_err(|e| *e.downcast::<String>().expect("a message"))
+    };
+    assert!(kb(24).is_ok());
+    let message = kb(25).expect_err("25 bits");
+    assert!(
+        message.contains("25 bits on KoalaBear: at most 24"),
+        "{message}"
+    );
+    ProofChallenger::<GlP2, 12, 4>::new(&[]).sample_bits(57);
+}
+
 /// `g = 0`: `grind` returns `0` with no permutation and no change of state,
 /// and `check_witness` accepts only `0`, absorbing nothing.
 fn pow_zero_bits<S: Suite, const W: usize, const D: usize>() {

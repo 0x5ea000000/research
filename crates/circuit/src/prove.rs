@@ -68,6 +68,9 @@ pub enum ProveError {
     Unsatisfied(CheckError),
     /// Plonky3's prover failed.
     Backend(String),
+    /// The configuration is refused for this circuit (prover A's, before
+    /// anything is committed).
+    Configuration(String),
 }
 
 /// Why a proof was rejected.
@@ -94,6 +97,9 @@ pub enum VerifyError {
         /// The lengths given.
         got: Vec<usize>,
     },
+    /// The verifier's configuration is refused for this circuit (prover
+    /// A's, before the proof is read).
+    Configuration(String),
     /// Plonky3's verifier rejected the proof.
     Rejected(String),
 }

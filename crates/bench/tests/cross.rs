@@ -576,9 +576,9 @@ impl From<AVerifyError> for Refusal {
     fn from(e: AVerifyError) -> Self {
         let words = format!("{e:?}");
         match e {
-            AVerifyError::PublicLength { .. } | AVerifyError::ByteInputs { .. } => {
-                Self::Instance(words)
-            }
+            AVerifyError::PublicLength { .. }
+            | AVerifyError::ByteInputs { .. }
+            | AVerifyError::Configuration(_) => Self::Instance(words),
             AVerifyError::Shape | AVerifyError::ZkMismatch { .. } | AVerifyError::Rejected(_) => {
                 Self::Proof(words)
             }

@@ -735,7 +735,7 @@ fn pol_instance<S: pq_air::AirSuite>() -> Instance {
 #[test]
 fn salts_cover_the_leaf_count() {
     let baseline = |d| FriShape::from(&ZkParams::baseline(d));
-    // Goldilocks: 3 elements pass (192 bits), 2 fail.
+    // Goldilocks: 3 elements pass (191 bits, floored), 2 fail.
     let inst = pol_instance::<GlP2>();
     let f = baseline(3);
     assert_eq!(salt_elems::<GlP2>(), 3);
@@ -761,9 +761,10 @@ fn salts_cover_the_leaf_count() {
     assert!(z.salts_ok && z.budget_ok && z.passes_128, "{z:?}");
     assert!((z.alpha_subfield - 4.0 * BaseField::KoalaBear.log2_order()).abs() < 1e-9);
     assert!(z.zeta_domain > 128.0, "{}", z.zeta_domain);
-    // The domain event on the floored `log2 |EF|`: `⌊5·log2 p⌋ − log2(|H′| + |K|)`.
+    // The domain event on the floored `log2 |EF|`:
+    // `⌊5·log2 p⌋ − log2(1 + |H′| + |K|)`.
     let (lt, lb) = (inst.log_trace as f64, baseline(5).log_blowup as f64);
-    let domains = (lt.exp2() + (lt + lb).exp2()).log2();
+    let domains = (1.0 + lt.exp2() + (lt + lb).exp2()).log2();
     assert!(close(z.zeta_domain + domains, ext.modulus_bits() as f64));
     assert!(z.retry_mitigated && z.hvzk.is_infinite());
     // The abort after MAX_ATTEMPTS rejected attempts: Pr[bad]^8, about

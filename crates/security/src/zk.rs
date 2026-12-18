@@ -22,8 +22,8 @@
 //!   budget implies. The two remaining events are
 //!   - the subfield event, `α` in a proper subfield (the randomizer then masks a subspace
 //!     only): `p^{d}/p^{D}`, `d` the largest proper subfield's degree;
-//!   - the domain event, `ζ` in the committed trace domain or the LDE coset (real rows
-//!     opened, or the prover's panic): `(|H′| + |LDE|)/|F|`.
+//!   - the domain event, `ζ = 0` or `ζ` in the committed trace domain or the LDE coset
+//!     (real rows opened, or the prover's panic): `(1 + |H′| + |LDE|)/|F|`.
 //!
 //!   Prover A's replay-and-retry loop rejects both events and re-proves with
 //!   fresh randomness, so no released proof has them: with
@@ -51,7 +51,7 @@
 //!
 //! **Why the rejected `α` and `ζ` cost nothing but the abort.** The HVZK
 //! simulator samples `α` and `ζ` uniformly from the good set (`α` in no
-//! proper subfield, `ζ` neither in `H′` nor in the LDE coset) and programs
+//! proper subfield, `ζ` not `0` and neither in `H′` nor in the LDE coset) and programs
 //! the random oracle with them. The honest retry loop releases `α` and `ζ`
 //! distributed as random-oracle outputs conditioned on that same good set:
 //! each attempt draws fresh randomness, and a rejected attempt is never
@@ -90,8 +90,8 @@ pub struct ZkShape {
     pub salt_elems: usize,
     /// Random codewords of the hiding PCS (at least the extension degree).
     pub num_random_codewords: usize,
-    /// Whether the prover rejects `α` in a proper subfield and `ζ` in the
-    /// trace domain or the LDE coset (prover A's retry loop does).
+    /// Whether the prover rejects `α` in a proper subfield, `ζ = 0` and `ζ`
+    /// in the trace domain or the LDE coset (prover A's retry loop does).
     pub retry_mitigated: bool,
 }
 
@@ -136,7 +136,7 @@ pub struct ZkTerms {
     pub salts_ok: bool,
     /// The subfield event: `α` in a proper subfield.
     pub alpha_subfield: f64,
-    /// The domain event: `ζ` in the trace domain or the LDE coset.
+    /// The domain event: `ζ = 0` or in the trace domain or the LDE coset.
     pub zeta_domain: f64,
     /// Whether the subfield and domain events are rejected by the prover (and
     /// so not in `hvzk`).
@@ -221,7 +221,7 @@ pub fn terms(
     let lt = instance.log_trace as f64;
     // `log2 |EF|` floored, as every term (`Extension::modulus_bits`).
     let zeta_domain =
-        ext.modulus_bits() as f64 - (lt.exp2() + (lt + fri.log_blowup as f64).exp2()).log2();
+        ext.modulus_bits() as f64 - (1.0 + lt.exp2() + (lt + fri.log_blowup as f64).exp2()).log2();
     // Plonky3's budget: mask height h (the trace before the ZK doubling) at
     // least 2·(q + D·points), the factor 2 for the quotient chunks' raw
     // values at `x·g`.

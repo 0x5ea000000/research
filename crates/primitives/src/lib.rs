@@ -5,6 +5,8 @@
 //! native reference of the proof-system hashing (spec §1.5).
 //! Normative description: `spec/pq-statements.md` §1–§4.
 
+#![forbid(unsafe_code)]
+
 mod encode;
 mod lottery;
 mod merkle;

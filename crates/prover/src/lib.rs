@@ -21,8 +21,8 @@
 //!   hiding Merkle trees of the proof hash, `SALT_ELEMS` 3 / 5), with public
 //!   salts for the verifier key's preprocessed commitment (so that a
 //!   verifier rebuilds the key), hedged randomness per proof and the
-//!   replay-and-retry loop of [`retry`] (`α` in a proper subfield, `ζ` in
-//!   the trace domain or the LDE coset).
+//!   replay-and-retry loop of [`retry`] (`α` in a proper subfield, `ζ = 0` or
+//!   in the trace domain or the LDE coset).
 //! - [`Binding`]: the transcript binding of spec §2.6 O6 (statement ID,
 //!   suite, configuration, [`circuit_digest`], byte inputs at their fixed
 //!   length), built by [`ZkConfig::binding`] from the configuration's
@@ -32,6 +32,8 @@
 //! Each hash type gives the outputs of its native reference in
 //! `pq-primitives` (`proof_leaf_hash`, `proof_compress`, `ProofTranscript`,
 //! `proof_rng_stream`).
+
+#![forbid(unsafe_code)]
 
 mod binding;
 mod challenger;
@@ -47,7 +49,7 @@ pub use proof_hash::{ProofCompression, ProofLeafHasher};
 pub use rng::{BulkRng, ProofRng, os_entropy};
 pub use zk::{
     GlZkConfig, KbZkConfig, ZkConfig, ZkFriMmcs, ZkKey, ZkMmcs, ZkParams, ZkPcs, ZkProof,
-    ZkProveError, ZkStarkConfig, salt_elems,
+    ZkProveError, ZkStarkConfig, max_pow_bits, salt_elems,
 };
 
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};

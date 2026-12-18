@@ -38,7 +38,9 @@ use num_bigint::BigUint;
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use pq_primitives::{Digest, Limbs, Suite, bytes_to_elems, limb_layout, vrf_order};
 use pq_statements::pol::{DEPTH as POL_DEPTH, PolOutputs, PolPublic, PolWitness};
-use pq_statements::poq::{CORE_DEPTH, DEPTH as POQ_DEPTH, PoqPublic, PoqWitness, QuotaRole};
+use pq_statements::poq::{
+    CORE_DEPTH, DEPTH as POQ_DEPTH, PoqPublic, PoqWitness, QUOTA_BITS, QuotaRole,
+};
 use pq_statements::transfer::{
     DEPTH, TransferOutputs, TransferPublic, TransferShape, TransferWitness,
 };
@@ -751,7 +753,9 @@ pub fn role_flags<F: PrimeCharacteristicRing>(role: QuotaRole) -> [F; 3] {
 ///
 /// On a witness of another shape (spec §8.2: it is not a witness of the
 /// statement): secrets of other than `SECRET_LEN` elements, digests of
-/// other than `DIGEST_LEN`, paths of other than 20 (core) or 40 levels.
+/// other than `DIGEST_LEN`, paths of other than 20 (core) or 40 levels, an
+/// `index` of more than 20 bits (Q2; on KoalaBear the element `index mod p`
+/// would stand for another index).
 pub fn poq_witness<S: Suite>(w: &PoqWitness<S::F>) -> Vec<S::F> {
     let bits = |name: &str, s: &[bool], depth: usize| {
         assert_eq!(s.len(), depth, "poq_witness: {name} of {depth} levels");
@@ -763,6 +767,11 @@ pub fn poq_witness<S: Suite>(w: &PoqWitness<S::F>) -> Vec<S::F> {
             v.extend(digest::<S>(name, &node.0));
         }
     };
+    assert!(
+        w.index >> QUOTA_BITS == 0,
+        "poq_witness: index {} of more than {QUOTA_BITS} bits",
+        w.index
+    );
     let pol = &w.pol;
     let mut v = Vec::new();
     v.extend(role_flags::<S::F>(w.role));

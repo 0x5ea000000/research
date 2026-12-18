@@ -3,6 +3,8 @@
 //! and their test vectors. Normative description: `spec/pq-statements.md`
 //! §5–§9.
 
+#![forbid(unsafe_code)]
+
 pub mod ledger;
 pub mod notes;
 pub mod pol;

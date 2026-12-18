@@ -27,7 +27,9 @@
 //! # Interactions, per row (Plonky3 global interactions inside the one AIR)
 //!
 //! In this order (Plonky3 packs same-bus interactions greedily, in order,
-//! into fraction columns of degree at most the AIR's 3):
+//! into fraction columns of degree at most `2^q + 1 − zk`, `2^q` the quotient
+//! bucket before the zero-knowledge doubling: 4 in zero knowledge on every
+//! suite; without it 3 on the Poseidon2 suites and 5 on the RPO ones):
 //!
 //! 1. bus `"wire"`: each row-0 tuple `(id, pv_i)` or `(id, c)` with count
 //!    `first · n`. Its fields are constants and public values, of symbolic
@@ -39,7 +41,9 @@
 //!    `(pout_id_q, Σ_e pout_sel_{q,e} · h_e)` with count `pout_cnt_q` (one,
 //!    two on kb-rpo). The selectors
 //!    are periodic, the ids and counts preprocessed. Their values have
-//!    degree 2: each sits alone in its fraction column (`1 + 2`). On kb-rpo
+//!    degree 2: in zero knowledge each sits alone in its fraction column, but
+//!    for the first input port's, which shares one with a gate tuple
+//!    (`1 + 1 + 2`). On kb-rpo
 //!    (more than three ports: `layout::degree_one_ports`) each port reads a
 //!    main column `v` of its own instead, `sel_l·(v − cell_l) = 0` for every
 //!    cell it may read and `(1 − Σ_l sel_l)·v = 0` (degree 2): the tuples

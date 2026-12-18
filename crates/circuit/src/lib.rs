@@ -14,6 +14,8 @@
 //! chains, digest order and distinctness) are in [`gadgets`].
 //! Normative description: `spec/pq-statements.md` §2.6.
 
+#![forbid(unsafe_code)]
+
 mod air;
 mod builder;
 #[cfg(feature = "costs")]
