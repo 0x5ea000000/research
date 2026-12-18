@@ -65,6 +65,17 @@ The guest accepts in all four runs. Setup is embedded in the guest image (`--emb
 
 `specs/recursion-guest.md` in the Jolt checkout reports 79.0 M rows for the Fibonacci case. The 99.9 M here was measured on this branch with the README's commands. The difference was not investigated.
 
+## Drawbacks
+
+- **No aggregation.** The lattice path produces no outer proof, zero-knowledge proofs have no recursion mode, and verifying one proof in a guest costs about 830 times the statement (see Recursion). Akita commitments cannot be added, so there is no cheap folding either.
+- **Memory.** 0.55 GB at the smallest trace and 1.1 GB at 2^20, on a laptop.
+- **A floor on time and size.** About 1.5 s on one thread and 107 KB remain however small the statement gets. The proof is also larger than one Blend message payload (17,755 bytes on `tl/rollup_channels` of logos-lips).
+- **Soundness rests on Module-SIS.** A break of the lattice assumption allows forged proofs. Zero knowledge is statistical and does not depend on it.
+- **Open security analysis.** No QROM analysis, no end-to-end soundness bound, papers unpublished, no audit (see below).
+- **Maturity.** A development branch of software whose README says "Jolt is in alpha and is not suitable for production use at this time."
+- **Schedules per statement.** The packaged zero-knowledge schedule bundle did not cover this workload's opening shape and had to be generated. `crates/jolt-akita/schedules/README.md` calls these catalogs "part of the verifier's trusted preprocessing".
+- **A zkVM in the node.** The verifier needs the Jolt and Akita stack and the guest image, where a custom AIR needs one small verifier.
+
 ## What the sources say about security
 
 Read from the Akita checkout at `5658dae`, quotes checked against the files. No parameter was recomputed.
