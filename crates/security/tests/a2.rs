@@ -148,6 +148,20 @@ fn a2_refuses_salt_rule_and_budget() {
         Err(Refusal::SaltRule { .. })
     ));
     assert!(prover_a2::dims_for(&gl, &params(Extension::GL3, 2, 20)).is_ok());
+    // More elements than the suites' satisfy the rule and are refused too.
+    for (shape, ext, expected) in [(&gl, Extension::GL3, 3), (&shape, ext, 5)] {
+        let more = A2Params {
+            salt_elems: expected + 1,
+            ..params(ext, 2, 20)
+        };
+        assert_eq!(
+            prover_a2::dims_for(shape, &more),
+            Err(Refusal::SaltElems {
+                salt_elems: expected + 1,
+                expected
+            })
+        );
+    }
 
     // The salt rule's leaf count: the main, LogUp and quotient trees, |K|
     // leaves each, and every FRI layer at its folded height.

@@ -1,6 +1,5 @@
 //! Prover A2 (spec §13): every statement, suite and extension proves, and
-//! the proof's decoding encodes back to the same bytes; the batched terms
-//! of the actual openings are the calculator's `N`; fixed entropy gives
+//! the proof's decoding encodes back to the same bytes; fixed entropy gives
 //! fixed bytes (pinned per suite); two proofs share no salt; forced bad
 //! challenges restart the attempt without a panic; the masks, the
 //! randomizer and the salts come from their own generators; a configuration
@@ -27,8 +26,8 @@ use pq_primitives::{
 };
 use pq_prover::{Binding, ProofRng, StatementId};
 use pq_prover_a2::encode::{self, A2Proof};
-use pq_prover_a2::prove::testing::{BadZeta, Faults};
 use pq_prover_a2::prove::{ProveError, Restart};
+use pq_prover_a2::testing::{BadZeta, Faults};
 use pq_prover_a2::transcript;
 use pq_prover_a2::{A2Config, A2Params, GlA2Config, KbA2Config, Refusal};
 use pq_prover_b::zk::{masks, randomizer};
@@ -253,8 +252,8 @@ macro_rules! ext_helpers {
         }
 
         /// Proves `inst` with the entropy `seed`; checks that the decoding
-        /// encodes back to the bytes and that the openings' batched terms
-        /// are the calculator's `N`.
+        /// encodes back to the bytes. (The prover itself refuses openings
+        /// whose batched terms are not the calculator's `N`.)
         pub fn prove(inst: &Instance<S>, seed: u64) -> (Vec<u8>, Proof) {
             let cfg = config(inst, params::<S, EF>()).expect("accepted");
             let key = cfg.setup();
@@ -273,13 +272,6 @@ macro_rules! ext_helpers {
                 encode::encode::<S, EF, $d>(&proof),
                 proven.bytes,
                 "{} {}: the decoding encodes back",
-                S::NAME,
-                inst.name
-            );
-            assert_eq!(
-                proof.batched_terms(),
-                cfg.dims().n_batched,
-                "{} {}: the openings' batched terms are the calculator's N",
                 S::NAME,
                 inst.name
             );
@@ -446,6 +438,35 @@ macro_rules! suite_tests {
                 ));
             }
 
+            /// The batching challenge recovered in the base field (a proper
+            /// subfield of every extension): the attempt restarts.
+            #[test]
+            fn alpha_in_subfield_restarts() {
+                let inst = gate::<S>(3);
+                let cfg = ea::config(&inst, params::<S, ea::EF>()).expect("accepted");
+                let key = cfg.setup();
+                let faults = Faults {
+                    alpha: vec![0, 1],
+                    ..Faults::default()
+                };
+                let (proven, draws) = cfg
+                    .prove_traced(&key, &inst.publics, &inst.witness, &[], entropy(5), &faults)
+                    .expect("released at the third attempt");
+                assert_eq!(proven.attempts, 3);
+                assert_eq!(proven.restarts, vec![Restart::Alpha; 2]);
+                // The whole attempt ran, and the next one drew afresh.
+                assert!(draws[0].randomizer.is_some());
+                assert_ne!(draws[0].randomizer, draws[2].randomizer);
+                let all = Faults {
+                    alpha: (0..pq_prover_a2::MAX_ATTEMPTS).collect(),
+                    ..Faults::default()
+                };
+                assert!(matches!(
+                    cfg.prove_traced(&key, &inst.publics, &inst.witness, &[], entropy(5), &all),
+                    Err(ProveError::TooManyRetries { attempts: 8 })
+                ));
+            }
+
             #[test]
             fn masks_come_from_their_forks() {
                 type EF = ea::EF;
@@ -545,41 +566,94 @@ macro_rules! suite_tests {
                 let shape = A2Shape::from_circuit(&(inst.circuit)());
                 let base = params::<S, EF>();
                 let p = <F as PrimeField64>::ORDER_U64 as usize;
-                let mut cases = vec![base];
-                let mut with = |f: &dyn Fn(&mut A2Params)| {
+                let gl = base.ext.field == BaseField::Goldilocks;
+                // `log2 |H| = 8`, `log2 T = 9` on the gate circuit.
+                assert_eq!(shape.log_h, 8);
+                let case = |f: &dyn Fn(&mut A2Params), expected: fn(&Refusal) -> bool| {
                     let mut c = base;
                     f(&mut c);
-                    cases.push(c);
-                };
-                with(&|c| c.cap_height = p);
-                with(&|c| {
-                    c.ext.field = if c.ext.field == BaseField::Goldilocks {
-                        BaseField::KoalaBear
-                    } else {
-                        BaseField::Goldilocks
-                    }
-                });
-                with(&|c| c.log_blowup = 0);
-                with(&|c| c.num_queries = 0);
-                with(&|c| c.grinding.query = 58);
-                with(&|c| c.grinding.lookup = 25);
-                with(&|c| c.log_arity = 0);
-                with(&|c| c.log_arity = 20);
-                with(&|c| c.log_final_len = 9);
-                with(&|c| c.log_blowup = 30);
-                with(&|c| c.log_blowup = 16);
-                with(&|c| c.num_queries = 200);
-                with(&|c| c.num_queries = 123);
-                with(&|c| c.num_queries = 124);
-                with(&|c| c.salt_elems = 1);
-                let mut refused = 0;
-                for c in cases {
-                    let calculator = prover_a2::dims_for(&shape, &c).err();
                     let prover = ea::config(&inst, c).err();
-                    assert_eq!(prover, calculator, "{c:?}");
-                    refused += usize::from(prover.is_some());
+                    assert_eq!(prover, prover_a2::dims_for(&shape, &c).err(), "{c:?}");
+                    let refusal = prover.unwrap_or_else(|| panic!("accepted: {c:?}"));
+                    assert!(expected(&refusal), "{c:?}: {refusal:?}");
+                };
+                let accepted = |f: &dyn Fn(&mut A2Params)| {
+                    let mut c = base;
+                    f(&mut c);
+                    assert!(ea::config(&inst, c).is_ok(), "{c:?}");
+                    assert!(prover_a2::dims_for(&shape, &c).is_ok(), "{c:?}");
+                };
+                accepted(&|_| ());
+                case(&|c| c.cap_height = p, |r| {
+                    matches!(r, Refusal::ConfigValue { index: 10, .. })
+                });
+                case(
+                    &|c| {
+                        c.ext.field = if gl {
+                            BaseField::KoalaBear
+                        } else {
+                            BaseField::Goldilocks
+                        }
+                    },
+                    |r| matches!(r, Refusal::Extension { .. }),
+                );
+                case(&|c| c.log_blowup = 0, |r| *r == Refusal::Blowup);
+                case(&|c| c.num_queries = 0, |r| *r == Refusal::NoQueries);
+                case(&|c| c.grinding.query = 58, |r| {
+                    matches!(r, Refusal::Grinding { site: "query", .. })
+                });
+                // 25 bits: above KoalaBear's cap, below Goldilocks'.
+                if gl {
+                    accepted(&|c| c.grinding.lookup = 25);
+                } else {
+                    case(&|c| c.grinding.lookup = 25, |r| {
+                        matches!(
+                            r,
+                            Refusal::Grinding {
+                                site: "lookup",
+                                cap: 24,
+                                ..
+                            }
+                        )
+                    });
                 }
-                assert!(refused >= 10, "the cases reach the refusals");
+                case(&|c| c.log_arity = 0, |r| {
+                    matches!(r, Refusal::Arity { log_arity: 0, .. })
+                });
+                case(&|c| c.log_arity = 20, |r| {
+                    matches!(r, Refusal::Arity { log_arity: 20, .. })
+                });
+                case(&|c| c.log_final_len = 9, |r| {
+                    matches!(r, Refusal::FinalLength { .. })
+                });
+                // |K| = 2^39, beyond both fields' two-adicity.
+                case(&|c| c.log_blowup = 30, |r| {
+                    matches!(r, Refusal::Domain { log_size: 39, .. })
+                });
+                // |K| = 2^25: beyond KoalaBear's only (before its 24-bit
+                // query indices, which the two-adicity therefore implies).
+                if gl {
+                    accepted(&|c| c.log_blowup = 16);
+                } else {
+                    case(&|c| c.log_blowup = 16, |r| {
+                        matches!(r, Refusal::Domain { log_size: 25, .. })
+                    });
+                }
+                // 2·(k + n_D) ≤ |H| at its boundary.
+                let k = base.ext.degree;
+                accepted(&|c| c.num_queries = 128 - k);
+                case(&|c| c.num_queries = 129 - k, |r| {
+                    matches!(r, Refusal::LeakageBudget { .. })
+                });
+                // Fewer salt elements than the suite's break the salt rule;
+                // more satisfy it and are refused as another suite's.
+                let salt = base.salt_elems;
+                case(&|c| c.salt_elems = salt - 1, |r| {
+                    matches!(r, Refusal::SaltRule { .. })
+                });
+                case(&|c| c.salt_elems = salt + 1, |r| {
+                    matches!(r, Refusal::SaltElems { .. })
+                });
             }
         }
     };

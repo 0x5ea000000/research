@@ -114,8 +114,7 @@ where
     ///
     /// At compile time if `W`, `D` or `SALT` is not the suite's; when called,
     /// for parameters the calculator accepts but whose extension is not `EF`
-    /// or whose `salt_elems` is not `SALT` (another type, not another
-    /// configuration).
+    /// (another type, not another configuration).
     pub fn new(
         statement: StatementId,
         circuit: Circuit<S>,
@@ -137,10 +136,6 @@ where
             params.ext.degree,
             EF::DIMENSION,
             "the parameters' extension is EF"
-        );
-        assert_eq!(
-            params.salt_elems, SALT,
-            "the parameters' salt length is SALT"
         );
         let lookups = circuit.packed_lookups(true);
         assert_eq!(

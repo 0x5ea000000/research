@@ -50,6 +50,9 @@ use rand::SeedableRng;
 
 use crate::config::{A2Key, Cap, TreeData};
 use crate::encode::{self, A2Proof, InputOpening, LayerOpening};
+use crate::hooks::{Draw, Hooks};
+#[cfg(feature = "test-config")]
+use crate::hooks::{Faults, Traced};
 use crate::quotient::{self, OnQuotientDomain};
 use crate::{A2Config, A2FriMmcs, A2Mmcs, A2Pcs, A2Stark, transcript};
 
@@ -67,6 +70,17 @@ pub enum ProveError {
     Entropy(String),
     /// Plonky3's commitment scheme refused a commitment or an opening.
     Pcs(String),
+    /// The constraints do not hold at `ζ` on the prover's own openings
+    /// (spec §13.6, the check before release; a prover bug).
+    Constraints,
+    /// The openings do not have the calculator's number of batched terms
+    /// (spec §13.6; a prover bug).
+    BatchedTerms {
+        /// The (base column, point) pairs opened.
+        opened: usize,
+        /// The calculator's count.
+        expected: usize,
+    },
     /// The replay of `open`'s transcript failed (a prover bug).
     Replay(String),
     /// Every attempt restarted (spec §13.5).
@@ -84,6 +98,13 @@ impl fmt::Display for ProveError {
             Self::Unsatisfied => f.write_str("the trace does not satisfy the constraints"),
             Self::Entropy(e) => write!(f, "entropy: {e}"),
             Self::Pcs(e) => write!(f, "commitment scheme: {e}"),
+            Self::Constraints => f.write_str("the constraints do not hold at ζ"),
+            Self::BatchedTerms { opened, expected } => {
+                write!(
+                    f,
+                    "{opened} batched terms opened, the calculator counts {expected}"
+                )
+            }
             Self::Replay(e) => write!(f, "replay of the opening: {e}"),
             Self::TooManyRetries { attempts } => {
                 write!(f, "{attempts} attempts restarted")
@@ -114,163 +135,6 @@ pub struct Proven {
     pub attempts: usize,
     /// Why each earlier attempt restarted, in order.
     pub restarts: Vec<Restart>,
-}
-
-/// The test entry points' inputs and records (feature `test-config`).
-#[cfg(feature = "test-config")]
-pub mod testing {
-    use p3_matrix::dense::RowMajorMatrix;
-
-    pub use super::Restart;
-
-    /// Which bad out-of-domain point a forced attempt draws.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum BadZeta {
-        /// `ζ = 0`.
-        Zero,
-        /// `ζ` the generator of `H′`.
-        TraceDomain,
-        /// `ζ` a point of the LDE coset `K`.
-        LdeCoset,
-    }
-
-    /// Restarts forced on given attempts: the attempt's `ζ` replaced by a
-    /// bad point, or its `α_L` shifted so that the first tuple of the first
-    /// lookup has a zero fingerprint on row 0. The prover's own checks then
-    /// see a bad challenge.
-    #[derive(Clone, Debug, Default)]
-    pub struct Faults {
-        /// `(attempt, point)`.
-        pub zeta: Vec<(usize, BadZeta)>,
-        /// The attempts whose `α_L` makes a fingerprint zero.
-        pub zero_fingerprint: Vec<usize>,
-    }
-
-    /// A released proof and every attempt's draws.
-    pub type Traced<F> = (super::Proven, Vec<Draws<F>>);
-
-    /// What an attempt drew from its mask and randomizer generators (spec
-    /// §13.5, forks 1–4); `None` for a draw the attempt did not reach.
-    #[derive(Clone, Debug)]
-    pub struct Draws<F: Clone + Send + Sync> {
-        /// The attempt.
-        pub attempt: usize,
-        /// Fork 1: the main trace's masks, `h_w × w_main`.
-        pub main: Option<RowMajorMatrix<F>>,
-        /// Fork 2: the LogUp trace's masks, `h_w × k·(n_L + 1)`.
-        pub logup: Option<RowMajorMatrix<F>>,
-        /// Fork 3: the quotient's masks, `d − 1` of `h_q × k`.
-        pub quotient: Option<Vec<RowMajorMatrix<F>>>,
-        /// Fork 4: the randomizer's values on `H′`, `T × k`.
-        pub randomizer: Option<RowMajorMatrix<F>>,
-        /// Why the attempt restarted (`None`: released).
-        pub restart: Option<Restart>,
-    }
-}
-
-/// The test hooks of an attempt: none without the feature `test-config`.
-struct Hooks<'a, F: Clone + Send + Sync> {
-    #[cfg(feature = "test-config")]
-    faults: Option<&'a testing::Faults>,
-    #[cfg(feature = "test-config")]
-    draws: Option<&'a mut Vec<testing::Draws<F>>>,
-    _marker: PhantomData<&'a F>,
-}
-
-/// A draw an attempt records under `test-config`.
-#[cfg_attr(not(feature = "test-config"), allow(dead_code))]
-enum Draw<'b, F: Clone + Send + Sync> {
-    Main(&'b RowMajorMatrix<F>),
-    LogUp(&'b RowMajorMatrix<F>),
-    Quotient(&'b [RowMajorMatrix<F>]),
-    Randomizer(&'b RowMajorMatrix<F>),
-}
-
-impl<F: Clone + Send + Sync> Hooks<'_, F> {
-    fn none() -> Self {
-        Self {
-            #[cfg(feature = "test-config")]
-            faults: None,
-            #[cfg(feature = "test-config")]
-            draws: None,
-            _marker: PhantomData,
-        }
-    }
-
-    /// Opens attempt `attempt`'s record.
-    #[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
-    fn start(&mut self, attempt: usize) {
-        #[cfg(feature = "test-config")]
-        if let Some(draws) = self.draws.as_mut() {
-            draws.push(testing::Draws {
-                attempt,
-                main: None,
-                logup: None,
-                quotient: None,
-                randomizer: None,
-                restart: None,
-            });
-        }
-    }
-
-    #[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
-    fn record(&mut self, draw: Draw<'_, F>) {
-        #[cfg(feature = "test-config")]
-        if let Some(last) = self.draws.as_mut().and_then(|d| d.last_mut()) {
-            match draw {
-                Draw::Main(m) => last.main = Some(m.clone()),
-                Draw::LogUp(m) => last.logup = Some(m.clone()),
-                Draw::Quotient(m) => last.quotient = Some(m.to_vec()),
-                Draw::Randomizer(m) => last.randomizer = Some(m.clone()),
-            }
-        }
-    }
-
-    #[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
-    fn restarted(&mut self, restart: Restart) {
-        #[cfg(feature = "test-config")]
-        if let Some(last) = self.draws.as_mut().and_then(|d| d.last_mut()) {
-            last.restart = Some(restart);
-        }
-    }
-
-    /// Whether attempt `attempt` is forced to a zero fingerprint.
-    #[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
-    fn zero_fingerprint(&self, attempt: usize) -> bool {
-        #[cfg(feature = "test-config")]
-        if let Some(f) = self.faults {
-            return f.zero_fingerprint.contains(&attempt);
-        }
-        false
-    }
-
-    /// Attempt `attempt`'s `ζ`: `zeta`, or the forced bad point.
-    #[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
-    fn zeta<EF: p3_field::ExtensionField<F>>(
-        &self,
-        attempt: usize,
-        zeta: EF,
-        log_t: usize,
-        log_lde: usize,
-    ) -> EF
-    where
-        F: TwoAdicField,
-    {
-        #[cfg(feature = "test-config")]
-        if let Some(&(_, bad)) = self
-            .faults
-            .and_then(|f| f.zeta.iter().find(|(a, _)| *a == attempt))
-        {
-            return match bad {
-                testing::BadZeta::Zero => EF::ZERO,
-                testing::BadZeta::TraceDomain => EF::from(F::two_adic_generator(log_t)),
-                testing::BadZeta::LdeCoset => {
-                    EF::from(F::GENERATOR * F::two_adic_generator(log_lde))
-                }
-            };
-        }
-        zeta
-    }
 }
 
 /// A committed tree: its cap and its prover data.
@@ -402,14 +266,10 @@ where
         witness: &[S::F],
         byte_inputs: &[&[u8]],
         entropy: impl FnMut() -> Result<[u8; 32], String>,
-        faults: &testing::Faults,
-    ) -> Result<testing::Traced<S::F>, ProveError> {
+        faults: &Faults,
+    ) -> Result<Traced<S::F>, ProveError> {
         let mut draws = Vec::new();
-        let mut hooks = Hooks {
-            faults: Some(faults),
-            draws: Some(&mut draws),
-            _marker: PhantomData,
-        };
+        let mut hooks = Hooks::new(faults, &mut draws);
         let proven = self.prove_hooked(key, publics, witness, byte_inputs, entropy, &mut hooks)?;
         Ok((proven, draws))
     }
@@ -558,8 +418,8 @@ where
         };
 
         // 5. The zero-fingerprint check, then the LogUp tree.
-        let logup = if lookups.is_empty() {
-            None
+        let (logup, logup_q) = if lookups.is_empty() {
+            (None, None)
         } else {
             if transcript::has_zero_fingerprint(
                 trace,
@@ -585,7 +445,7 @@ where
             let on_q = quotient::on_coset(&self.dft, &coeffs, dims.log_quotient_domain);
             let (cap, data) = self.commit(&pcs, quotient::on_subgroup(&self.dft, coeffs))?;
             challenger.observe(cap.clone());
-            Some((cap, data, on_q))
+            (Some((cap, data)), Some(on_q))
         };
 
         // 6. The constraint challenge.
@@ -602,13 +462,13 @@ where
                 .expect("the quotient domain"),
             &OnQuotientDomain {
                 main: &main_q,
-                logup: logup.as_ref().map(|l| &l.2),
+                logup: logup_q.as_ref(),
                 prep: key.prep.as_ref().map(|p| &p.on_quotient),
             },
             &challenges,
             alpha_c,
         );
-        drop(main_q);
+        drop((main_q, logup_q));
         let q = quotient::interpolate(&self.dft, values, dims.quotient_coeffs)
             .ok_or(ProveError::Unsatisfied)?;
         let q_masks = masks::draw_quotient(&mut quotient_rng, dims.chunks, dims.quotient_mask, k);
@@ -650,7 +510,7 @@ where
             data: &main_data,
             points: vec![zeta, zeta_next],
         });
-        if let Some((cap, data, _)) = &logup {
+        if let Some((cap, data)) = &logup {
             trees.push(Opened {
                 cap: cap.clone(),
                 data,
@@ -696,19 +556,20 @@ where
             dims.chunks,
             dims.chunk_span,
         ) {
-            return Err(ProveError::Replay("the constraints at ζ".into()));
+            return Err(ProveError::Constraints);
         }
 
         // 11. α, from a replay of `open`'s transcript.
         let alpha = self.recover_alpha(before, &trees, &opened, &fri)?;
+        let alpha = hooks.alpha(attempt, alpha);
         if transcript::alpha_in_proper_subfield::<S::F, EF>(alpha) {
             return Ok(Err(Restart::Alpha));
         }
 
-        Ok(Ok(A2Proof {
+        let proof = A2Proof {
             main_cap: main_cap.roots().to_vec(),
             lookup_witness,
-            logup_cap: logup.as_ref().map(|(cap, _, _)| cap.roots().to_vec()),
+            logup_cap: logup.as_ref().map(|(cap, _)| cap.roots().to_vec()),
             quotient_cap: quotient_cap.roots().to_vec(),
             ood_witness,
             opened: opened
@@ -730,7 +591,16 @@ where
                 .iter()
                 .map(layer_opening)
                 .collect(),
-        }))
+        };
+        // The batch the calculator's soundness terms count.
+        let batched = proof.batched_terms();
+        if batched != dims.n_batched {
+            return Err(ProveError::BatchedTerms {
+                opened: batched,
+                expected: dims.n_batched,
+            });
+        }
+        Ok(Ok(proof))
     }
 
     /// The batching challenge `α` of an `open` that started on the duplex

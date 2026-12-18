@@ -36,6 +36,11 @@ const FORBIDDEN: &[&str] = &[
     "HidingFriPcs",
 ];
 
+/// Whether A2's sources may name `p3_batch_stark::<item>`.
+fn allowed(item: &str) -> bool {
+    BATCH_STARK_ITEMS.iter().any(|p| item.starts_with(p))
+}
+
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -116,7 +121,7 @@ fn batch_stark_only_for_quotient_values_and_folders() {
                 .strip_prefix("::")
                 .unwrap_or_else(|| panic!("{name}: `p3_batch_stark` not followed by a path"));
             assert!(
-                BATCH_STARK_ITEMS.iter().any(|p| item.starts_with(p)),
+                allowed(item),
                 "{name}: p3_batch_stark::{}",
                 item.lines().next().unwrap_or_default()
             );
@@ -129,10 +134,9 @@ fn batch_stark_only_for_quotient_values_and_folders() {
     assert!(uses > 0, "the scan sees the quotient's uses");
 }
 
-/// The scan's own check: what it refuses, it refuses.
+/// The scan's predicate refuses what it must.
 #[test]
 fn scan_catches_other_items() {
-    let allowed = |item: &str| BATCH_STARK_ITEMS.iter().any(|p| item.starts_with(p));
     assert!(allowed("prover::quotient_values"));
     assert!(allowed("folder::VerifierConstraintFolderWithLookups"));
     assert!(!allowed("prover::prove_batch"));

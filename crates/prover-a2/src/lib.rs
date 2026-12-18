@@ -25,6 +25,9 @@
 //! - [`encode`]: the proof's parts ([`A2Proof`]) and their canonical
 //!   encoding (§13.4).
 //!
+//! The prover's test hooks (forced restarts, the attempts' draws) are in
+//! `hooks`, inert without the feature `test-config`.
+//!
 //! The masks and the quotient split are prover B's (`pq_prover_b::zk`),
 //! the proof hash, the transcript and the generators prover A's
 //! (`pq_prover`).
@@ -33,9 +36,17 @@
 
 pub mod config;
 pub mod encode;
+mod hooks;
 pub mod prove;
 pub mod quotient;
 pub mod transcript;
+
+/// The test entry points' inputs and records (feature `test-config`).
+#[cfg(feature = "test-config")]
+#[doc(hidden)]
+pub mod testing {
+    pub use crate::hooks::{BadZeta, Draws, Faults, Traced};
+}
 
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;

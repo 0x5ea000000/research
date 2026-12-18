@@ -268,6 +268,14 @@ pub enum Refusal {
         /// `L`, every private leaf of one proof.
         private_leaves: u64,
     },
+    /// `SALT_ELEMS` other than the suites' (§1.5: 3 on Goldilocks, 5 on
+    /// KoalaBear), although the salt rule holds.
+    SaltElems {
+        /// The salt elements asked for.
+        salt_elems: usize,
+        /// The suites'.
+        expected: usize,
+    },
     /// LogUp's multiplicities may wrap: `|H|·Σ_i w_i ≥ p`.
     LogUpMultiplicities {
         /// `|H|`.
@@ -334,6 +342,13 @@ impl core::fmt::Display for Refusal {
             } => write!(
                 f,
                 "the salt rule: {salt_bits} salt bits below 128 + log2 {private_leaves}"
+            ),
+            Self::SaltElems {
+                salt_elems,
+                expected,
+            } => write!(
+                f,
+                "{salt_elems} salt elements per leaf, the field's suites have {expected}"
             ),
             Self::LogUpMultiplicities { rows, count_weight } => write!(
                 f,
@@ -436,7 +451,8 @@ fn ceil_log2(x: usize) -> usize {
 /// in its order: a configuration value not below `p`; the extension; the
 /// blowup; no query; the grinding cap; the fold arity and the final length; `|K|` and
 /// the quotient domain within the two-adicity; KoalaBear's 24-bit query
-/// indices; the leakage budget; the salt rule; LogUp's multiplicities.
+/// indices; the leakage budget; the salt rule; the suites' salt length;
+/// LogUp's multiplicities.
 ///
 /// # Errors
 ///
@@ -548,6 +564,16 @@ pub fn dims_for(shape: &A2Shape, params: &A2Params) -> Result<A2Dims, Refusal> {
         return Err(Refusal::SaltRule {
             salt_bits: salt.salt_bits as u64,
             private_leaves,
+        });
+    }
+    let expected = match field {
+        BaseField::Goldilocks => pq_prover::salt_elems::<pq_primitives::GlP2>(),
+        BaseField::KoalaBear => pq_prover::salt_elems::<pq_primitives::KbP2>(),
+    };
+    if params.salt_elems != expected {
+        return Err(Refusal::SaltElems {
+            salt_elems: params.salt_elems,
+            expected,
         });
     }
     let count_weight = shape.logup.map_or(0, |l| l.count_weight);

@@ -4094,6 +4094,10 @@ the opened values `v_{i,j}` of chunk `i`'s base columns (`e_j` the basis of
     covers these two seeds; A2 has no batch-STARK seed.
 11. The prover recovers `α` (§13.5) and restarts if it lies in a proper subfield.
 
+Before it releases a proof, the prover runs the verifier's constraint check at `ζ`
+(below) on its own opened values and returns an error, not a proof, if it fails. The
+check absorbs and samples nothing and is not a restart.
+
 The DEEP polynomial is Plonky3's reduced opening: `f = Σ_n α^n·(c_n(X) − c_n(z_n))/(X −
 z_n)`, `n` running over the (base column, point) pairs of step 10 in its order, `c_n`
 the column's polynomial and `z_n` the point; FRI tests `f` on `K` against degree `T`.
@@ -4151,6 +4155,7 @@ KB⁵, KB⁸ (KoalaBear); `log_blowup = 0`; `num_queries = 0`; a grinding site w
 `g` give `⌊(p − 1)/2^g⌋ + 1 < 89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6);
 `log_arity = 0` or `log_arity > log2 T`, and `log_final_len ≥ log2 T` (at least one
 fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear `log2 |K|
-> 24` (query indices, §1.5); the leakage budget; the salt rule; the LogUp multiplicities
-`|H|·Σ_i w_i ≥ p` (§12.6). The calculator (`pq-security`) refuses exactly the
-configurations A2 refuses.
+> 24` (query indices, §1.5); the leakage budget; the salt rule; a `salt_elems` other than
+the suite's `SALT_ELEMS` (§1.5: 3 on Goldilocks, 5 on KoalaBear), even where the salt
+rule holds; the LogUp multiplicities `|H|·Σ_i w_i ≥ p` (§12.6). The calculator
+(`pq-security`) refuses exactly the configurations A2 refuses.
