@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use pq_bench::rows::{self, GRINDING_BUDGETS, LOG_BLOWUPS, MAX_GRINDING, QUERY_POW};
 use pq_bench::spec::Prover;
-use pq_bench::table::{self, Record};
+use pq_bench::table::{self, Csv, Record};
 use pq_bench::{Instances, Row, Section, Spec, Statement, Status, SuiteExt, measure};
 use pq_prover::{BulkRng, ZkParams};
 use pq_prover_b::Batching;
@@ -609,6 +609,14 @@ fn sampled_rows_verify_with_a_fresh_key() {
         }
     }
     assert_eq!(proven, 24);
+}
+
+/// `prover`'s committed CSV by name, with the records `records`.
+fn committed_csv(prover: Prover, records: &[Record]) -> Csv {
+    Csv {
+        file: format!("{}.csv", prover.csv_stem()),
+        records: records.to_vec(),
+    }
 }
 
 /// The committed CSV (`docs/benchmarks/2026-12-09-prover-a-matrix.csv`).
@@ -2902,7 +2910,13 @@ fn stir_markdown_has_three_way_headlines() {
     again.set("prove_ms_1t", "456");
     again.set("prove_ms_4t", "789");
     again.set("within_budget", "true");
-    let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]), None);
+    let doc = pq_bench::report_stir::markdown_with(
+        &stir,
+        &committed_csv(Prover::A, &a),
+        &committed_csv(Prover::BFri, &fri),
+        Some(&[again]),
+        None,
+    );
     assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run (the row of "));
     assert!(doc.contains("every other B-FRI figure are its committed CSV's"));
     assert!(!doc.contains("### First fold"));
@@ -3113,7 +3127,13 @@ fn stir_first_fold_table_renders() {
     assert!(ratio(&udr[3]) > 1.0, "{table}");
     assert_eq!(udr[5], "none", "{table}");
     let stir = vec![synthetic("b-stir", "PoL", "conjectured", 60_000.0, 600.0)];
-    let doc = pq_bench::report_stir::markdown_with(&stir, &[], &[], None, Some((&cells, &[])));
+    let doc = pq_bench::report_stir::markdown_with(
+        &stir,
+        &committed_csv(Prover::A, &[]),
+        &committed_csv(Prover::BFri, &[]),
+        None,
+        Some((&cells, &[])),
+    );
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## STIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));
@@ -3894,9 +3914,9 @@ fn whir_markdown_has_four_way_headlines() {
     };
     let doc = pq_bench::report_whir::markdown_with(
         &whir,
-        &a,
-        &fri,
-        &stir,
+        &committed_csv(Prover::A, &a),
+        &committed_csv(Prover::BFri, &fri),
+        &committed_csv(Prover::BStir, &stir),
         Some(&[again(&fri[0])]),
         Some(&[again(&stir[1])]),
         None,
@@ -4093,8 +4113,9 @@ fn whir_first_fold_table_renders() {
         "{table}"
     );
     let whir = vec![synthetic("b-whir", "PoL", "conjectured", 48_000.0, 480.0)];
-    let doc =
-        pq_bench::report_whir::markdown_with(&whir, &[], &[], &[], None, None, Some((&cells, &[])));
+    let [a, fri, stir] = [Prover::A, Prover::BFri, Prover::BStir].map(|p| committed_csv(p, &[]));
+    let first_fold = Some((&cells[..], &[][..]));
+    let doc = pq_bench::report_whir::markdown_with(&whir, &a, &fri, &stir, None, None, first_fold);
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## WHIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));

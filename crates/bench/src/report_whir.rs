@@ -1,11 +1,11 @@
 //! Prover B's WHIR document tables (`matrix --prover b-whir --markdown`),
-//! from its CSV and the committed CSVs of prover A
-//! ([`crate::fast_report::CSV_STEM`]), of prover B with FRI
-//! ([`crate::rows_b::CSV_STEM`]) and of prover B with STIR
-//! ([`crate::rows_stir::STIR_CSV_STEM`]), read, never re-run; and the
-//! first-fold table ([`first_fold_table`]), the one table not read from a
-//! CSV: the size model's ranking of every shape of WHIR's shape and extended
-//! cells (`rows_whir::first_fold_cells`), nothing proven.
+//! from its CSV and those of prover A, of prover B with FRI and of prover B
+//! with STIR, read, never re-run: the committed ones ([`Prover::csv_stem`]),
+//! or, for a CSV of the mixed suites, those `--peers` names; the header names
+//! the files read; and the first-fold table ([`first_fold_table`]), the one
+//! table not read from a CSV: the size model's ranking of every shape of
+//! WHIR's shape and extended cells (`rows_whir::first_fold_cells`), nothing
+//! proven.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as the FRI and STIR documents
@@ -23,14 +23,14 @@ use crate::report_b::{
     any, b_configuration, bytes, in_a_range, md, measured, ratio, section, suites_of, within,
 };
 use crate::report_stir::{
-    FULL_HEAD, REGIMES, STATEMENTS, apply_fri_recheck, full_row, headline_keeps,
-    infeasible_reasons, machine_and_budget, range, recheck_words, same_cell, short,
+    FULL_HEAD, REGIMES, Rechecked, STATEMENTS, committed_csv, full_row, headline_keeps,
+    infeasible_reasons, machine_and_budget, range, rechecked, same_cell, short, sources,
     stir_configuration,
 };
 use crate::rows_b::BFriCell;
 use crate::rows_whir::WHIR_LOG_FIRST_FOLDINGS;
-use crate::spec::regime_name;
-use crate::table::Record;
+use crate::spec::{Prover, regime_name};
+use crate::table::{Csv, Record};
 
 /// A WHIR configuration in words, as a STIR one ([`stir_configuration`]:
 /// the folds as arities, the query counts `t_0/…/t_{M−1}`, the
@@ -48,21 +48,11 @@ pub fn whir_configuration(r: &Record) -> String {
     s
 }
 
-/// The re-measurements a document takes prove times from: B-FRI's and
-/// B-STIR's, each with the count of rows it overrides and which, in words.
-#[derive(Clone, Debug, Default)]
-pub struct Rechecks {
-    /// B-FRI's: `(rows, which)`.
-    pub fri: Option<(usize, String)>,
-    /// B-STIR's: `(rows, which)`.
-    pub stir: Option<(usize, String)>,
-}
-
 /// The header: the zero-knowledge basis, the soundness accounting, the
 /// conjectured regime's derivation, the machine, the budget and the sources
-/// of A's, B-FRI's and B-STIR's figures, with the re-measurements `rechecked`
-/// in words.
-pub fn header(rechecked: &Rechecks) -> String {
+/// of A's figures and of the `others`', B-FRI's and B-STIR's, each with its
+/// re-measurement ([`sources`]).
+fn header(a: &Csv, others: [(&Csv, &Rechecked); 2]) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
@@ -77,20 +67,13 @@ pub fn header(rechecked: &Rechecks) -> String {
         "- **Conjectured regime.** A random-words analogue of Theorem 5.2, derived by us as STIR's is: the list size is 1, so the out-of-domain term vanishes; the fold terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (Diamond and Gruen, ePrint 2025/2010, §1.5), ρ′ the rate of the code it queries. It is a heuristic, not a proof; no attack is known."
     );
     s += &machine_and_budget();
-    let recheck = |name: &str, r: &Option<(usize, String)>| match r {
-        Some((n, which)) => format!(
-            " For {n} of {name}'s rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other {name} figure are its committed CSV's."
-        ),
-        None => String::new(),
-    };
-    let _ = writeln!(
-        s,
-        "- **Sources.** Prover A's figures are those of its committed CSV (`{}.csv`), B-FRI's of its own (`{}.csv`) and B-STIR's of its own (`{}.csv`), each from its own run on the same machine and setting, not from this run.{}{}",
-        crate::fast_report::CSV_STEM,
-        crate::rows_b::CSV_STEM,
-        crate::rows_stir::STIR_CSV_STEM,
-        recheck("B-FRI", &rechecked.fri),
-        recheck("B-STIR", &rechecked.stir),
+    let [(fri, fri_rechecked), (stir, stir_rechecked)] = others;
+    s += &sources(
+        a,
+        &[
+            (Prover::BFri, fri, fri_rechecked),
+            (Prover::BStir, stir, stir_rechecked),
+        ],
     );
     s
 }
@@ -426,10 +409,13 @@ pub fn summary(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) -
 /// Every table of the WHIR document, B-FRI's and B-STIR's figures from their
 /// committed CSVs.
 pub fn markdown(whir: &[Record], a: &[Record], fri: &[Record], stir: &[Record]) -> String {
-    markdown_with(whir, a, fri, stir, None, None, None)
+    let [a, fri, stir] = [(Prover::A, a), (Prover::BFri, fri), (Prover::BStir, stir)]
+        .map(|(prover, records)| committed_csv(prover, records));
+    markdown_with(whir, &a, &fri, &stir, None, None, None)
 }
 
-/// [`markdown`], B-FRI's and B-STIR's prove times overridden by
+/// [`markdown`] next to the CSVs `a`, `fri` and `stir` as read, which the
+/// header names, B-FRI's and B-STIR's prove times overridden by
 /// `fri_recheck` and `stir_recheck` where given
 /// (`report_stir::apply_fri_recheck`), and the header says so; with
 /// `first_fold` (the shape and extended cells of
@@ -437,39 +423,29 @@ pub fn markdown(whir: &[Record], a: &[Record], fri: &[Record], stir: &[Record]) 
 /// ([`first_fold_table`]) after the WHIR shape sweep.
 pub fn markdown_with(
     whir: &[Record],
-    a: &[Record],
-    fri: &[Record],
-    stir: &[Record],
+    a: &Csv,
+    fri: &Csv,
+    stir: &Csv,
     fri_recheck: Option<&[Record]>,
     stir_recheck: Option<&[Record]>,
     first_fold: Option<(&[BFriCell], &[BFriCell])>,
 ) -> String {
-    let take = |records: &[Record], recheck: Option<&[Record]>| match recheck {
-        Some(recheck) => {
-            let (r, keys) = apply_fri_recheck(records, recheck);
-            let which = recheck_words(&r, &keys);
-            (r, Some((keys.len(), which)))
-        }
-        None => (records.to_vec(), None),
-    };
-    let (fri, fri_rechecked) = take(fri, fri_recheck);
-    let (stir, stir_rechecked) = take(stir, stir_recheck);
-    let rechecks = Rechecks {
-        fri: fri_rechecked,
-        stir: stir_rechecked,
-    };
+    let (fri, fri_rechecked) = rechecked(fri, fri_recheck);
+    let (stir, stir_rechecked) = rechecked(stir, stir_recheck);
+    let header = header(a, [(&fri, &fri_rechecked), (&stir, &stir_rechecked)]);
+    let [a, fri, stir] = [a, &fri, &stir].map(|csv| &csv.records[..]);
     let mut s = String::new();
     let _ = writeln!(s, "## Basis\n");
-    s += &header(&rechecks);
+    s += &header;
     let _ = writeln!(
         s,
         "\n## Headline: B-WHIR next to B-STIR, B-FRI and prover A\n"
     );
-    s += &headline(whir, &stir, &fri, a);
+    s += &headline(whir, stir, fri, a);
     let _ = writeln!(s, "### Per suite and extension\n");
-    s += &per_cell(whir, &stir, &fri, a);
+    s += &per_cell(whir, stir, fri, a);
     let _ = writeln!(s, "\n## Summary\n");
-    s += &summary(whir, &stir, &fri, a);
+    s += &summary(whir, stir, fri, a);
     let _ = writeln!(s, "\n## Where the bytes go\n");
     s += &where_bytes_go(whir);
     let _ = writeln!(s, "\n## Grinding trade-off\n");

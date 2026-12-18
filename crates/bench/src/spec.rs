@@ -40,6 +40,18 @@ impl Prover {
         Self::ALL.into_iter().find(|p| p.name() == name)
     }
 
+    /// The stem of its committed CSV of the four suites (in
+    /// `docs/benchmarks`).
+    pub const fn csv_stem(self) -> &'static str {
+        match self {
+            Self::A => crate::fast_report::CSV_STEM,
+            Self::A2 => crate::rows_a2::A2_CSV_STEM,
+            Self::BFri => crate::rows_b::CSV_STEM,
+            Self::BStir => crate::rows_stir::STIR_CSV_STEM,
+            Self::BWhir => crate::rows_whir::WHIR_CSV_STEM,
+        }
+    }
+
     /// Whether it is prover B (any candidate).
     pub const fn is_b(self) -> bool {
         matches!(self, Self::BFri | Self::BStir | Self::BWhir)

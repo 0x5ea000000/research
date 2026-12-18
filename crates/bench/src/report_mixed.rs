@@ -9,8 +9,9 @@
 //!   provers' CSVs of the same suites (`--peers`).
 //! - [`parents`]: each mixed suite next to its two parents
 //!   ([`SuiteExt::parents`]) on the same prover, from the prover's
-//!   committed CSV of the four suites: per statement, regime and mixed
-//!   suite, the smallest proof within the wallet budget of each
+//!   committed CSV of the four suites: per statement, mixed suite and
+//!   extension, regime and parent, the smallest proof within the wallet
+//!   budget of each over the sections both suites hold
 //!   ([`within_budget`]); and per row of the CSV, the parents' rows at the
 //!   same parameters ([`same_parameters`]).
 //!
@@ -24,8 +25,9 @@ use std::fmt::Write;
 use crate::fast_report::{smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{bytes, md, ms, ratio, suites_of, within};
+use crate::rows_b::SHAPE_SWEEP_BLOWUP;
 use crate::spec::{Spec, SuiteExt};
-use crate::table::Record;
+use crate::table::{Csv, Record};
 
 const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
@@ -113,83 +115,136 @@ fn joined(three: &[Option<&Record>; 3], f: impl Fn(Option<&Record>) -> String) -
     three.iter().map(|x| f(*x)).collect::<Vec<_>>().join(" / ")
 }
 
-/// The mixed suites `records` hold (suite names, table order), each with
-/// its parents' names.
-fn mixed_suites(records: &[Record]) -> Vec<(&'static str, [&'static str; 2])> {
-    let mut out: Vec<(&'static str, [&'static str; 2])> = Vec::new();
-    for s in suite_exts(records) {
-        if let Some([rpo, p2]) = s.parents()
-            && !out.iter().any(|(m, _)| *m == s.suite())
-        {
-            out.push((s.suite(), [rpo.suite(), p2.suite()]));
-        }
-    }
-    out
+/// One suite of a comparison of [`within_budget`]: its records at one
+/// statement, regime and extension.
+struct Side<'a> {
+    statement: &'a str,
+    regime: &'a str,
+    records: Vec<Record>,
+    /// The sections they are of.
+    sections: BTreeSet<String>,
 }
 
-/// Per statement, mixed suite (both extensions) and regime: the smallest
-/// proof within the wallet budget of the mixed suite (from `records`) and
-/// of each parent (from `committed`, the same prover's CSV of the four
-/// suites, in the sections `records` hold), with the mixed suite's bytes
-/// over each parent's.
+impl<'a> Side<'a> {
+    fn new(csv: &[Record], statement: &'a str, regime: &'a str, suite: SuiteExt) -> Self {
+        let records: Vec<Record> = csv
+            .iter()
+            .filter(|r| r.get("statement") == statement && r.get("regime") == regime)
+            .filter(|r| suite_ext(r) == Some(suite))
+            .cloned()
+            .collect();
+        let sections = records.iter().map(|r| r.get("section")).collect();
+        Self {
+            statement,
+            regime,
+            records,
+            sections,
+        }
+    }
+
+    /// Its smallest proof within the wallet budget in a section `keep` accepts.
+    fn smallest(&self, keep: impl Fn(&String) -> bool) -> Option<&Record> {
+        smallest(&self.records, self.statement, self.regime, |r| {
+            within(r) && keep(&r.get("section"))
+        })
+    }
+}
+
+/// Per statement, mixed suite and extension of `records`, regime and parent
+/// ([`SuiteExt::parents`]): the smallest proof within the wallet budget of
+/// the mixed suite and of the parent (from `committed`, the same prover's CSV
+/// of the four suites), with the ratio of their bytes. Both are taken over
+/// the sections in which both suites hold rows of that statement, regime and
+/// extension, so that no sweep of one answers for a sweep the other's CSV has
+/// not; the other sections are named, with the smallest proof of a suite in
+/// them where it is smaller than the one compared.
 pub fn within_budget(records: &[Record], committed: &[Record]) -> String {
-    let sections: BTreeSet<String> = records.iter().map(|r| r.get("section")).collect();
     let mut rows = Vec::new();
     for statement in STATEMENTS {
-        for (mixed, [rpo, p2]) in mixed_suites(records) {
+        for mixed in suite_exts(records) {
             for regime in REGIMES {
-                let best = |from: &'static str, of: &[Record]| -> Option<Record> {
-                    smallest(of, statement, regime, |r| {
-                        r.get("suite") == from && within(r) && sections.contains(&r.get("section"))
-                    })
-                    .cloned()
-                };
-                let m = best(mixed, records);
-                let r = best(rpo, committed);
-                let p = best(p2, committed);
-                let mut row = vec![statement.to_string(), regime.to_string()];
-                for (x, suite) in [(&m, mixed), (&r, rpo), (&p, p2)] {
-                    let cells: [String; 3] = match x {
-                        Some(x) => [
-                            format!(
-                                "{} {}, {}",
-                                x.get("suite"),
-                                ext_label(&x.get("ext")),
-                                x.get("params")
-                            ),
-                            format!("**{}**", group(bytes(x))),
-                            times(x),
-                        ],
-                        None => [format!("{suite}: none"), "—".into(), "—".into()],
-                    };
-                    row.extend(cells);
+                for parent in mixed.parents().into_iter().flatten() {
+                    rows.push(pair_within_budget(
+                        [(records, mixed), (committed, parent)],
+                        statement,
+                        regime,
+                    ));
                 }
-                let v = |x: &Option<Record>| x.as_ref().map_or(f64::NAN, bytes);
-                row.push(ratio(v(&m), v(&r)));
-                row.push(ratio(v(&m), v(&p)));
-                rows.push(row);
             }
         }
     }
     md(
         &[
             "statement",
-            "regime",
             "mixed suite",
+            "regime",
+            "parent",
+            "mixed suite's proof",
             "bytes",
             "ms, 4 / 16 / 1 thr",
-            "RPO parent",
+            "parent's proof",
             "bytes",
             "ms, 4 / 16 / 1 thr",
-            "Poseidon2 parent",
-            "bytes",
-            "ms, 4 / 16 / 1 thr",
-            "mixed / RPO parent bytes",
-            "mixed / Poseidon2 parent bytes",
+            "mixed / parent bytes",
+            "sections compared",
+            "sections left out",
         ],
-        &[3, 4, 6, 7, 9, 10, 11, 12],
+        &[5, 6, 8, 9, 10],
         &rows,
     )
+}
+
+/// One row of [`within_budget`]: the mixed suite, then its parent, each with
+/// the CSV it is read from.
+fn pair_within_budget(
+    suites: [(&[Record], SuiteExt); 2],
+    statement: &str,
+    regime: &str,
+) -> Vec<String> {
+    let sides = suites.map(|(csv, suite)| Side::new(csv, statement, regime, suite));
+    let both: BTreeSet<String> = sides[0]
+        .sections
+        .intersection(&sides[1].sections)
+        .cloned()
+        .collect();
+    let best = sides
+        .each_ref()
+        .map(|side| side.smallest(|s| both.contains(s)));
+    let [mixed, parent] = suites.map(|(_, s)| format!("{} {}", s.suite(), ext_label(s.ext_name())));
+    let mut row = vec![statement.to_string(), mixed, regime.to_string(), parent];
+    for (side, r) in sides.iter().zip(best) {
+        let [proof, mut shown, ms] = match r {
+            Some(r) => [
+                format!("{}, {}", r.get("section"), r.get("params")),
+                format!("**{}**", group(bytes(r))),
+                times(r),
+            ],
+            None => ["none".into(), "—".into(), "—".into()],
+        };
+        let left_out = side.smallest(|s| !both.contains(s));
+        if let Some(x) = left_out.filter(|x| r.is_none_or(|r| bytes(x) < bytes(r))) {
+            let _ = write!(
+                shown,
+                " (not paired: {}, {})",
+                group(bytes(x)),
+                x.get("section")
+            );
+        }
+        row.extend([proof, shown, ms]);
+    }
+    let [m, p] = best.map(|r| r.map_or(f64::NAN, bytes));
+    row.push(ratio(m, p));
+    let listed = |v: Vec<String>| match v {
+        v if v.is_empty() => "none".to_string(),
+        v => v.join(", "),
+    };
+    row.push(listed(both.iter().cloned().collect()));
+    let left_out = |i: usize| {
+        let only: Vec<String> = sides[i].sections.difference(&both).cloned().collect();
+        format!("{}: {}", suites[i].1.suite(), listed(only))
+    };
+    row.push(format!("{}; {}", left_out(0), left_out(1)));
+    row
 }
 
 /// Per row of `records` with measured bytes, of a mixed suite: its bytes,
@@ -246,19 +301,27 @@ pub fn same_parameters(records: &[Record], committed: &[Record]) -> String {
     )
 }
 
+/// The title of the parents section.
+pub(crate) const PARENTS_TITLE: &str = "## Against the parent suites\n";
+
 /// The parents section of a mixed CSV's tables: [`within_budget`], then
 /// [`same_parameters`], against `committed`, the same prover's CSV of the
 /// four suites.
-pub fn parents(records: &[Record], committed: &[Record]) -> String {
+pub fn parents(records: &[Record], committed: &Csv) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "## Against the parent suites\n");
+    let _ = writeln!(s, "{PARENTS_TITLE}");
     let _ = writeln!(
         s,
-        "Each mixed suite next to its parents on the same prover (`gl-rpo-p2`: `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`), the parents' rows from the prover's CSV of the four suites.\n"
+        "Each mixed suite next to its parents on the same prover (`gl-rpo-p2`: `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`), the parents' rows from the prover's CSV of the four suites, `{}`, of another run.\n",
+        committed.file
     );
     let _ = writeln!(s, "### Smallest within the wallet budget\n");
-    s += &within_budget(records, committed);
+    let _ = writeln!(
+        s,
+        "Each pair is compared over the sections in which both suites hold rows of that statement, regime and extension; the sections only one of them holds are left out. “Not paired” is a suite's smallest proof within the budget in the sections left out, shown where it is smaller than the one compared; it enters no ratio. The prover searches every suite by the same rules, but its sweeps follow the suite's own rows: the shape sweep sits {SHAPE_SWEEP_BLOWUP}, so the two suites of a pair may have been swept at different blowups.\n"
+    );
+    s += &within_budget(records, &committed.records);
     let _ = writeln!(s, "\n### Same parameters\n");
-    s += &same_parameters(records, committed);
+    s += &same_parameters(records, &committed.records);
     s
 }

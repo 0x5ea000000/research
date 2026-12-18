@@ -730,6 +730,33 @@ pub fn write(path: &Path, records: &[Record]) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// A CSV as read: the file's name and its records.
+#[derive(Clone, Debug)]
+pub struct Csv {
+    /// The file's name (`<stem>.csv`).
+    pub file: String,
+    /// Its records.
+    pub records: Vec<Record>,
+}
+
+impl Csv {
+    /// The CSV at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none: the file does not exist or cannot be read.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let file = path
+            .file_name()
+            .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        if !path.exists() {
+            return Err(format!("`{file}` does not exist"));
+        }
+        let records = read(path).map_err(|e| format!("`{file}` cannot be read: {e}"))?;
+        Ok(Self { file, records })
+    }
+}
+
 /// Appends `record` to the CSV at `path`, with the header if the file is new.
 pub fn append(path: &Path, record: &Record) -> io::Result<()> {
     let new = !path.exists() || std::fs::metadata(path)?.len() == 0;

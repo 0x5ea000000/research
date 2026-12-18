@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use pq_bench::report_a2::{self, Csv, Peer};
+use pq_bench::report_a2::{self, Peer};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW};
 use pq_bench::rows_a2::{self, A2Row, A2Shapes};
 use pq_bench::rows_b::{self, BFriCell, BInstances};
 use pq_bench::spec::Prover;
-use pq_bench::table::{self, Record};
+use pq_bench::table::{self, Csv, Record};
 use pq_bench::{MatrixRow, Section, Spec, Statement, Status, SuiteExt};
 use pq_prover::{BulkRng, ZkParams};
 use pq_security::prover_a2::{self as calc, A2Shape};
@@ -1002,6 +1002,25 @@ fn a2_markdown_reads_its_peers() {
         .join(&own)
         .exists();
     assert_eq!(parents.contains("does not exist"), !exists, "{parents}");
+    // With a CSV of the four suites, both parents tables, and its name.
+    let four = Csv {
+        file: "my-four.csv".into(),
+        records: [SuiteExt::KbRpoKb5, SuiteExt::KbP2Kb5]
+            .map(|se| main(Prover::A2, se, 100_000))
+            .to_vec(),
+    };
+    let section = report_a2::parents(&[main(Prover::A2, mixed, 80_000)], &Ok(four));
+    assert!(section.contains("`my-four.csv`"), "{section}");
+    assert!(section.contains("### Smallest within the wallet budget\n"));
+    assert!(section.contains("### Same parameters\n"));
+    for parent in ["kb-rpo KB⁵", "kb-p2 KB⁵"] {
+        let row = format!("| PoL | kb-rpo-p2 KB⁵ | conjectured | {parent} |");
+        let row = section
+            .lines()
+            .find(|l| l.starts_with(&row))
+            .expect("a row");
+        assert!(row.contains("| 0.80 | main | "), "{row}");
+    }
     let out = run(&["--prover", "a2", "--csv", "mix-a2", "--peers", "a2=mix-a2"]);
     assert_eq!(out.status.code(), Some(2));
 

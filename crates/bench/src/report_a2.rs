@@ -27,7 +27,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use std::path::Path;
 
 use crate::fast_report::{configuration, smallest, times};
 use crate::report::{ext_label, group};
@@ -35,7 +34,7 @@ use crate::report_b::{
     any, b_configuration, bytes, full_table_of, in_a_range, md, measured, pow2, ratio, section,
     suites_of, within,
 };
-use crate::report_mixed::same_parameters;
+use crate::report_mixed::PARENTS_TITLE;
 use crate::report_stir::{
     REGIMES, STATEMENTS, infeasible_reasons, machine_and_budget, range, same_cell,
     stir_configuration,
@@ -47,35 +46,8 @@ use crate::rows_b::{
     FRONTIER_LOG_MAX, SHAPE_SWEEP_BLOWUP,
 };
 use crate::spec::{Prover, Statement, SuiteExt, batching_name};
-use crate::table::{self, Record};
+use crate::table::{Csv, Record};
 use crate::{rows_a2, rows_stir, rows_whir};
-
-/// A CSV as read: the file's name and its records.
-#[derive(Clone, Debug)]
-pub struct Csv {
-    /// The file's name (`<stem>.csv`).
-    pub file: String,
-    /// Its records.
-    pub records: Vec<Record>,
-}
-
-impl Csv {
-    /// The CSV at `path`.
-    ///
-    /// # Errors
-    ///
-    /// Why there is none: the file does not exist or cannot be read.
-    pub fn read(path: &Path) -> Result<Self, String> {
-        let file = path
-            .file_name()
-            .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-        if !path.exists() {
-            return Err(format!("`{file}` does not exist"));
-        }
-        let records = table::read(path).map_err(|e| format!("`{file}` cannot be read: {e}"))?;
-        Ok(Self { file, records })
-    }
-}
 
 /// A prover the tables compare with, and its CSV or why there is none.
 #[derive(Clone, Debug)]
@@ -87,7 +59,7 @@ pub struct Peer {
 }
 
 /// A prover's name in the tables.
-fn label(prover: Prover) -> &'static str {
+pub(crate) fn label(prover: Prover) -> &'static str {
     match prover {
         Prover::A => "prover A",
         Prover::A2 => "A2",
@@ -926,24 +898,12 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> String {
     s
 }
 
-/// The parents section of a CSV of the mixed suites: each of its rows next
-/// to its parents' rows at the same parameters
-/// ([`crate::report_mixed::same_parameters`]), from `committed`, A2's CSV of
-/// the four suites; without that CSV, the reason it is missing.
+/// The parents section of a CSV of the mixed suites
+/// ([`crate::report_mixed::parents`]) next to `committed`, A2's CSV of the four
+/// suites; without that CSV, the reason it is missing.
 pub fn parents(records: &[Record], committed: &Result<Csv, String>) -> String {
-    let mut s = String::from("## Against the parent suites\n\n");
     match committed {
-        Ok(csv) => {
-            let _ = writeln!(
-                s,
-                "Each row of a mixed suite next to its parents' at the same parameters (`gl-rpo-p2`: `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`), the parents' from `{}`.\n",
-                csv.file
-            );
-            s += &same_parameters(records, &csv.records);
-        }
-        Err(reason) => {
-            let _ = writeln!(s, "Not compared: {reason}.");
-        }
+        Ok(csv) => crate::report_mixed::parents(records, csv),
+        Err(reason) => format!("{PARENTS_TITLE}\nNot compared: {reason}.\n"),
     }
-    s
 }

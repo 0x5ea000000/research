@@ -163,7 +163,8 @@
 //!   there, and no ratio is printed.
 //! - `--markdown` refuses (status 2) `--before`, `--fri-recheck` and
 //!   `--stir-recheck` with a prover whose tables do not use them: the first is
-//!   prover A's, the second B-STIR's and B-WHIR's, the third B-WHIR's.
+//!   prover A's, on a CSV of the four suites, the second B-STIR's and
+//!   B-WHIR's, the third B-WHIR's.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
 //! - A `--sections` value the chosen prover's run does not build
@@ -200,12 +201,15 @@
 //!   A2 (`pq_bench::report_a2::against`). It then
 //!   adds each mixed suite next to its parents (`gl-rpo-p2`: `gl-rpo` and
 //!   `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`) on the same prover, from
-//!   the prover's committed CSV: per statement, regime and mixed suite the
-//!   smallest proof within the wallet budget of each, and per row of the
-//!   CSV the parents' rows at the same parameters (bytes, four- and
-//!   16-thread prove times, one-thread verification). Prover A's tables
-//!   of a mixed CSV are its wallet table and that section. A CSV of the four
-//!   suites prints as before.
+//!   the prover's committed CSV: per statement, mixed suite and extension,
+//!   regime and parent the smallest proof within the wallet budget of each,
+//!   over the sections both suites hold, and per row of the CSV the parents'
+//!   rows at the same parameters (bytes, four- and 16-thread prove times,
+//!   one-thread verification). `--fri-recheck` and `--stir-recheck` apply to
+//!   their rows of the CSV's suites; a CSV that re-measures none of the
+//!   comparator's rows exits with status 2, as does `--before`. Prover A's
+//!   tables of a mixed CSV are its wallet table and that section. A CSV of
+//!   the four suites prints as before.
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -218,12 +222,12 @@ use std::process::Command;
 use pq_bench::cpus::{cpus_string, parse_cpus, performance_cores, pin_to};
 use pq_bench::fast_report;
 use pq_bench::progress::{Done, Progress, phase_label};
-use pq_bench::report_a2::{self, Csv, Peer};
+use pq_bench::report_a2::{self, Peer};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_a2::{self, A2Row, A2Shapes};
 use pq_bench::rows_b::{self, BInstances, BRow};
 use pq_bench::spec::{Prover, SuiteExt};
-use pq_bench::table::{self, GeneratorRun, Record};
+use pq_bench::table::{self, Csv, GeneratorRun, Record};
 use pq_bench::{Instances, MatrixRow, Measured, Row, Section, Spec, measure};
 use pq_bench::{rows_stir, rows_whir};
 use pq_prover::BulkRng;
@@ -1356,7 +1360,7 @@ fn markdown(a: &Args) {
         std::process::exit(2);
     }
     if a.prover == Prover::A2 {
-        let peers = peers_of_a2(|prover| Csv::read(&committed_path(own_stem(prover))));
+        let peers = peers_of_a2(|prover| Csv::read(&committed_path(prover)));
         print!("{}", report_a2::markdown(&own_csv(a), &peers));
         return;
     }
@@ -1377,9 +1381,9 @@ fn markdown(a: &Args) {
             "{}",
             pq_bench::report_whir::markdown_with(
                 &records,
-                &committed(FAST_STEM),
-                &committed(rows_b::CSV_STEM),
-                &committed(rows_stir::STIR_CSV_STEM),
+                &committed(Prover::A),
+                &committed(Prover::BFri),
+                &committed(Prover::BStir),
                 fri_recheck.as_deref(),
                 stir_recheck.as_deref(),
                 Some((&shape, &extended)),
@@ -1401,8 +1405,8 @@ fn markdown(a: &Args) {
             "{}",
             pq_bench::report_stir::markdown_with(
                 &records,
-                &committed(FAST_STEM),
-                &committed(rows_b::CSV_STEM),
+                &committed(Prover::A),
+                &committed(Prover::BFri),
                 recheck.as_deref(),
                 Some((&shape, &extended)),
             )
@@ -1414,7 +1418,7 @@ fn markdown(a: &Args) {
         // Prover A's committed CSV, whatever `--out` is.
         print!(
             "{}",
-            pq_bench::report_b::markdown(&records, &committed(FAST_STEM))
+            pq_bench::report_b::markdown(&records, &committed(Prover::A).records)
         );
         return;
     }
@@ -1448,25 +1452,16 @@ fn markdown(a: &Args) {
     }
 }
 
-/// The path of a committed CSV (in `docs/benchmarks`, whatever `--out` is).
-fn committed_path(stem: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/benchmarks/{stem}.csv"))
+/// The path of `prover`'s committed CSV of the four suites (in
+/// `docs/benchmarks`, whatever `--out` is).
+fn committed_path(prover: Prover) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../docs/benchmarks/{}.csv", prover.csv_stem()))
 }
 
-/// A committed CSV ([`committed_path`]).
-fn committed(stem: &str) -> Vec<Record> {
-    table::read(&committed_path(stem)).unwrap_or_else(|e| panic!("read {stem}.csv: {e}"))
-}
-
-/// The stem of `prover`'s committed CSV of the four suites.
-fn own_stem(prover: Prover) -> &'static str {
-    match prover {
-        Prover::A => FAST_STEM,
-        Prover::A2 => rows_a2::A2_CSV_STEM,
-        Prover::BFri => rows_b::CSV_STEM,
-        Prover::BStir => rows_stir::STIR_CSV_STEM,
-        Prover::BWhir => rows_whir::WHIR_CSV_STEM,
-    }
+/// `prover`'s committed CSV ([`committed_path`]).
+fn committed(prover: Prover) -> Csv {
+    Csv::read(&committed_path(prover)).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The CSV of `--csv`; without it, exits with status 2.
@@ -1540,11 +1535,15 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
         );
         std::process::exit(2);
     }
+    if a.before.is_some() {
+        eprintln!(
+            "error: --before: {} holds rows of a mixed suite; the tables of a re-pin are of the four suites",
+            a.csv
+        );
+        std::process::exit(2);
+    }
     // Each comparator from its peer CSV, restricted to this CSV's suites.
-    let peer = |p: Prover| -> Vec<Record> {
-        if !needed.contains(&p) {
-            return Vec::new();
-        }
+    let peer = |p: Prover| -> Csv {
         let Some((_, stem)) = a.peers.iter().find(|(q, _)| *q == p) else {
             eprintln!(
                 "error: --markdown: {} holds rows of a mixed suite: --peers needs {}=<stem>, {}'s CSV of the same suites (in --out)",
@@ -1554,30 +1553,42 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
             );
             std::process::exit(2);
         };
-        let path = a.out.join(format!("{stem}.csv"));
-        if !path.exists() {
-            eprintln!("error: --peers: {} does not exist", path.display());
+        let csv = read_peer(a, stem);
+        Csv {
+            records: of_suites(&csv.records, records),
+            ..csv
+        }
+    };
+    let comparators: Vec<(Prover, Csv)> = needed.iter().map(|&p| (p, peer(p))).collect();
+    let of = |p: Prover| -> &Csv {
+        let found = comparators.iter().find(|(q, _)| *q == p);
+        &found.expect("a needed comparator").1
+    };
+    // A re-measurement of some of a comparator's rows, restricted likewise.
+    let recheck = |flag: &str, path: &Option<PathBuf>, p: Prover| -> Option<Vec<Record>> {
+        let path = path.as_ref()?;
+        let rows = table::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let rows = of_suites(&rows, records);
+        let keys: BTreeSet<String> = of(p).records.iter().map(|r| r.get("key")).collect();
+        if !rows.iter().any(|r| keys.contains(&r.get("key"))) {
+            eprintln!(
+                "error: {flag}: {} re-measures no row of {}'s `{}` on the suites of {}",
+                path.display(),
+                p.name(),
+                of(p).file,
+                a.csv
+            );
             std::process::exit(2);
         }
-        let rows = table::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        of_suites(&rows, records)
+        Some(rows)
     };
-    let a_rows = peer(Prover::A);
-    let fri_rows = peer(Prover::BFri);
-    let stir_rows = peer(Prover::BStir);
+    let fri_recheck = recheck("--fri-recheck", &a.fri_recheck, Prover::BFri);
+    let stir_recheck = recheck("--stir-recheck", &a.stir_recheck, Prover::BStir);
     let a2 = a.peers.iter().find(|(p, _)| *p == Prover::A2);
-    let a2 = a2.map(
-        |(_, stem)| match Csv::read(&a.out.join(format!("{stem}.csv"))) {
-            Ok(csv) => Peer {
-                prover: Prover::A2,
-                csv: Ok(csv),
-            },
-            Err(e) => {
-                eprintln!("error: --peers: {e}");
-                std::process::exit(2);
-            }
-        },
-    );
+    let a2 = a2.map(|(_, stem)| Peer {
+        prover: Prover::A2,
+        csv: Ok(read_peer(a, stem)),
+    });
     let held = suite_exts(records);
     let suites = a.suites.clone().unwrap_or_else(|| held.clone());
     if !needed.is_empty() {
@@ -1604,39 +1615,32 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
             println!("## Wallet budget: the smallest proof that proves in time\n");
             print!("{}", fast_report::wallet_table(records));
         }
-        Prover::BFri => print!("{}", pq_bench::report_b::markdown(records, &a_rows)),
+        Prover::BFri => print!(
+            "{}",
+            pq_bench::report_b::markdown(records, &of(Prover::A).records)
+        ),
         Prover::BStir => {
-            let recheck = a
-                .fri_recheck
-                .as_ref()
-                .map(|p| table::read(p).expect("read the B-FRI re-measurement"));
             let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build(), &suites);
             print!(
                 "{}",
                 pq_bench::report_stir::markdown_with(
                     records,
-                    &a_rows,
-                    &fri_rows,
-                    recheck.as_deref(),
+                    of(Prover::A),
+                    of(Prover::BFri),
+                    fri_recheck.as_deref(),
                     Some((&shape, &extended)),
                 )
             );
         }
         Prover::BWhir => {
-            let read = |p: &Option<PathBuf>, what: &str| {
-                p.as_ref()
-                    .map(|p| table::read(p).unwrap_or_else(|e| panic!("read the {what}: {e}")))
-            };
-            let fri_recheck = read(&a.fri_recheck, "B-FRI re-measurement");
-            let stir_recheck = read(&a.stir_recheck, "B-STIR re-measurement");
             let (shape, extended) = rows_whir::first_fold_cells(&BInstances::build(), &suites);
             print!(
                 "{}",
                 pq_bench::report_whir::markdown_with(
                     records,
-                    &a_rows,
-                    &fri_rows,
-                    &stir_rows,
+                    of(Prover::A),
+                    of(Prover::BFri),
+                    of(Prover::BStir),
                     fri_recheck.as_deref(),
                     stir_recheck.as_deref(),
                     Some((&shape, &extended)),
@@ -1649,7 +1653,16 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
         println!("## Next to prover A2\n");
         print!("{}", report_a2::against(a.prover, &own_csv(a), a2));
     }
-    print!("{}", parents(records, &committed(own_stem(a.prover))));
+    print!("{}", parents(records, &committed(a.prover)));
+}
+
+/// The CSV `<stem>.csv` of `--peers` (in `--out`); one that cannot be read
+/// exits with status 2.
+fn read_peer(a: &Args, stem: &str) -> Csv {
+    Csv::read(&a.out.join(format!("{stem}.csv"))).unwrap_or_else(|e| {
+        eprintln!("error: --peers: {e}");
+        std::process::exit(2);
+    })
 }
 
 /// A2's `--markdown` on a CSV of the mixed suites: its tables next to the
@@ -1671,7 +1684,7 @@ fn markdown_mixed_a2(a: &Args) {
     });
     let csv = own_csv(a);
     println!("{}", report_a2::markdown(&csv, &peers));
-    let four = Csv::read(&committed_path(own_stem(Prover::A2)));
+    let four = Csv::read(&committed_path(Prover::A2));
     print!("{}", report_a2::parents(&csv.records, &four));
 }
 
