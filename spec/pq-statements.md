@@ -384,15 +384,29 @@ and a zero rate, with an empty input queue and an empty output queue.
   `P` ideal, each base sample is uniform on `F_p` up to the generic terms of §1.2, so
   the extension sample is uniform on `F_{p^k}`).
 - *Sample `b` bits* (`2^b < p`): one base sample `s`, read as `[s] mod 2^b` (its low
-  `b` bits); each value has probability within `1/p` of `2^{−b}`. FRI query indices are
-  drawn this way.
+  `b` bits). FRI query indices are drawn this way. Where `2^b` divides `p − 1` (`b ≤ 32`
+  on Goldilocks, `b ≤ 24` on KoalaBear), the value 0 has probability
+  `2^{−b}·(1 + (2^b − 1)/p)` and every other value `2^{−b}·(1 − 1/p)`, so a set of values
+  of density `δ` has probability at most `δ·(1 + 1/(δp))`. The relative form is the one
+  that matters: the query term of the soundness bound is a power of such a probability,
+  the number of queries its exponent. For more bits a whole block of values is heavier,
+  by up to the factor `2^31/p` on KoalaBear (0.0113 bits per query). So on KoalaBear a
+  bit sample, a query index or a proof of work, has at most 24 bits (normative); on
+  Goldilocks a query index has at most 32, the field's two-adicity.
 - *Proof of work* of `g ≥ 1` bits (every grinding site of the proof: lookup,
   out-of-domain, batch, commit, query; §2.6 O6): the witness `w ∈ F_p` is observed,
   then `g` bits are sampled, and `w` is valid iff they are zero. The prover searches
   for `w` in any order; the verifier repeats the observe and the sample. With `g = 0`
   nothing is observed or sampled, and the witness, which Plonky3 still carries in the
   proof at every site, must be `0`: the prover sends `0` and the verifier rejects any
-  other value, so no proof element is left free.
+  other value, so no proof element is left free. *Cap (normative):* `g ≤ 24` on KoalaBear
+  and `g ≤ 57` on Goldilocks, the largest `g` with `λ_g = ⌊(p − 1)/2^g⌋ + 1 ≥ 89`; a
+  configuration with a larger `g` at any site is refused. The witness is one element, so
+  a transcript state has no valid witness with probability about `e^{−λ_g}`, at most
+  `2^-128` up to the cap (at 28 bits on KoalaBear it would be `3.4 · 10^-4`). That event
+  is a completeness term: the honest prover fails, and as it is independent of the witness
+  (in the random-oracle model) it costs no zero knowledge. The calculator credits a site
+  with `log2 p − log2 λ_g` bits, not `g`.
 
 *Note (non-normative).* Sampling and proof of work follow Plonky3's conventions
 (`challenger/src/duplex_challenger.rs:282-288` for the bit sample,
@@ -435,7 +449,7 @@ with, in this order:
    prefixes included;
 2. `a`: the attempt counter, one element: `0` for the first attempt of a proof, then
    `1, 2, …` for each retry of the replay-and-retry loop (`α` in a proper subfield,
-   `ζ` in the trace domain or the LDE coset);
+   `ζ = 0` or in the trace domain or the LDE coset, a zero LogUp denominator);
 3. the public values: the proof's public-value vector, as Plonky3 absorbs it (§2.6 O6,
    note item 8);
 4. the witness: the circuit's witness vector, in the circuit's fixed order. For ZKTransfer and PoL it holds the items of §6.2 and §7.2 in table order
@@ -594,7 +608,7 @@ keystream bytes), once per call:
 Prover A's zero knowledge is therefore statistical up to these generators' advantages:
 the written zero-knowledge proof owes one PRG term per ChaCha12 key of the hiding PCS
 and one term per bulk generator of a proof (counter mode's PRF advantage or ChaCha12's
-PRG advantage, above), on top of the statistical terms (D4, and the retry loop's two
+PRG advantage, above), on top of the statistical terms (D4, and the retry loop's
 events). A prover that draws the masks from its bulk streams directly (prover B, §12)
 has no hiding-PCS
 ChaCha12 term.
@@ -607,14 +621,48 @@ salted leaves of `s` salt bits, is at most `2^-128` at `Q_P = q = 1`, i.e.
 degrades by the factor `Q_P·q`, paid from the salt margin `s − log2 L − 128` that the
 calculator (`pq-security`) reports per configuration: 40.95 bits on Goldilocks and 3.95
 bits on KoalaBear at the largest `L` of the benchmark matrix. The events the retry loop
-excludes (`α` in a proper subfield of the extension, `ζ` in the trace domain or the LDE
-coset) are handled by rejection sampling: a released proof's `α`
-and `ζ` are random-oracle outputs conditioned on the good set, the distribution a
-simulator samples and programs, and the attempt count is not in the proof, so these
-events cost no statistical distance. The one residual is the abort after the retry
+excludes (`α` in a proper subfield of the extension; `ζ = 0`, at which Plonky3's opening
+divides by zero, or `ζ` in the trace domain or the LDE coset) are handled by rejection
+sampling: a released proof's `α` and `ζ` are random-oracle outputs conditioned on the
+good set, the distribution a simulator samples and programs, and the attempt count is not
+in the proof, so these events cost no statistical distance. The one residual is the abort after the retry
 loop's 8 attempts, `Pr[bad]^8` (at most `2^-991.6` on KoalaBear and `2^-1024` on
 Goldilocks), which the statistical total includes. ChaCha12 and the bulk generators are
 the computational terms above, outside the statistical total.
+
+One more event restarts prover A's attempt, and it depends on the witness: a zero LogUp
+denominator, when the lookup challenge `α_L` equals the combination of a tuple of the
+trace. Plonky3's batch inversion then panics with the message it also gives for `ζ` in
+the LDE coset, and the loop retries both. A released proof's `α_L` is thus conditioned on
+a witness-dependent set, at a statistical distance of at most `h·w/|EF|`, with `h` the
+trace height before the zero-knowledge doubling and `w` the LogUp count weight per row.
+A simulator, which has no trace, cannot sample from that set, so the term is in the
+statistical total (at least 132.68 bits on KoalaBear and 170.73 on Goldilocks for the
+statements of §6–§8).
+
+*The masking budget (informative).* Plonky3's hiding PCS masks quotient chunk `i` as
+`q_i + v_{H_i}·t_i`, with `v_{H_i}` the vanishing polynomial of the chunk's own domain
+`H_i`: the mask is zero on `H_i`, so a chunk is unmasked there. A query lands in some
+`H_i` with probability 1 at blowups 2 and 4, 1/2 at 8, 1/4 at 16 and 1/8 at 32, and then
+opens the raw quotient value at its point `x`, a function of the trace and LogUp columns
+at `x` and at `x·g`. Zero knowledge holds because those columns' own masks cover both:
+the budget of a trace or LogUp column counts the points `{x_i} ∪ {x_i·g}` of the `q_F`
+FRI queries and the conjugates of `ζ` and `ζ·g`, `2·q_F + 2k` values, which Plonky3's
+rule `h ≥ 2·(q_F + k·points)` implies. Its factor 2 is therefore needed: a budget of
+`q_F + k·points` would not cover `x·g`.
+
+**Configurations prover A refuses (normative).** Before any commitment: `log_blowup = 0`;
+no query; a folding arity of 1; fewer random codewords than the extension degree; a
+grinding site above the cap (*Proof of work*); a configuration value not below `p`; and,
+for the circuit's committed height `2h`, a final polynomial of `2h` coefficients or more,
+an LDE coset beyond the field's two-adicity (so a KoalaBear query index has at most 24
+bits) and a salt length that fails the salt rule above (on KoalaBear, with the lookups of
+every statement, exactly the LDE cosets of `2^24` points). The calculator refuses the
+same shapes, or reports that they fail the salt rule. The statements' verifiers have a
+named minimum configuration, `ZkParams::minimum` of `pq-prover`: `ρ = 1/8`, binary
+folding to a constant, 16 bits of query grinding, and 137 queries on Goldilocks or 135 on
+KoalaBear, the fewest that reach 128 bits composed in the proven unique-decoding regime
+at that shape.
 
 Properties. The binding and the counter make the streams of two attempts, and of two
 proofs of different statements, configurations or byte inputs, distinct even when `e`
@@ -930,13 +978,32 @@ rejected (P4, P5, Q4). (N1e) `index = quota(role)`: rejected (Q2).
 
   with every carry range-checked to `c_k ∈ [−8, 7]` (`c_k + 8` to 4 bits) and the last
   carry `c_{K−1} = 0`. A column holds 4 input limbs, 8 output limbs and an excess limb,
-  so the honest carries lie in `[−8, 3]` for `k < L` and in `[−1, 0]` for `k ≥ L`. The
+  so the honest carries lie in `[−8, 3]` for `k < L` and are 0 for `k ≥ L`. The
   two sides of a column differ by less than `2^{b+4}` (`2^36` on Goldilocks, `2^20` on
   KoalaBear), below `p`, so each column holds over the integers, and their weighted sum
   is `Σ_i value_i = Σ_j value'_j + excess_value` exactly, with `excess_value ≥ 0`: this
   is C5 and the `excess_value` of §6.3. All slots enter the sums: an inactive slot's
   limbs are 0 (C1, C4).
 - No value and no sum is reconstructed as one field element.
+- *Other slot counts.* The statement of §6 has `(I, O) = (4, 8)` input and output slots.
+  The reference circuit is parameterized by `(I, O)`, `I, O ≥ 1`, to size other shapes,
+  with the same constraints per slot and, in C5:
+  - the carries in `[−O, −O + 2^w)`, `w = ⌈log2(I + O)⌉` (`[−8, 7]` at `(4, 8)`), a
+    superset of the honest `[−O, I − 1]`;
+  - the no-wrap condition `(3·(I + O) + 3) · 2^b < p`, checked when the circuit is built:
+    at the enforced carry bounds the two sides of a column differ by less than its left
+    side;
+  - `K = ⌈66/b⌉` limbs for `excess_value`, whatever `I`. They hold every excess while
+    `I · (2^64 − 1) < 2^{bK}`: `I ≤ 2^32` on Goldilocks, `I ≤ 2^16` on KoalaBear;
+  - the verifier refuses an `excess_value ≥ 2^{64 + ⌈log2 I⌉}`, which no `I` values sum
+    to (`2^66` at 4).
+
+  The nonce seed then hashes `I` nullifiers (§5.2). The verifier fixes the shape; it is
+  never read from the proof or the instance. Two shapes have the same statement ID: their
+  transcripts differ by the circuit digest, whose first item holds the number of public
+  values (O6), and their nonce seeds by the input length in the sponge capacity. A shape
+  other than `(4, 8)` is not a statement of this document; one that becomes a statement
+  takes a statement ID of its own.
 
 *Attack.* The three natural in-field forms are unsound. (1) C1 on the reconstructed
 value: on Goldilocks an inactive input with limbs `(1, 2^32 − 1)` passes `(1 − a_i) ·
@@ -1097,6 +1164,33 @@ AIR, for every derivation of §5.2:
 
 The capacity lanes (a), the initial rate (b) and, in a multi-block hash, the carried
 state (h) are free inputs in every suite as well, whatever the tail.
+
+*Cells that no constraint fixes.* "Never a witness value" is about the lanes above. The
+trace also has cells that the prover may set to anything, and each is harmless only
+because nothing reads it. A change to the AIR that starts to read one of them must
+constrain it.
+
+- In the AIR: the input of every padding permutation (its rounds are checked, its entry
+  is not; its absorb mask, digest output and port counts are 0); the Merkle `bit` column
+  outside the Jive rows and on the output row of a Jive permutation (a port reads it only
+  for a Merkle level, on another row); `w_k` in an unbound gate slot and on the rows past
+  the gate rows (its count and its coefficient are 0); `mult` on every row (the byte bus
+  balances only for the number of queries of each byte, up to the split between the rows
+  that repeat the table).
+- In the statements, as witness values: the data of inactive ZKTransfer slots (an input's
+  keys, nonce and path, an output's `pk'_j` and `stake_pk'_j`); the data of the PoQ roles
+  not selected (the core key and path, the PoW nonce, the note and its paths, `pol_sl`
+  within the window); the selector `s` of C2, at any value with
+  `Σ_e s_e · (N_{i,e} − N_{j,e}) ≠ 0`; the inverse of an equality gadget where the
+  difference is 0, and of the canonical-decomposition gadget where the low limb is 0.
+- Values that no constraint uses: the digest elements of a Merkle leaf, read only by the
+  link to the first level; the digest elements a derivation drops (those from `SE` on of
+  the nullifier key's digest, those from `k` on of a ticket); `msg` and `k_part_*`, bound
+  by the transcript (O6).
+
+None changes a public value or a constrained bit. The honest prover fills each with a
+fixed function of its inputs (0 for an inverse that does not exist, the first index that
+differs), and they are in the masked trace.
 
 *Attack.* A free lane is a free input of the hash. A free lane of the note nullifier (a
 tail lane on Goldilocks; the length or a tag lane in every suite) gives fresh nullifiers
@@ -1663,7 +1757,9 @@ panics).
   to a compression collision); an index `≥ p` is not defined (the reference
   implementation panics), since `i` and `i + p` are the same field element.
 - **Nonce seed.** It hashes the input nullifiers as the statement outputs them, in
-  input order: zero for an inactive input (`mantle/transfer.circom:72`, `:105-107`).
+  input order: zero for an inactive input (`mantle/transfer.circom:72`, `:105-107`). With
+  `I` input slots (§2.6 O2, *Other slot counts*) it hashes `I·D + SE` elements, the
+  length in the capacity: `4D + SE` in ZKTransfer.
 - The nullifier IMT leaf is §3.3 (`mantle/pol_lib.circom:193-197`).
 
 ### 5.3 Ledger
@@ -1734,7 +1830,14 @@ In this order, as the circom `public` list (`:158`):
 4. `msg`: 32 bytes, the Mantle transaction hash.
 
 The flags are booleans; the circom checks `a(1 − a) = 0` (`:55`, `:123`), a circuit
-checks each flag to be a bit. `msg` is in no constraint: the circom binds it with the
+checks each flag to be a bit. The statement accepts any pattern of flags; upstream the
+active slots are a prefix: the nullifiers of the transaction's `inputs` fill the first
+input slots and the commitments of its `outputs` the first output slots
+(`bedrock-mantle.md` § "Zero Knowledge Transfer Proof (ZkTransfer)"). A ledger therefore
+derives the flags from the lengths of the two lists and never reads them from the
+transaction (normative for the ledger): the same spent notes in other slots give another
+seed and other output commitments, so flags taken from the transaction would give one
+transfer several encodings. `msg` is in no constraint: the circom binds it with the
 dummy `msg · msg` (`:36-39`); here the proof binds it through the Fiat–Shamir
 transcript, which absorbs every public input and output, the statement ID, the suite
 and the full configuration before the first challenge (§2.6 O6). The native checker
@@ -1762,7 +1865,10 @@ implementation panics on it.
 
 `nullifiers`: 4 digests `N_0 … N_3`; `commitments`: 8 digests `C_0 … C_7`;
 `excess_value`: an integer in `[0, 4 · (2^64 − 1)]` (`u128` in the reference
-implementation). Circom: `inputs`, `outputs`, `excess_value`.
+implementation). Circom: `inputs`, `outputs`, `excess_value`. Upstream types the field
+`TokenValue`, a 64-bit integer (`bedrock-mantle.md`). A ledger converts `excess_value`
+with a check and rejects a transfer whose excess is `≥ 2^64`; it never truncates it
+(normative for the ledger). An honest excess is below `2^64`, as the supply is (§2.4).
 
 ### 6.4 Derivations
 
