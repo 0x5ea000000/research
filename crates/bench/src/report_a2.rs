@@ -15,9 +15,10 @@
 //!   sweeps. Prover A searched blowups and final lengths up to 128 only:
 //!   next to it every row is within that range. Within a cell the provers'
 //!   sweeps still differ: each comparison states both searches
-//!   ([`search`], from the sweeps' own grids), names the cells left out, shows
-//!   a prover's smaller proof left out of a ratio next to the paired one,
-//!   and marks the rows only a frontier pass measured, without which a
+//!   (`search`, from the sweeps' own grids), names the cells left out, shows
+//!   a prover's smaller proof left out of a ratio next to the paired one (of
+//!   a cell only its CSV holds, or beyond the range prover A searched), and
+//!   marks the rows only a frontier pass measured, without which a
 //!   second ratio next to prover A, which has none, is given.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
@@ -141,9 +142,9 @@ pub fn paired(a: &[Record], b: &[Record]) -> [Vec<Record>; 2] {
     })
 }
 
-/// A title, the rows a "smallest" may take, and those a prover's smallest
-/// proof over its whole CSV may (without the limit to the range prover A
-/// searched, within the budget).
+/// A title, the rows a ratio's "smallest" may take, and those a proof shown
+/// next to it may (the same, but for the limit to the range prover A searched
+/// within the budget).
 type Scope = (&'static str, Keep, Keep);
 
 /// Which rows a "smallest" may take.
@@ -198,6 +199,8 @@ struct Side<'a> {
     whole: &'a Csv,
     /// Its records in the cells both CSVs hold ([`paired`]).
     paired: Vec<Record>,
+    /// Its other records.
+    unpaired: Vec<Record>,
     /// The keys of the rows its frontier pass alone measured
     /// ([`frontier_rows`]).
     frontier: BTreeSet<String>,
@@ -213,17 +216,41 @@ impl Side<'_> {
         self.frontier.contains(&r.get("key"))
     }
 
-    /// The smallest proof of the whole CSV that `keep` accepts, if it is
-    /// smaller than `paired`, the smallest of the paired cells.
-    fn smaller_unpaired(
+    /// The proofs `keep` accepts that are smaller than `best`, the one the
+    /// ratio takes, and that it leaves out, each with its label and `detail`,
+    /// in brackets: the smallest of the cells only this CSV holds, and the
+    /// smallest beyond the range prover A searched in a cell both hold
+    /// (there is one only where the ratio keeps to that range). Empty
+    /// without any.
+    fn smaller_left_out(
         &self,
         statement: &str,
         regime: &str,
         keep: impl Fn(&Record) -> bool,
-        paired: Option<&Record>,
-    ) -> Option<&Record> {
-        smallest(&self.whole.records, statement, regime, keep)
-            .filter(|r| paired.is_none_or(|p| bytes(r) < bytes(p)))
+        best: Option<&Record>,
+        detail: impl Fn(&Record) -> String,
+    ) -> String {
+        let beyond = |r: &Record| keep(r) && !in_a_range(r);
+        let notes: Vec<String> = [
+            (
+                "not paired",
+                smallest(&self.unpaired, statement, regime, &keep),
+            ),
+            (
+                "beyond 128",
+                smallest(&self.paired, statement, regime, beyond),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(label, r)| Some((label, r?)))
+        .filter(|(_, r)| best.is_none_or(|b| bytes(r) < bytes(b)))
+        .map(|(label, r)| format!("{label}: {}{}", group(bytes(r)), detail(r)))
+        .collect();
+        if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", notes.join("; "))
+        }
     }
 }
 
@@ -383,17 +410,11 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
 /// The cells of `side` the other CSV does not hold, in words: per section,
 /// the suites and extensions, each with its regimes and their statements.
 fn left_out(side: &Side<'_>) -> String {
-    let both: BTreeSet<_> = side.paired.iter().map(cell).collect();
-    let dropped: Vec<&Record> = side
-        .whole
-        .records
-        .iter()
-        .filter(|r| !both.contains(&cell(r)))
-        .collect();
+    let dropped = &side.unpaired;
     if dropped.is_empty() {
         return format!("- {}: nothing.\n", side.name());
     }
-    let sections: BTreeSet<String> = dropped.iter().map(|r| section_role(r)).collect();
+    let sections: BTreeSet<String> = dropped.iter().map(section_role).collect();
     let mut parts = Vec::new();
     for role in sections {
         let rows: Vec<Record> = dropped
@@ -473,11 +494,16 @@ pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
         return s;
     }
     let sides =
-        [(subject, csv, own), (peer.prover, other, theirs)].map(|(prover, whole, paired)| Side {
-            prover,
-            whole,
-            paired,
-            frontier: frontier_rows(prover, &whole.records),
+        [(subject, csv, own), (peer.prover, other, theirs)].map(|(prover, whole, paired)| {
+            let both: BTreeSet<_> = paired.iter().map(cell).collect();
+            let unpaired = whole.records.iter().filter(|r| !both.contains(&cell(r)));
+            Side {
+                prover,
+                whole,
+                unpaired: unpaired.cloned().collect(),
+                paired,
+                frontier: frontier_rows(prover, &whole.records),
+            }
         });
     let [own, theirs] = &sides;
     let roles: BTreeSet<String> = own.paired.iter().map(section_role).collect();
@@ -504,7 +530,12 @@ pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
     }
     let _ = writeln!(
         s,
-        "\n“Not paired” is the prover's smallest proof over its whole CSV (within the budget, at any blowup and final length, where the column or row is the budget's), shown where it is smaller than the paired one; it enters no ratio. “Frontier row” is one only a frontier pass measured.\n"
+        "\nBoth tables take the proofs of the cells both CSVs hold. “Not paired” is the prover's smallest proof in the cells only its CSV holds, shown where it is smaller than the one compared; it enters no ratio.{} “Frontier row” is one only a frontier pass measured.\n",
+        if [subject, peer.prover].contains(&Prover::A) {
+            " Prover A searched no blowup or final length above 128, so every ratio keeps to that range: “Beyond 128” is the other prover's smallest proof above it in a cell both hold, within the budget, shown likewise; it enters no ratio either. Within the budget, a proof not paired may lie above 128 as well."
+        } else {
+            ""
+        }
     );
     s += &smallest_table(&sides);
     s.push('\n');
@@ -533,10 +564,11 @@ pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
     s
 }
 
-/// The configuration, bytes and prove times of `r`, `side`'s smallest paired
-/// proof, with the smaller one `unpaired` of its whole CSV, if any.
-fn proof_cells(side: &Side<'_>, r: Option<&Record>, unpaired: Option<&Record>) -> [String; 3] {
-    let [configuration, mut shown, times] = match r {
+/// The configuration, bytes and prove times of `r`, the proof of `side` a
+/// ratio takes, with the smaller ones `left_out`
+/// ([`Side::smaller_left_out`]).
+fn proof_cells(side: &Side<'_>, r: Option<&Record>, left_out: &str) -> [String; 3] {
+    let [configuration, shown, times] = match r {
         Some(r) => [
             format!(
                 "{}{}",
@@ -552,17 +584,7 @@ fn proof_cells(side: &Side<'_>, r: Option<&Record>, unpaired: Option<&Record>) -
         ],
         None => ["none".into(), "—".into(), "—".into()],
     };
-    if let Some(u) = unpaired {
-        let _ = write!(
-            shown,
-            " (not paired: {}, {} on {} {})",
-            group(bytes(u)),
-            section_role(u),
-            u.get("suite"),
-            ext_label(&u.get("ext"))
-        );
-    }
-    [configuration, shown, times]
+    [configuration, shown + left_out, times]
 }
 
 /// Whether one of `sides` has a frontier pass and the other has none.
@@ -577,7 +599,15 @@ fn smallest_table(sides: &[Side<'_>; 2]) -> String {
     let names = [sides[0].name(), sides[1].name()];
     let without = frontier_differs(sides);
     let mut rows = Vec::new();
-    for (scope, keep, keep_whole) in scopes(sides[0].prover, sides[1].prover) {
+    let place = |r: &Record| {
+        format!(
+            ", {} on {} {}",
+            section_role(r),
+            r.get("suite"),
+            ext_label(&r.get("ext"))
+        )
+    };
+    for (scope, keep, keep_shown) in scopes(sides[0].prover, sides[1].prover) {
         for statement in STATEMENTS {
             for regime in REGIMES {
                 let mut row = vec![scope.to_string(), statement.into(), regime.into()];
@@ -585,8 +615,8 @@ fn smallest_table(sides: &[Side<'_>; 2]) -> String {
                     .each_ref()
                     .map(|side| smallest(&side.paired, statement, regime, keep));
                 for (side, r) in sides.iter().zip(best) {
-                    let unpaired = side.smaller_unpaired(statement, regime, keep_whole, r);
-                    row.extend(proof_cells(side, r, unpaired));
+                    let left_out = side.smaller_left_out(statement, regime, keep_shown, r, place);
+                    row.extend(proof_cells(side, r, &left_out));
                 }
                 row.push(ratio_cell(names, best[0], best[1]));
                 if without {
@@ -621,13 +651,15 @@ fn smallest_table(sides: &[Side<'_>; 2]) -> String {
     md(&head, &[4, 5, 7, 8, 9, 10], &rows)
 }
 
-/// Per statement, suite and extension, and regime, at blowups and final
-/// lengths up to 128: the smallest proof of each prover, and within the
-/// budget, with the ratios; next to a prover without a frontier pass, the
+/// Per statement, suite and extension, and regime: the smallest proof of
+/// each prover at blowups and final lengths up to 128, then within the
+/// budget, with the ratios, in the first two scopes of [`smallest_table`]
+/// (so the budget's keeps to 128 next to prover A only); next to a prover without a frontier pass, the
 /// other's frontier rows are marked.
 fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
     let names = [sides[0].name(), sides[1].name()];
     let mark = frontier_differs(sides);
+    let scopes = scopes(sides[0].prover, sides[1].prover);
     let mut rows = Vec::new();
     for statement in STATEMENTS {
         for (suite, ext) in suites_of(&sides[0].paired) {
@@ -638,8 +670,7 @@ fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
                     regime.to_string(),
                 ];
                 let of = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
-                let keeps: [[Keep; 2]; 2] = [[in_a_range, in_a_range], [within_in_range, within]];
-                for [keep, keep_whole] in keeps {
+                for &(_, keep, keep_shown) in &scopes[..2] {
                     let best = sides.each_ref().map(|side| {
                         smallest(&side.paired, statement, regime, |r| of(r) && keep(r))
                     });
@@ -648,11 +679,13 @@ fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
                         if mark && r.is_some_and(|r| side.is_frontier(r)) {
                             shown += " (frontier row)";
                         }
-                        if let Some(u) =
-                            side.smaller_unpaired(statement, regime, |r| of(r) && keep_whole(r), r)
-                        {
-                            let _ = write!(shown, " (not paired: {})", group(bytes(u)));
-                        }
+                        shown += &side.smaller_left_out(
+                            statement,
+                            regime,
+                            |r| of(r) && keep_shown(r),
+                            r,
+                            |_| String::new(),
+                        );
                         row.push(shown);
                     }
                     row.push(ratio_cell(names, best[0], best[1]));
@@ -662,13 +695,18 @@ fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
         }
     }
     let [a, b] = names;
+    let budget = if sides.iter().any(|side| side.prover == Prover::A) {
+        "within budget, ≤ 128"
+    } else {
+        "within budget"
+    };
     let heads = [
-        format!("{a} bytes"),
-        format!("{b} bytes"),
-        format!("{a} / {b}"),
-        format!("{a} within budget"),
-        format!("{b} within budget"),
-        format!("{a} / {b}, within budget"),
+        format!("{a} bytes, ≤ 128"),
+        format!("{b} bytes, ≤ 128"),
+        format!("{a} / {b}, ≤ 128"),
+        format!("{a} {budget}"),
+        format!("{b} {budget}"),
+        format!("{a} / {b}, {budget}"),
     ];
     let mut head = vec!["statement", "suite", "regime"];
     head.extend(heads.iter().map(String::as_str));

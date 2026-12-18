@@ -1176,7 +1176,7 @@ fn smaller_unpaired_proofs_are_shown() {
         [
             format!("**{}**", g(80_000.0)),
             format!(
-                "**{}** (not paired: {}, main on kb-rpo KB⁵)",
+                "**{}** (beyond 128: {}, main on kb-rpo KB⁵)",
                 g(80_000.0),
                 g(30_000.0)
             ),
@@ -1291,4 +1291,190 @@ fn frontier_rows_are_marked_next_to_prover_a() {
         csv: Ok(fri.clone()),
     };
     assert!(!report_a2::against(Prover::A2, &fri, &same).contains("without frontier rows"));
+}
+
+/// The cells of the table rows of `doc` that start with `first`.
+fn rows_from<'a>(doc: &'a str, first: &str) -> Vec<Vec<&'a str>> {
+    doc.lines()
+        .skip_while(|l| !l.starts_with(first))
+        .skip(2)
+        .take_while(|l| l.starts_with('|'))
+        .map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
+        .collect()
+}
+
+/// In a cell both CSVs hold, a proof with a final length of 512 is paired:
+/// next to a B prover, which searched as far, it enters the budget's ratio
+/// in both tables and carries no label; next to prover A, which did not, the
+/// ratio stays within 128 and the proof stands next to it as beyond 128.
+#[test]
+fn paired_proofs_beyond_128_are_not_called_unpaired() {
+    let se = SuiteExt::KbRpoKb5;
+    let row = |p, section, log_final: usize, bytes| {
+        let mut r = synthetic(p, section, se, POL, 3, bytes);
+        r.set("log_final", log_final.to_string());
+        r
+    };
+    let rows = |p, section| vec![row(p, section, 7, 80_000), row(p, section, 9, 60_000)];
+    let mine = csv("a2.csv", rows(Prover::A2, Section::FriExtended));
+    let g = |x: f64| pq_bench::report::group(x);
+    let (near, far) = (g(80_000.0), g(60_000.0));
+    for (prover, section) in [
+        (Prover::BFri, Section::FriExtended),
+        (Prover::BStir, Section::StirExtended),
+        (Prover::BWhir, Section::WhirExtended),
+    ] {
+        let theirs = peer(prover, "b.csv", rows(prover, section));
+        let table = report_a2::against(Prover::A2, &mine, &theirs);
+        assert!(table.contains("- A2: nothing."), "{table}");
+        assert!(!table.contains("(not paired:"), "{table}");
+        assert!(!table.contains("beyond 128"), "{table}");
+        let per_suite = rows_from(&table, "| statement | suite");
+        let row = per_suite
+            .iter()
+            .find(|r| r[0] == "PoL" && r[2] == "conjectured")
+            .expect("the row");
+        assert_eq!(
+            row[3..],
+            [&near, &near, "1.00", &far, &far, "1.00"],
+            "{table}"
+        );
+        assert_eq!(
+            column(&table, ("PoL", "conjectured"), "bytes", 0),
+            [&near, &far, &far].map(|x| format!("**{x}**"))
+        );
+    }
+    let a = peer(
+        Prover::A,
+        "a.csv",
+        vec![row(Prover::A, Section::FriExtended, 7, 100_000)],
+    );
+    let table = report_a2::against(Prover::A2, &mine, &a);
+    assert!(!table.contains("(not paired:"), "{table}");
+    assert_eq!(ratios(&table), ["0.80"; 2], "{table}");
+    assert_eq!(
+        column(&table, ("PoL", "conjectured"), "bytes", 0),
+        [
+            format!("**{near}**"),
+            format!("**{near}** (beyond 128: {far}, extended sweep on kb-rpo KB⁵)"),
+        ]
+    );
+    let per_suite = rows_from(&table, "| statement | suite");
+    let row = per_suite
+        .iter()
+        .find(|r| r[0] == "PoL" && r[2] == "conjectured")
+        .expect("the row");
+    assert_eq!(row[3], near);
+    assert_eq!(row[6], format!("{near} (beyond 128: {far})"));
+    assert!(table.contains("“Beyond 128”"), "{table}");
+}
+
+/// On the committed CSVs, for every pair of provers: each figure labelled
+/// "not paired" is of a cell only its prover's CSV holds, and each labelled
+/// "beyond 128", found next to prover A only, of a cell both hold, at a
+/// blowup or final length above 128.
+#[test]
+fn unpaired_figures_are_of_cells_one_csv_holds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks");
+    let committed = [
+        (Prover::A, pq_bench::fast_report::CSV_STEM),
+        (Prover::BFri, rows_b::CSV_STEM),
+        (Prover::BStir, pq_bench::rows_stir::STIR_CSV_STEM),
+        (Prover::BWhir, pq_bench::rows_whir::WHIR_CSV_STEM),
+    ]
+    .map(|(prover, stem)| {
+        let csv = Csv::read(&dir.join(format!("{stem}.csv"))).expect("a committed CSV");
+        (prover, csv)
+    });
+    let role = |r: &Record| match r.get("section").as_str() {
+        "fri-shape" | "stir-shape" | "whir-shape" => "shape sweep".to_string(),
+        "fri-extended" | "stir-extended" | "whir-extended" => "extended sweep".to_string(),
+        section => section.to_string(),
+    };
+    let cell = |r: &Record| {
+        let axes = ["statement", "regime", "suite", "ext"].map(|c| r.get(c));
+        (role(r), axes)
+    };
+    let suite = |r: &Record| {
+        format!(
+            "{} {}",
+            r.get("suite"),
+            pq_bench::report::ext_label(&r.get("ext"))
+        )
+    };
+    let beyond = |r: &Record| r.num("log_blowup") > Some(7.0) || r.num("log_final") > Some(7.0);
+    let (mut unpaired, mut far) = (0, 0);
+    for (p, mine) in &committed {
+        for (q, theirs) in committed.iter().filter(|(q, _)| q != p) {
+            let theirs = Peer {
+                prover: *q,
+                csv: Ok(theirs.clone()),
+            };
+            let doc = report_a2::against(*p, mine, &theirs);
+            let theirs = theirs.csv.expect("read");
+            let next_to_a = [*p, *q].contains(&Prover::A);
+            // The figures of a table cell after `label`, up to the next.
+            let labelled = |shown: &str, label: &str| -> Option<String> {
+                let rest = shown.split_once(&format!("{label}: "))?.1;
+                let end = rest.find([';', ')']).expect("a closed note");
+                Some(rest[..end].to_string())
+            };
+            let mut check =
+                |shown: &str, side: usize, statement: &str, regime: &str, of: Option<&str>| {
+                    let [own, other] = if side == 0 {
+                        [mine, &theirs]
+                    } else {
+                        [&theirs, mine]
+                    };
+                    let held: BTreeSet<_> = other.records.iter().map(cell).collect();
+                    for label in ["not paired", "beyond 128"] {
+                        let Some(note) = labelled(shown, label) else {
+                            continue;
+                        };
+                        // "<bytes>, <section> on <suite>" or "<bytes>".
+                        let (bytes, place) = match note.split_once(", ") {
+                            Some((bytes, place)) => (bytes, place.split_once(" on ")),
+                            None => (note.as_str(), None),
+                        };
+                        let figures: Vec<&Record> = own
+                            .records
+                            .iter()
+                            .filter(|r| {
+                                r.get("statement") == statement
+                                    && r.get("regime") == regime
+                                    && r.num("bytes_mean")
+                                        .is_some_and(|b| pq_bench::report::group(b) == bytes)
+                                    && of.is_none_or(|of| suite(r) == of)
+                                    && place.is_none_or(|(s, on)| role(r) == s && suite(r) == on)
+                            })
+                            .collect();
+                        let what = format!("{p:?} next to {q:?}, {statement} {regime}: {shown}");
+                        assert!(!figures.is_empty(), "{what}");
+                        for r in figures {
+                            let both = held.contains(&cell(r));
+                            if label == "not paired" {
+                                assert!(!both, "{what}: a cell both hold");
+                                unpaired += 1;
+                            } else {
+                                assert!(both && beyond(r) && next_to_a, "{what}");
+                                far += 1;
+                            }
+                        }
+                    }
+                };
+            for row in rows_from(&doc, "| smallest") {
+                check(row[4], 0, row[1], row[2], None);
+                check(row[7], 1, row[1], row[2], None);
+            }
+            for row in rows_from(&doc, "| statement | suite") {
+                for (at, side) in [(3, 0), (4, 1), (6, 0), (7, 1)] {
+                    check(row[at], side, row[0], row[2], Some(row[1]));
+                }
+            }
+        }
+    }
+    assert!(
+        unpaired > 0 && far > 0,
+        "{unpaired} unpaired, {far} beyond 128"
+    );
 }
