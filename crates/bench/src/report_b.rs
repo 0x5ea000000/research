@@ -288,14 +288,18 @@ pub(crate) fn budget(r: &Record) -> String {
     }
 }
 
-/// One row of a full table.
-fn full_row(r: &Record) -> Vec<String> {
+/// A column a full table adds after the blowup: its head and a record's cell.
+pub(crate) type ShapeColumn = (&'static str, fn(&Record) -> String);
+
+/// One row of a full table, with the columns `shape` after the blowup.
+fn full_row(r: &Record, shape: &[ShapeColumn]) -> Vec<String> {
     let mut row = vec![
         r.get("statement"),
         format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
         r.get("regime"),
         pow2(r, "log_blowup"),
     ];
+    row.extend(shape.iter().map(|(_, cell)| cell(r)));
     if r.get("status") != "feasible" && r.get("status") != "baseline" {
         row.push(format!("{}: {}", r.get("status"), r.get("reason")));
         row.extend((0..7).map(|_| "—".to_string()));
@@ -318,25 +322,39 @@ fn full_row(r: &Record) -> Vec<String> {
     row
 }
 
-const FULL_HEAD: [&str; 12] = [
-    "statement",
-    "suite",
-    "regime",
-    "blowup",
-    "queries, grinding l/o/b/c/q",
-    "bits",
-    "model B",
-    "bytes",
-    "4 thr ms",
-    "16 thr ms",
-    "1 thr ms",
-    "within budget",
-];
+/// The heads of a full table, before and after its shape columns.
+const FULL_HEAD: ([&str; 4], [&str; 8]) = (
+    ["statement", "suite", "regime", "blowup"],
+    [
+        "queries, grinding l/o/b/c/q",
+        "bits",
+        "model B",
+        "bytes",
+        "4 thr ms",
+        "16 thr ms",
+        "1 thr ms",
+        "within budget",
+    ],
+);
 
 /// Every record of section `name`, one row each.
 pub fn full_table(records: &[Record], name: &str) -> String {
-    let rows: Vec<Vec<String>> = section(records, name).into_iter().map(full_row).collect();
-    md(&FULL_HEAD, &[3, 6, 7, 8, 9, 10], &rows)
+    full_table_of(&section(records, name), &[])
+}
+
+/// [`full_table`] of `records`, with the columns `shape` after the blowup.
+pub(crate) fn full_table_of(records: &[&Record], shape: &[ShapeColumn]) -> String {
+    let rows: Vec<Vec<String>> = records.iter().map(|r| full_row(r, shape)).collect();
+    let (before, after) = FULL_HEAD;
+    let head: Vec<&str> = before
+        .into_iter()
+        .chain(shape.iter().map(|(head, _)| *head))
+        .chain(after)
+        .collect();
+    let n = shape.len();
+    // The blowup and the shape columns, then the sizes and the times.
+    let numeric: Vec<usize> = (3..=3 + n).chain(6 + n..=10 + n).collect();
+    md(&head, &numeric, &rows)
 }
 
 /// The byte-breakdown columns, grouped into the parts of the table.
@@ -640,7 +658,10 @@ pub fn summary(b: &[Record]) -> String {
         count("fast_rng_4t", "chacha12"),
         count("fast_rng_4t", "ctr-p2"),
     );
-    let median = |v: &[f64]| table::median(v.to_vec()).unwrap_or(f64::NAN);
+    // The median of `v` times `scale`, or a dash without any value.
+    let median = |v: &[f64], scale: f64, decimals: usize| {
+        table::median(v.to_vec()).map_or("—".to_string(), |m| format!("{:.decimals$}", scale * m))
+    };
     let gap: Vec<f64> = own
         .iter()
         .filter_map(|r| {
@@ -659,16 +680,16 @@ pub fn summary(b: &[Record]) -> String {
         .collect();
     let _ = writeln!(
         s,
-        "- Median gap between the generators on 16 threads, relative to the slower: {:.1} % ({} rows).",
-        100.0 * median(&gap),
+        "- Median gap between the generators on 16 threads, relative to the slower: {} % ({} rows).",
+        median(&gap, 100.0, 1),
         gap.len()
     );
     let _ = writeln!(
         s,
-        "- One thread over four: median {:.2}× ({} rows); four threads over 16: median {:.2}× ({} rows).",
-        median(&one_four),
+        "- One thread over four: median {}× ({} rows); four threads over 16: median {}× ({} rows).",
+        median(&one_four, 1.0, 2),
         one_four.len(),
-        median(&four_pool),
+        median(&four_pool, 1.0, 2),
         four_pool.len()
     );
     for statement in ["PoL", "ZKTransfer"] {

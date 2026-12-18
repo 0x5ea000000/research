@@ -10,10 +10,12 @@
 //!   zero-knowledge provers, with the vectors' outputs; one exchange per
 //!   statement: every prover's proof given to every other prover's verifier
 //!   (A's as its `postcard` bytes, A2's and B's decoded as A's proof by A) is
-//!   rejected, never with a panic (spec §2.6 N6). The B candidates' proofs
-//!   given to one another on every statement are also
-//!   `whir_and_other_proofs_do_not_cross` (`pq-prover-b`'s
-//!   `tests/negative.rs`).
+//!   rejected, never with a panic (spec §2.6 N6). Each prover has an
+//!   encoding of its own, so such a proof may be refused when it is decoded,
+//!   before the transcript's binding is tested: the test prints which check
+//!   refused it. The B candidates' proofs given to one another on every
+//!   statement are also `whir_and_other_proofs_do_not_cross`
+//!   (`pq-prover-b`'s `tests/negative.rs`).
 //! - `inventory_verdicts_agree`: the circuit's mutation inventory
 //!   (`pq_circuit::mutations::inventory`: Link, Hold, byte-range, the
 //!   single-wire sweeps, the statement negatives, with their honest
@@ -25,23 +27,22 @@
 //!   a panic of A's prover fails the test. A2's, B-FRI's, B-STIR's and
 //!   B-WHIR's verdicts are each prover's verifier on its proof of the same
 //!   trace, unchecked (`A2Config::prove_trace`, `Prepared::prove_trace`,
-//!   which must return a proof: an
-//!   error is a prover fault and fails the test). The verdicts must be
-//!   equal on every case, accepted ones included (a sweep cell off the bus
-//!   may be changed honestly). In the statements'
-//!   sweeps A's check runs on every cell and A2 and B prove every cell the check
-//!   accepts and a fixed-seed random sample of about one rejected cell in
-//!   32 (not a stride, which could alias with a gadget's wire period), each
-//!   candidate the same cells;
-//!   debug builds run Link, Hold, byte-range and the path circuit's sweep
-//!   only.
+//!   which must return a proof: an error is a prover fault and fails the
+//!   test). The verdicts must be equal on every case, accepted ones included
+//!   (a sweep cell off the bus may be changed honestly). In the statements'
+//!   sweeps A's check runs on every cell and A2 and B prove every cell the
+//!   check accepts and a fixed-seed random sample of about one rejected cell
+//!   in 32 (not a stride, which could alias with a gadget's wire period),
+//!   each candidate the same cells; debug builds run Link, Hold, byte-range
+//!   and the path circuit's sweep only.
 //! - `inventory_verdicts_agree_full_sweep` (ignored, release): the same
 //!   with every sweep cell.
 //! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
 //!   (`gl-rpo-p2`, `kb-rpo-p2`) given to the same prover's verifier under
 //!   its RPO parent (`gl-rpo`, `kb-rpo`), and the other way round, is
-//!   rejected, never with a panic, for A, A2, B-FRI, B-STIR and B-WHIR; the two
-//!   suites share the statement and its vectors.
+//!   rejected, never with a panic, for A, A2, B-FRI, B-STIR and B-WHIR; the
+//!   two suites share the statement, its vectors and the encoding, so each
+//!   proof must decode and be refused by a check on its content.
 //!
 //! Every test runs on the six suites; the mixed suites read their parent's
 //! vectors.
@@ -73,7 +74,7 @@ use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, Stir, StirParams};
 use pq_prover_b::iopp::whir::{self, Whir, WhirParams};
 use pq_prover_b::stark::{BParams, PowSites, Prepared};
-use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri, ProofShape};
+use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri, ProofShape, StatementVerifyError};
 use pq_security::{BaseField, Extension, Grinding, HashConfig};
 use pq_statements::vectors::{PolCase, PoqCase, TransferCase, read_vectors};
 use rayon::prelude::*;
@@ -551,26 +552,88 @@ fn b_zk_params<S: Suite>() -> (BParams, FriParams) {
     (b, p)
 }
 
-/// Asserts that `verify` is an `Err` and does not panic.
-fn rejected<E>(what: &str, verify: impl FnOnce() -> Result<(), E>) {
+/// Which check refused a proof, with the verifier's words.
+enum Refusal {
+    /// A check of the instance or the key, before the proof is read.
+    Instance(String),
+    /// The bytes are not an encoding of the verifier's proof.
+    Decode(String),
+    /// A check of the decoded proof.
+    Proof(String),
+}
+
+impl core::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Instance(e) => write!(f, "before the proof is read ({e})"),
+            Self::Decode(e) => write!(f, "not decoded ({e})"),
+            Self::Proof(e) => write!(f, "decoded, then refused ({e})"),
+        }
+    }
+}
+
+impl From<VerifyError> for Refusal {
+    fn from(e: VerifyError) -> Self {
+        match e {
+            VerifyError::Publics { .. } | VerifyError::ByteInputs(_) | VerifyError::Key => {
+                Self::Instance(e.to_string())
+            }
+            VerifyError::Decode(_) => Self::Decode(e.to_string()),
+            _ => Self::Proof(e.to_string()),
+        }
+    }
+}
+
+impl From<StatementVerifyError> for Refusal {
+    fn from(e: StatementVerifyError) -> Self {
+        use pq_prover_b::stark::VerifyError as B;
+        match &e {
+            StatementVerifyError::Verify(B::Decode(_)) => Self::Decode(e.to_string()),
+            StatementVerifyError::Malformed(_)
+            | StatementVerifyError::Verify(B::Publics { .. } | B::ByteInputs(_)) => {
+                Self::Instance(e.to_string())
+            }
+            StatementVerifyError::Verify(_) => Self::Proof(e.to_string()),
+        }
+    }
+}
+
+/// The refusal of `verify`, which must be an `Err` and not panic.
+fn rejected<E: Into<Refusal>>(what: &str, verify: impl FnOnce() -> Result<(), E>) -> Refusal {
     match catch_unwind(AssertUnwindSafe(verify)) {
-        Ok(Err(_)) => {}
+        Ok(Err(e)) => e.into(),
         Ok(Ok(())) => panic!("{what}: accepted"),
         Err(_) => panic!("{what}: the verifier panicked"),
     }
 }
 
-/// A's proof bytes decoded as A's proof and verified by `verify`: rejected
-/// when the bytes do not decode, else by the verifier; never a panic.
-fn a_rejects_bytes<P: serde::de::DeserializeOwned, E>(
-    what: &str,
+/// [`rejected`] for a proof of another encoding: prints the check that
+/// refused it, which must not be one of the instance.
+fn rejects_foreign<E: Into<Refusal>>(what: &str, verify: impl FnOnce() -> Result<(), E>) {
+    let refusal = rejected(what, verify);
+    assert!(
+        !matches!(refusal, Refusal::Instance(_)),
+        "{what}: {refusal}"
+    );
+    println!("{what}: {refusal}");
+}
+
+/// [`rejected`] for a proof of the verifier's own encoding: it must decode,
+/// and a check on its content refuse it.
+fn rejects_content<E: Into<Refusal>>(what: &str, verify: impl FnOnce() -> Result<(), E>) {
+    let refusal = rejected(what, verify);
+    assert!(matches!(refusal, Refusal::Proof(_)), "{what}: {refusal}");
+    println!("{what}: {refusal}");
+}
+
+/// A's verdict on proof bytes: decoded as A's proof, then `verify` (A's
+/// statement verifier, on an instance that is well formed).
+fn a_verdict<P: serde::de::DeserializeOwned, E: core::fmt::Debug>(
     bytes: &[u8],
     verify: impl FnOnce(&P) -> Result<(), E>,
-) {
-    rejected(what, || match postcard::from_bytes::<P>(bytes) {
-        Ok(proof) => verify(&proof).map_err(|_| ()),
-        Err(_) => Err(()),
-    });
+) -> Result<(), Refusal> {
+    let proof = postcard::from_bytes::<P>(bytes).map_err(|e| Refusal::Decode(e.to_string()))?;
+    verify(&proof).map_err(|e| Refusal::Proof(format!("{e:?}")))
 }
 
 /// One statement case `c`: A (`a`), A2 (`a2`, with the case's public values,
@@ -604,12 +667,12 @@ macro_rules! exchange {
             ("B-STIR", &ps),
             ("B-WHIR", &pw),
         ] {
-            rejected(&format!("{label}: {from}'s proof to A2"), || {
+            rejects_foreign(&format!("{label}: {from}'s proof to A2"), || {
                 S::a2_verify(a2, &publics, &inputs, proof)
             });
         }
-        a_rejects_bytes(&format!("{label}: A2's proof to A"), &p2, |p| {
-            a.verify(&c.public, &c.outputs, p)
+        rejects_foreign(&format!("{label}: A2's proof to A"), || {
+            a_verdict(&p2, |p| a.verify(&c.public, &c.outputs, p))
         });
         let b_proofs: [(&str, &[u8]); 3] = [("B-FRI", &pf), ("B-STIR", &ps), ("B-WHIR", &pw)];
         let b_verify = |to: &str, proof: &[u8]| match to {
@@ -618,20 +681,20 @@ macro_rules! exchange {
             _ => bw.verify(&c.public, &c.outputs, proof),
         };
         for (to, _) in b_proofs {
-            rejected(&format!("{label}: A's proof to {to}"), || {
+            rejects_foreign(&format!("{label}: A's proof to {to}"), || {
                 b_verify(to, &a_bytes)
             });
-            rejected(&format!("{label}: A2's proof to {to}"), || {
+            rejects_foreign(&format!("{label}: A2's proof to {to}"), || {
                 b_verify(to, &p2)
             });
         }
         for (from, proof) in b_proofs {
-            a_rejects_bytes(&format!("{label}: {from}'s proof to A"), proof, |p| {
-                a.verify(&c.public, &c.outputs, p)
+            rejects_foreign(&format!("{label}: {from}'s proof to A"), || {
+                a_verdict(proof, |p| a.verify(&c.public, &c.outputs, p))
             });
             for (to, _) in b_proofs {
                 if to != from {
-                    rejected(&format!("{label}: {from}'s proof to {to}"), || {
+                    rejects_foreign(&format!("{label}: {from}'s proof to {to}"), || {
                         b_verify(to, proof)
                     });
                 }
@@ -761,8 +824,8 @@ suite!(kb_rpo_p2, KbRpoP2, Kb5, 24, 9, 5);
 
 /// A PoL proof of `Src` given to the verifier of `Target`, the same prover
 /// and configuration, the same instance (the two suites share the statement):
-/// rejected, never with a panic, for A, A2, B-FRI, B-STIR and B-WHIR. Each
-/// proof first verifies under its own suite.
+/// rejected by a check on its content, never with a panic, for A, A2, B-FRI,
+/// B-STIR and B-WHIR. Each proof first verifies under its own suite.
 macro_rules! pol_does_not_cross {
     ($from:ty => $to:ty, $ef:ty, $w:literal, $d:literal, $salt:literal) => {{
         type Src = $from;
@@ -779,8 +842,8 @@ macro_rules! pol_does_not_cross {
         a.verify(&c.public, &outputs, &proof).expect("A verifies");
         let bytes = postcard::to_allocvec(&proof).expect("serialize");
         let a_to = ZkPol::<Target, EF, $w, $d, $salt>::new(a_params(k)).expect("A");
-        a_rejects_bytes(&what("A"), &bytes, |p| {
-            a_to.verify(&c.public, &c.outputs, p)
+        rejects_content(&what("A"), || {
+            a_verdict(&bytes, |p| a_to.verify(&c.public, &c.outputs, p))
         });
 
         // The two suites share the statement: the same public values and
@@ -798,7 +861,7 @@ macro_rules! pol_does_not_cross {
             Arc::new(pol_circuit::<Target>()),
             a2_params::<Target>(16, 2),
         );
-        rejected(&what("A2"), || {
+        rejects_content(&what("A2"), || {
             Target::a2_verify(&a2_to, &publics, &inputs, &proof)
         });
 
@@ -818,7 +881,7 @@ macro_rules! pol_does_not_cross {
                 $from_prover
                     .verify(&c.public, &outputs, &proof)
                     .expect(concat!($label, " verifies"));
-                rejected(&what($label), || {
+                rejects_content(&what($label), || {
                     $to_prover.verify(&c.public, &c.outputs, &proof)
                 });
             }};

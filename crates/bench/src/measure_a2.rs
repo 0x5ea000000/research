@@ -1,5 +1,6 @@
 //! One A2 row proven in zero knowledge, verified and measured
-//! ([`measure()`]), as prover A's ([`crate::measure`](mod@crate::measure)).
+//! ([`measure()`]), as prover A's ([`crate::measure`](mod@crate::measure)) but
+//! for what the timers cover (below).
 //!
 //! Each proof is made by A2's public prove path (`A2Config::prove_with_entropy`
 //! with operating-system entropy, its restart loop inside) with the bulk
@@ -10,6 +11,14 @@
 //! setup time is the circuit's construction, the configuration and the key
 //! (the preprocessed tree, the constraint fingerprint and the circuit
 //! digest). The instance is the statement's test vector, as prover A's.
+//!
+//! What the timers cover: the prove time includes the proof's encoding, the
+//! verification time its decoding and the setup time the circuit's
+//! construction, as prover B's. Prover A's leave all three out (its proof is
+//! serialized outside them), and include its circuit digest, hashed within
+//! each prove and each verify, which A2 and B compute at setup. Prover B's
+//! prove time also includes the statement's native check, which A's and
+//! A2's leave out.
 //!
 //! The byte breakdown ([`breakdown`]) decodes the proof (spec §13.4) into
 //! prover A's parts ([`Breakdown`]): the main, LogUp and quotient caps

@@ -1,12 +1,13 @@
 //! The benchmark matrix of prover A in zero knowledge, with `--prover a2`
 //! that of prover A2, and with `--prover b-fri` (`--prover b-stir`,
-//! `--prover b-whir`) that of prover B with FRI (with STIR, with WHIR): sizes every row with `pq-security`, proves and measures the
-//! feasible ones with both bulk generators, and appends each to
-//! `<out>/<csv>.csv` as it is done (a run resumes: rows already in the CSV
-//! are skipped). The CSV is `2026-12-10-prover-a-fast` (B-FRI:
+//! `--prover b-whir`) that of prover B with FRI (with STIR, with WHIR):
+//! sizes every row with `pq-security`, proves and measures the feasible ones
+//! with both bulk generators, and appends each to `<out>/<csv>.csv` as it is
+//! done (a run resumes: rows already in the CSV are skipped). The CSV is
+//! `2026-12-10-prover-a-fast` (A2: `pq_bench::rows_a2::A2_CSV_STEM`; B-FRI:
 //! `pq_bench::rows_b::CSV_STEM`; B-STIR: `pq_bench::rows_stir::STIR_CSV_STEM`;
-//! B-WHIR: `pq_bench::rows_whir::WHIR_CSV_STEM`; A2:
-//! `pq_bench::rows_a2::A2_CSV_STEM`) unless `--csv` names another; the dated earlier CSVs are never written.
+//! B-WHIR: `pq_bench::rows_whir::WHIR_CSV_STEM`) unless `--csv` names
+//! another; the dated earlier CSVs are never written.
 //!
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
@@ -160,6 +161,9 @@
 //!   the CSVs `--peers` names, over the sections, suites and extensions both
 //!   CSVs hold. A CSV that is missing or not named is said to be missing
 //!   there, and no ratio is printed.
+//! - `--markdown` refuses (status 2) `--before`, `--fri-recheck` and
+//!   `--stir-recheck` with a prover whose tables do not use them: the first is
+//!   prover A's, the second B-STIR's and B-WHIR's, the third B-WHIR's.
 //! - `--dry-run` (every prover) also prints, per phase, the rows the run
 //!   builds: proven (feasible or baseline) and not.
 //! - A `--sections` value the chosen prover's run does not build
@@ -476,6 +480,31 @@ fn args() -> Args {
             a.csv
         );
         std::process::exit(2);
+    }
+    // A flag the prover's tables do not use is an error, not ignored.
+    if a.markdown {
+        for (flag, given, used_by) in [
+            ("--before", a.before.is_some(), &[Prover::A][..]),
+            (
+                "--fri-recheck",
+                a.fri_recheck.is_some(),
+                &[Prover::BStir, Prover::BWhir],
+            ),
+            ("--stir-recheck", a.stir_recheck.is_some(), &[Prover::BWhir]),
+        ] {
+            if given && !used_by.contains(&a.prover) {
+                eprintln!(
+                    "error: {flag}: not used by the tables of {} (only by those of {})",
+                    a.prover.name(),
+                    used_by
+                        .iter()
+                        .map(|p| p.name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                std::process::exit(2);
+            }
+        }
     }
     // A re-pin drops the rows the run no longer builds: on a selection, the
     // other suites' rows.

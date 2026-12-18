@@ -366,22 +366,29 @@ pub fn fri_cells(shapes: &A2Shapes, main: &[A2Row]) -> Vec<BFriCell<A2Row>> {
     })
 }
 
-/// The shapes of one FRI shape cell without the caps: prover A's arities
-/// and final lengths ([`FRI_SHAPES`] with the caps).
+/// The shapes of one FRI shape cell without the caps: prover A's
+/// ([`rows::fri_shapes`]; [`FRI_SHAPES`] with the caps).
 pub fn fri_shapes() -> Vec<rows_b::Shape> {
-    let mut grid = Vec::new();
-    for log_arity in LOG_ARITIES {
-        for log_final in LOG_FINALS {
-            grid.push((0, log_arity, log_final, false, Batching::Powers));
-        }
-    }
-    grid
+    rows::fri_shapes()
+        .into_iter()
+        .map(|(log_arity, log_final)| (0, log_arity, log_final, false, Batching::Powers))
+        .collect()
 }
 
 /// The folds of the extended sweep, `(log_first_folding, log_arity,
 /// coset_leaves)`.
 pub fn fri_folds() -> Vec<(usize, usize, bool)> {
     LOG_ARITIES.map(|a| (0, a, false)).to_vec()
+}
+
+/// The main matrix's spec an extended cell starts from: its budgets and
+/// batching.
+pub fn extended_base(statement: Statement, suite_ext: SuiteExt, regime: Regime) -> Spec {
+    Spec {
+        statement,
+        regime: Some(regime),
+        ..main_specs(&[suite_ext], QUERY_POW, MAX_GRINDING)[0]
+    }
 }
 
 /// The extended sweep (module documentation) on the suites
@@ -396,11 +403,7 @@ pub fn fri_extended_cells(
         main,
         cells,
         Section::FriExtended,
-        |statement, suite_ext, regime| Spec {
-            statement,
-            regime: Some(regime),
-            ..main_specs(&[suite_ext], QUERY_POW, MAX_GRINDING)[0]
-        },
+        extended_base,
         &fri_folds(),
         |spec, ranked| every_cap(shapes, spec, ranked),
     )

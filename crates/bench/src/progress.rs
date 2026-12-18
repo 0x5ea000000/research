@@ -382,8 +382,7 @@ impl Progress {
 
 /// The progress log's label of phase `phase` of `prover`'s run: prover A2's
 /// phases are tagged `a2`, prover B's by the candidate (`b-fri main`,
-/// `b-stir main`); a
-/// phase already tagged is kept.
+/// `b-stir main`); a phase already tagged is kept.
 pub fn phase_label(prover: crate::spec::Prover, phase: &str) -> String {
     match prover {
         crate::spec::Prover::A => phase.to_string(),

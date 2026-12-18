@@ -583,8 +583,8 @@ pub struct Spec {
     /// challenge; prover B either.
     pub batching: Batching,
     /// Whether the input trees' leaves are the first fold's cosets (prover
-    /// B's FRI; always `false` for A and A2, always `true` for STIR and WHIR, whose
-    /// input leaves are the first fold's cosets by construction).
+    /// B's FRI; always `false` for A and A2, always `true` for STIR and
+    /// WHIR, whose input leaves are the first fold's cosets by construction).
     pub coset_leaves: bool,
     /// `log2` of STIR's or WHIR's first fold (`log_first_folding`); 0 for A,
     /// A2 and FRI.
@@ -626,9 +626,9 @@ impl Spec {
     }
 
     /// The row's identifier in the CSV: prover A's as before; prover A2's
-    /// the same prefixed by `a2|`; prover B's prefixed by its candidate (`b-fri|`, `b-stir|`, `b-whir|`), with its
-    /// batching and input coset leaves after, and STIR's or WHIR's first fold
-    /// last (`ff1`).
+    /// the same prefixed by `a2|`; prover B's prefixed by its candidate
+    /// (`b-fri|`, `b-stir|`, `b-whir|`), with its batching and input coset
+    /// leaves after, and STIR's or WHIR's first fold last (`ff1`).
     pub fn key(&self) -> String {
         let a = format!(
             "{}|{}|{}|{}|{}|lb{}|a{}|f{}|c{}|qp{}|mg{}",

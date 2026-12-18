@@ -1002,6 +1002,10 @@ pub fn fri_shapes() -> Vec<Shape> {
     out
 }
 
+/// Where every prover's shape sweep sits, in words: the rule of
+/// [`shape_cells_of`] and of prover A's `rows::fri_cells`.
+pub const SHAPE_SWEEP_BLOWUP: &str = "at the blowup of each cell's smallest main row";
+
 /// A shape sweep of section `section` over `shapes` × [`CAPS`]: for every
 /// (ZKTransfer or PoL, suite and extension, regime) with a feasible row in
 /// `main` (one candidate's main matrix; its suites, in table order), every
@@ -1072,6 +1076,10 @@ pub fn shape_cells_of<R: MatrixRow>(
 pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
     shape_cells(instances, main, Section::FriShape, &fri_shapes())
 }
+
+/// Where every prover's extended sweep runs, in words: the rule of
+/// [`extended_suites`] and of prover A's `rows::extended_suites`.
+pub const EXTENDED_SWEEP_SUITES: &str = "per statement and regime on the suite and extension with the fewest expected bytes and the best Goldilocks one";
 
 /// The suites and extensions of the extended sweep for `statement` in
 /// `regime`: the one with the fewest expected bytes over `rows`, and the

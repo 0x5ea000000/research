@@ -647,6 +647,16 @@ pub struct FriCell {
     pub ranked: Vec<Row>,
 }
 
+/// The shapes of one FRI shape cell without the caps, `(log_arity,
+/// log_final)`: every arity of [`LOG_ARITIES`] × final length of
+/// [`LOG_FINALS`].
+pub fn fri_shapes() -> Vec<(usize, usize)> {
+    LOG_ARITIES
+        .into_iter()
+        .flat_map(|log_arity| LOG_FINALS.map(|log_final| (log_arity, log_final)))
+        .collect()
+}
+
 /// The FRI shape sweep: for every (ZKTransfer or PoL, suite and extension,
 /// regime) with a feasible main row (the suites of `main`, in table order),
 /// every folding arity, final length and cap at the blowup of its smallest
@@ -665,21 +675,19 @@ pub fn fri_cells(instances: &Instances, main: &[Row]) -> Vec<FriCell> {
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
                 let mut ranked = Vec::new();
-                for log_arity in LOG_ARITIES {
-                    for log_final in LOG_FINALS {
-                        for cap in CAPS {
-                            let spec = Spec {
-                                section: Section::FriShape,
-                                log_arity,
-                                log_final,
-                                cap,
-                                ..best.spec
-                            };
-                            evaluated += 1;
-                            let row = evaluate(&spec, instance);
-                            if row.status == Status::Feasible {
-                                ranked.push(row);
-                            }
+                for (log_arity, log_final) in fri_shapes() {
+                    for cap in CAPS {
+                        let spec = Spec {
+                            section: Section::FriShape,
+                            log_arity,
+                            log_final,
+                            cap,
+                            ..best.spec
+                        };
+                        evaluated += 1;
+                        let row = evaluate(&spec, instance);
+                        if row.status == Status::Feasible {
+                            ranked.push(row);
                         }
                     }
                 }

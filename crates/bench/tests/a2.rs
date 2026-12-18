@@ -209,12 +209,48 @@ fn a2_sections_counts() {
             check_row(row);
         }
     };
+    let smallest = |rows: &[&A2Row], keep: &dyn Fn(&Spec) -> bool| -> Spec {
+        rows.iter()
+            .filter(|r| r.status == Status::Feasible && keep(&r.spec))
+            .min_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()))
+            .expect("a feasible row")
+            .spec
+    };
+    let main_rows: Vec<&A2Row> = main.iter().collect();
     for cell in &cells {
         assert_eq!(cell.evaluated, rows_a2::FRI_SHAPES, "{:?}", cell.base);
         ranked(cell, Section::FriShape);
+        // The document's rule: at the blowup of the cell's smallest main row.
+        let of = |s: &Spec| {
+            (s.statement, s.suite_ext, s.regime)
+                == (cell.base.statement, cell.base.suite_ext, cell.base.regime)
+        };
+        let best = smallest(&main_rows, &of).log_blowup;
+        assert!(cell.ranked.iter().all(|r| r.spec.log_blowup == best));
     }
     let extended = rows_a2::fri_extended_cells(&shapes, &main, &cells);
     assert!((6..=12).contains(&extended.len()), "{}", extended.len());
+    // The document's rule: per statement and regime, the suite and extension
+    // with the fewest expected bytes and the best Goldilocks one.
+    let pool: Vec<&A2Row> = main
+        .iter()
+        .chain(cells.iter().flat_map(|c| &c.ranked))
+        .collect();
+    for statement in [Statement::ZkTransfer, Statement::Pol] {
+        for regime in Regime::ALL {
+            let of = |s: &Spec| s.statement == statement && s.regime == Some(regime);
+            let gl = |s: &Spec| of(s) && s.suite_ext.ext().field == BaseField::Goldilocks;
+            let rule: BTreeSet<SuiteExt> = [smallest(&pool, &of), smallest(&pool, &gl)]
+                .map(|s| s.suite_ext)
+                .into();
+            let swept: BTreeSet<SuiteExt> = extended
+                .iter()
+                .filter(|c| of(&c.base))
+                .map(|c| c.base.suite_ext)
+                .collect();
+            assert_eq!(swept, rule, "{statement:?} {regime:?}");
+        }
+    }
     for cell in &extended {
         assert!(cell.evaluated >= 7 * 8 * 4 * 5, "{:?}", cell.base);
         ranked(cell, Section::FriExtended);
@@ -855,6 +891,27 @@ fn sources_are_the_files_read() {
     }
 }
 
+/// A CSV without four-thread times is named, since no proof of it can stand
+/// within the budget; with them, nothing is said. The summary prints no
+/// undefined median.
+#[test]
+fn csvs_without_four_thread_times_are_named() {
+    let row = |p| synthetic(p, Section::Main, SuiteExt::KbRpoKb5, POL, 3, 80_000);
+    let mut untimed = row(Prover::A2);
+    for c in ["prove_ms_4t", "within_budget"] {
+        untimed.set(c, "");
+    }
+    let a = [peer(Prover::A, "a.csv", vec![row(Prover::A)])];
+    let doc = report_a2::markdown(&csv("a2.csv", vec![untimed]), &a);
+    assert!(
+        doc.contains("- **No four-thread times** in `a2.csv`: the tables show none"),
+        "{doc}"
+    );
+    assert!(!doc.contains("NaN"), "{doc}");
+    let doc = report_a2::markdown(&csv("a2.csv", vec![row(Prover::A2)]), &a);
+    assert!(!doc.contains("No four-thread times"), "{doc}");
+}
+
 /// Every record of the binary's `--markdown` for A2, on a CSV of the four
 /// suites (next to the committed CSVs) and of a mixed suite (next to the
 /// CSVs `--peers` names, in `--out`), and A2 as a peer of B's mixed tables.
@@ -970,6 +1027,28 @@ fn a2_markdown_reads_its_peers() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `--markdown` refuses a flag the prover's tables do not use, with status 2
+/// and nothing printed, rather than ignoring it.
+#[test]
+fn markdown_refuses_flags_its_tables_do_not_use() {
+    for (prover, flags) in [
+        ("a", &["--fri-recheck", "--stir-recheck"][..]),
+        ("a2", &["--before", "--fri-recheck", "--stir-recheck"]),
+        ("b-fri", &["--before", "--fri-recheck", "--stir-recheck"]),
+        ("b-stir", &["--before", "--stir-recheck"]),
+        ("b-whir", &["--before"]),
+    ] {
+        for flag in flags {
+            let out = matrix(&["--prover", prover, "--markdown", flag, "any.csv"]);
+            assert_eq!(out.status.code(), Some(2), "{prover} {flag}");
+            let (stdout, stderr) = text(&out);
+            let error = format!("{flag}: not used by the tables of {prover} ");
+            assert!(stderr.contains(&error), "{prover} {flag}: {stderr}");
+            assert!(stdout.is_empty(), "{prover} {flag}");
+        }
+    }
+}
+
 /// A2 leaves the other provers' rows alone: B's instances and A's specs do
 /// not name it, and its keys never parse as another prover's.
 #[test]
@@ -1068,6 +1147,52 @@ fn comparisons_state_each_search() {
         !doc.to_lowercase().contains("like for like"),
         "the searches differ"
     );
+    assert!(doc.contains("- **Times.** The provers' timers do not cover the same work."));
+    // Where the sweeps sat is read from the CSVs: the shape sweep's blowups,
+    // the extended sweep's suites.
+    for (prover, name, stem) in COMMITTED {
+        let csv = committed(stem);
+        let of = |sweep: &str| -> Vec<&Record> {
+            csv.records
+                .iter()
+                .filter(|r| role(r) == sweep && r.get("status") == "feasible")
+                .filter(|r| !r.get("bytes_mean").is_empty())
+                .collect()
+        };
+        let shape = of("shape sweep");
+        let blowups: BTreeSet<u32> = shape
+            .iter()
+            .map(|r| 1 << r.get("log_blowup").parse::<u32>().expect("a blowup"))
+            .collect();
+        let blowups: Vec<String> = blowups.iter().map(u32::to_string).collect();
+        let extended = of("extended sweep");
+        let suites: BTreeSet<String> = extended.iter().map(|r| suite(r)).collect();
+        let own = Peer {
+            prover,
+            csv: Ok(csv.clone()),
+        };
+        let table = report_a2::against(prover, &csv, &own);
+        let line = search(&table, name);
+        let (shape, extended) = (shape.len(), extended.len());
+        holds(
+            &line,
+            &[
+                &format!(
+                    "{shape} measured rows of the shape sweep (blowup {}) and {extended} of the extended sweep (",
+                    blowups.join(", ")
+                ),
+                "Shape sweep, at the blowup of each cell's smallest main row:",
+                "Extended sweep, per statement and regime on the suite and extension with the fewest expected bytes and the best Goldilocks one:",
+            ],
+        );
+        for suite in &suites {
+            let place = line
+                .rsplit_once("of the extended sweep (")
+                .expect("the suites")
+                .1;
+            assert!(place.contains(suite.as_str()), "{suite}: {line}");
+        }
+    }
 }
 
 /// What pairing leaves out is named, by section, suite and extension, regime
@@ -1191,30 +1316,11 @@ fn smaller_unpaired_proofs_are_shown() {
 /// of their cell.
 #[test]
 fn frontier_rows_are_marked_next_to_prover_a() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks");
-    let read = |stem: &str| Csv::read(&dir.join(format!("{stem}.csv"))).expect("a committed CSV");
     let (fri, a) = (
-        read(rows_b::CSV_STEM),
-        read(pq_bench::fast_report::CSV_STEM),
+        committed(rows_b::CSV_STEM),
+        committed(pq_bench::fast_report::CSV_STEM),
     );
-    let mut cells: BTreeMap<[String; 4], Vec<&Record>> = BTreeMap::new();
-    for r in &fri.records {
-        if r.get("section") == "fri-extended" && r.get("status") == "feasible" {
-            let cell = ["statement", "regime", "suite", "ext"].map(|c| r.get(c));
-            cells.entry(cell).or_default().push(r);
-        }
-    }
-    let mut frontier = BTreeSet::new();
-    for rows in cells.values_mut() {
-        rows.sort_by(|a, b| {
-            let m = |r: &Record| r.num("model_bytes").expect("a model");
-            m(a).total_cmp(&m(b))
-        });
-        for r in &rows[rows::TOP..] {
-            assert!(r.num("log_blowup") <= Some(7.0) && r.num("log_final") <= Some(7.0));
-            frontier.insert(r.get("key"));
-        }
-    }
+    let frontier = frontier_keys(&fri.records);
     assert!(frontier.len() > 20, "{} frontier rows", frontier.len());
     let peer_a = Peer {
         prover: Prover::A,
@@ -1283,6 +1389,8 @@ fn frontier_rows_are_marked_next_to_prover_a() {
         }
     }
     assert!(marked > 0, "a headline figure comes from the frontier");
+    let lean = "The ratio without frontier rows can lean the other way, towards prover A: where the 3 smallest shapes of a cell of B-FRI's extended sweep lie above 128, it leaves B-FRI no row of that cell, while prover A keeps its own.";
+    assert!(table.contains(lean), "{table}");
     // Prover A's rows are never marked, and next to B, which has a frontier
     // pass too, there is no second ratio.
     assert!(!column(&table, ("PoL", "conjectured"), "prover A", 0)[0].contains("frontier"));
@@ -1290,7 +1398,73 @@ fn frontier_rows_are_marked_next_to_prover_a() {
         prover: Prover::BFri,
         csv: Ok(fri.clone()),
     };
-    assert!(!report_a2::against(Prover::A2, &fri, &same).contains("without frontier rows"));
+    let table = report_a2::against(Prover::A2, &fri, &same);
+    assert!(!table.contains("without frontier rows"));
+    // Its frontier rows are marked all the same, in both tables.
+    for first in ["| smallest", "| statement | suite"] {
+        let rows = rows_from(&table, first);
+        assert!(
+            rows.iter().flatten().any(|c| c.contains("(frontier row)")),
+            "{first}: {table}"
+        );
+    }
+}
+
+/// The committed CSVs: each prover, its name in the tables and its CSV's stem.
+const COMMITTED: [(Prover, &str, &str); 4] = [
+    (Prover::A, "prover A", pq_bench::fast_report::CSV_STEM),
+    (Prover::BFri, "B-FRI", rows_b::CSV_STEM),
+    (Prover::BStir, "B-STIR", pq_bench::rows_stir::STIR_CSV_STEM),
+    (Prover::BWhir, "B-WHIR", pq_bench::rows_whir::WHIR_CSV_STEM),
+];
+
+/// A committed CSV.
+fn committed(stem: &str) -> Csv {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks");
+    Csv::read(&dir.join(format!("{stem}.csv"))).expect("a committed CSV")
+}
+
+/// The section of `r`, the provers' sweeps of one kind under one name.
+fn role(r: &Record) -> String {
+    match r.get("section").as_str() {
+        "fri-shape" | "stir-shape" | "whir-shape" => "shape sweep".to_string(),
+        "fri-extended" | "stir-extended" | "whir-extended" => "extended sweep".to_string(),
+        section => section.to_string(),
+    }
+}
+
+/// The suite and extension of `r`, as the tables name them.
+fn suite(r: &Record) -> String {
+    format!(
+        "{} {}",
+        r.get("suite"),
+        pq_bench::report::ext_label(&r.get("ext"))
+    )
+}
+
+/// The keys of the rows of `records` (a CSV of a prover with a frontier pass)
+/// that only that pass measured: in each cell of the extended sweep, those
+/// outside its three smallest shapes by the size model.
+fn frontier_keys(records: &[Record]) -> BTreeSet<String> {
+    let mut cells: BTreeMap<[String; 4], Vec<&Record>> = BTreeMap::new();
+    for r in records {
+        if role(r) == "extended sweep" && r.get("status") == "feasible" {
+            let cell = ["statement", "regime", "suite", "ext"].map(|c| r.get(c));
+            cells.entry(cell).or_default().push(r);
+        }
+    }
+    let mut frontier = BTreeSet::new();
+    for rows in cells.values_mut() {
+        rows.sort_by(|a, b| {
+            let m = |r: &Record| r.num("model_bytes").expect("a model");
+            m(a).total_cmp(&m(b))
+        });
+        for r in &rows[rows::TOP..] {
+            assert!(r.num("log_blowup") <= Some(7.0) && r.num("log_final") <= Some(7.0));
+            frontier.insert(r.get("key"));
+        }
+    }
+    frontier
 }
 
 /// The cells of the table rows of `doc` that start with `first`.
@@ -1372,40 +1546,27 @@ fn paired_proofs_beyond_128_are_not_called_unpaired() {
 /// On the committed CSVs, for every pair of provers: each figure labelled
 /// "not paired" is of a cell only its prover's CSV holds, and each labelled
 /// "beyond 128", found next to prover A only, of a cell both hold, at a
-/// blowup or final length above 128.
+/// blowup or final length above 128; each figure of either label that only a
+/// frontier pass measured says so.
 #[test]
 fn unpaired_figures_are_of_cells_one_csv_holds() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks");
-    let committed = [
-        (Prover::A, pq_bench::fast_report::CSV_STEM),
-        (Prover::BFri, rows_b::CSV_STEM),
-        (Prover::BStir, pq_bench::rows_stir::STIR_CSV_STEM),
-        (Prover::BWhir, pq_bench::rows_whir::WHIR_CSV_STEM),
-    ]
-    .map(|(prover, stem)| {
-        let csv = Csv::read(&dir.join(format!("{stem}.csv"))).expect("a committed CSV");
-        (prover, csv)
+    let committed = COMMITTED.map(|(prover, _, stem)| {
+        let csv = committed(stem);
+        let frontier = if prover == Prover::A {
+            BTreeSet::new()
+        } else {
+            frontier_keys(&csv.records)
+        };
+        (prover, csv, frontier)
     });
-    let role = |r: &Record| match r.get("section").as_str() {
-        "fri-shape" | "stir-shape" | "whir-shape" => "shape sweep".to_string(),
-        "fri-extended" | "stir-extended" | "whir-extended" => "extended sweep".to_string(),
-        section => section.to_string(),
-    };
     let cell = |r: &Record| {
         let axes = ["statement", "regime", "suite", "ext"].map(|c| r.get(c));
         (role(r), axes)
     };
-    let suite = |r: &Record| {
-        format!(
-            "{} {}",
-            r.get("suite"),
-            pq_bench::report::ext_label(&r.get("ext"))
-        )
-    };
     let beyond = |r: &Record| r.num("log_blowup") > Some(7.0) || r.num("log_final") > Some(7.0);
-    let (mut unpaired, mut far) = (0, 0);
-    for (p, mine) in &committed {
-        for (q, theirs) in committed.iter().filter(|(q, _)| q != p) {
+    let (mut unpaired, mut far, mut marked) = (0, 0, 0);
+    for (p, mine, my_frontier) in &committed {
+        for (q, theirs, their_frontier) in committed.iter().filter(|(q, ..)| q != p) {
             let theirs = Peer {
                 prover: *q,
                 csv: Ok(theirs.clone()),
@@ -1421,20 +1582,25 @@ fn unpaired_figures_are_of_cells_one_csv_holds() {
             };
             let mut check =
                 |shown: &str, side: usize, statement: &str, regime: &str, of: Option<&str>| {
-                    let [own, other] = if side == 0 {
-                        [mine, &theirs]
+                    let ([own, other], frontier) = if side == 0 {
+                        ([mine, &theirs], my_frontier)
                     } else {
-                        [&theirs, mine]
+                        ([&theirs, mine], their_frontier)
                     };
                     let held: BTreeSet<_> = other.records.iter().map(cell).collect();
                     for label in ["not paired", "beyond 128"] {
                         let Some(note) = labelled(shown, label) else {
                             continue;
                         };
-                        // "<bytes>, <section> on <suite>" or "<bytes>".
+                        // "<bytes>, <section> on <suite>" or "<bytes>",
+                        // then ", frontier row".
+                        let (note, mark) = match note.strip_suffix(", frontier row") {
+                            Some(note) => (note, true),
+                            None => (note.as_str(), false),
+                        };
                         let (bytes, place) = match note.split_once(", ") {
                             Some((bytes, place)) => (bytes, place.split_once(" on ")),
-                            None => (note.as_str(), None),
+                            None => (note, None),
                         };
                         let figures: Vec<&Record> = own
                             .records
@@ -1450,6 +1616,9 @@ fn unpaired_figures_are_of_cells_one_csv_holds() {
                             .collect();
                         let what = format!("{p:?} next to {q:?}, {statement} {regime}: {shown}");
                         assert!(!figures.is_empty(), "{what}");
+                        // The figure shown is the first of equals.
+                        assert_eq!(mark, frontier.contains(&figures[0].get("key")), "{what}");
+                        marked += usize::from(mark);
                         for r in figures {
                             let both = held.contains(&cell(r));
                             if label == "not paired" {
@@ -1474,7 +1643,7 @@ fn unpaired_figures_are_of_cells_one_csv_holds() {
         }
     }
     assert!(
-        unpaired > 0 && far > 0,
-        "{unpaired} unpaired, {far} beyond 128"
+        unpaired > 0 && far > 0 && marked > 0,
+        "{unpaired} unpaired, {far} beyond 128, {marked} of a frontier pass"
     );
 }

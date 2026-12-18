@@ -18,8 +18,8 @@
 //!   (`search`, from the sweeps' own grids), names the cells left out, shows
 //!   a prover's smaller proof left out of a ratio next to the paired one (of
 //!   a cell only its CSV holds, or beyond the range prover A searched), and
-//!   marks the rows only a frontier pass measured, without which a
-//!   second ratio next to prover A, which has none, is given.
+//!   marks every figure only a frontier pass measured; next to prover A,
+//!   which has none, a second ratio leaves those rows out.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
 //! measured rows only, as the other documents. The tables state figures;
@@ -32,8 +32,8 @@ use std::path::Path;
 use crate::fast_report::{configuration, smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{
-    any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
-    section, suites_of, within,
+    any, b_configuration, bytes, full_table_of, in_a_range, md, measured, pow2, ratio, section,
+    suites_of, within,
 };
 use crate::report_mixed::same_parameters;
 use crate::report_stir::{
@@ -42,8 +42,11 @@ use crate::report_stir::{
 };
 use crate::report_whir::whir_configuration;
 use crate::rows::{self, CAPS, TOP};
-use crate::rows_b::{self, EXTENDED_LOG_BLOWUP_LIMIT, EXTENDED_LOG_FINAL_LIMIT, FRONTIER_LOG_MAX};
-use crate::spec::{Prover, Statement, batching_name};
+use crate::rows_b::{
+    self, EXTENDED_LOG_BLOWUP_LIMIT, EXTENDED_LOG_FINAL_LIMIT, EXTENDED_SWEEP_SUITES,
+    FRONTIER_LOG_MAX, SHAPE_SWEEP_BLOWUP,
+};
+use crate::spec::{Prover, Statement, SuiteExt, batching_name};
 use crate::table::{self, Record};
 use crate::{rows_a2, rows_stir, rows_whir};
 
@@ -216,12 +219,17 @@ impl Side<'_> {
         self.frontier.contains(&r.get("key"))
     }
 
+    /// `mark` if `r` is a row of the frontier pass alone, else nothing.
+    fn frontier_mark(&self, r: &Record, mark: &'static str) -> &'static str {
+        if self.is_frontier(r) { mark } else { "" }
+    }
+
     /// The proofs `keep` accepts that are smaller than `best`, the one the
-    /// ratio takes, and that it leaves out, each with its label and `detail`,
-    /// in brackets: the smallest of the cells only this CSV holds, and the
-    /// smallest beyond the range prover A searched in a cell both hold
-    /// (there is one only where the ratio keeps to that range). Empty
-    /// without any.
+    /// ratio takes, and that it leaves out, each with its label, `detail` and
+    /// frontier mark, in brackets: the smallest of the cells only this CSV
+    /// holds, and the smallest beyond the range prover A searched in a cell
+    /// both hold (there is one only where the ratio keeps to that range).
+    /// Empty without any.
     fn smaller_left_out(
         &self,
         statement: &str,
@@ -244,7 +252,14 @@ impl Side<'_> {
         .into_iter()
         .filter_map(|(label, r)| Some((label, r?)))
         .filter(|(_, r)| best.is_none_or(|b| bytes(r) < bytes(b)))
-        .map(|(label, r)| format!("{label}: {}{}", group(bytes(r)), detail(r)))
+        .map(|(label, r)| {
+            format!(
+                "{label}: {}{}{}",
+                group(bytes(r)),
+                detail(r),
+                self.frontier_mark(r, ", frontier row")
+            )
+        })
         .collect();
         if notes.is_empty() {
             String::new()
@@ -328,13 +343,28 @@ fn folds_words(folds: &[(usize, usize, bool)]) -> [String; 2] {
     ]
 }
 
-/// What `prover`'s run searches and measures, from the grids its sweeps are
-/// built on, with the rows `csv` holds of them and, of the extended sweep's,
-/// the `frontier` ones.
+/// What `prover`'s run searches and measures, from the grids and the rules its
+/// sweeps are built on, with the rows `csv` holds of them (their blowups, or
+/// suites and extensions) and, of the extended sweep's, the `frontier` ones.
 fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
+    // The batching of the main matrix, which the extended sweep keeps.
+    let (statement, suite_ext) = (Statement::Pol, SuiteExt::KbRpoKb5);
+    let regime = pq_security::Regime::Conjectured;
+    let batching = match prover {
+        Prover::A => {
+            rows::main_specs(&[suite_ext], rows::QUERY_POW, rows::MAX_GRINDING)[0].batching
+        }
+        Prover::A2 => rows_a2::extended_base(statement, suite_ext, regime).batching,
+        Prover::BFri | Prover::BStir | Prover::BWhir => {
+            rows_b::main_spec(prover, statement, suite_ext, regime, 0).batching
+        }
+    };
     let shapes = match prover {
-        // A2's grid is built on prover A's arities and final lengths.
-        Prover::A | Prover::A2 => rows_a2::fri_shapes(),
+        Prover::A => rows::fri_shapes()
+            .into_iter()
+            .map(|(log_arity, log_final)| (0, log_arity, log_final, false, batching))
+            .collect(),
+        Prover::A2 => rows_a2::fri_shapes(),
         Prover::BFri => rows_b::fri_shapes(),
         Prover::BStir => rows_stir::stir_shapes(),
         Prover::BWhir => rows_whir::whir_shapes(),
@@ -371,12 +401,23 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
     let [shape_folds, shape_leaves] =
         folds_words(&shapes.iter().map(|s| (s.0, s.1, s.3)).collect::<Vec<_>>());
     let [extended_folds, extended_leaves] = folds_words(&folds);
-    let measured_in = |role: &str| {
+    let measured_in = |role: &str| -> Vec<Record> {
         csv.records
             .iter()
             .filter(|r| measured(r) && section_role(r) == role)
-            .count()
+            .cloned()
+            .collect()
     };
+    let (shape_rows, extended_rows) = (measured_in(SHAPE_SWEEP), measured_in(EXTENDED_SWEEP));
+    let at = |place: String| match place {
+        place if place.is_empty() => place,
+        place => format!(" ({place})"),
+    };
+    let shape_blowups = powers(
+        shape_rows
+            .iter()
+            .filter_map(|r| r.get("log_blowup").parse().ok()),
+    );
     let max = 1usize << FRONTIER_LOG_MAX;
     let pass = if has_frontier(prover) {
         format!(
@@ -386,25 +427,36 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
         "no frontier pass".into()
     };
     format!(
-        "- **Search, {}.** Shape sweep, at the blowup of each cell's smallest main row: {} shapes per cell ({shape_folds}; final length {}; cap height {caps}; {shape_leaves}; {} batching). Extended sweep, per statement and regime on the suite and extension with the fewest expected bytes and the best Goldilocks one: blowup {blowups}; final length {finals}; {widened}; {extended_folds}; cap height {caps}; {extended_leaves}; {} batching. Of each sweep the {TOP} shapes of each cell with the fewest expected bytes are measured; {pass}. `{}` holds {} measured rows of the shape sweep and {} of the extended sweep{}.\n",
+        "- **Search, {}.** Shape sweep, {SHAPE_SWEEP_BLOWUP}: {} shapes per cell ({shape_folds}; final length {}; cap height {caps}; {shape_leaves}; {} batching). Extended sweep, {EXTENDED_SWEEP_SUITES}: blowup {blowups}; final length {finals}; {widened}; {extended_folds}; cap height {caps}; {extended_leaves}; {} batching. Of each sweep the {TOP} shapes of each cell with the fewest expected bytes are measured; {pass}. `{}` holds {} measured rows of the shape sweep{} and {} of the extended sweep{}{}.\n",
         label(prover),
         shapes.len() * CAPS.len(),
         powers(shapes.iter().map(|s| s.2)),
         batchings.into_iter().collect::<Vec<_>>().join(" and "),
-        if prover.is_b() {
-            batching_name(rows_b::BATCHINGS[0])
-        } else {
-            batching_name(pq_prover_b::Batching::Powers)
-        },
+        batching_name(batching),
         csv.file,
-        measured_in(SHAPE_SWEEP),
-        measured_in(EXTENDED_SWEEP),
+        shape_rows.len(),
+        at(if shape_blowups.is_empty() {
+            shape_blowups
+        } else {
+            format!("blowup {shape_blowups}")
+        }),
+        extended_rows.len(),
+        at(suite_names(&extended_rows)),
         if has_frontier(prover) {
             format!(", {frontier} of them by the frontier pass alone")
         } else {
             String::new()
         },
     )
+}
+
+/// The suites and extensions `records` hold, in words.
+fn suite_names(records: &[Record]) -> String {
+    suites_of(records)
+        .iter()
+        .map(|(suite, ext)| format!("{suite} {}", ext_label(ext)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The cells of `side` the other CSV does not hold, in words: per section,
@@ -513,11 +565,7 @@ pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
         csv.file,
         other.file,
         roles.into_iter().collect::<Vec<_>>().join(", "),
-        suites_of(&own.paired)
-            .iter()
-            .map(|(suite, ext)| format!("{suite} {}", ext_label(ext)))
-            .collect::<Vec<_>>()
-            .join(", "),
+        suite_names(&own.paired),
     );
     s += &left_out(own);
     s += &left_out(theirs);
@@ -530,12 +578,13 @@ pub fn against(subject: Prover, csv: &Csv, peer: &Peer) -> String {
     }
     let _ = writeln!(
         s,
-        "\nBoth tables take the proofs of the cells both CSVs hold. “Not paired” is the prover's smallest proof in the cells only its CSV holds, shown where it is smaller than the one compared; it enters no ratio.{} “Frontier row” is one only a frontier pass measured.\n",
+        "\nBoth tables take the proofs of the cells both CSVs hold. “Not paired” is the prover's smallest proof in the cells only its CSV holds, shown where it is smaller than the one compared; it enters no ratio.{} “Frontier row” marks a figure, compared or left out, that only a frontier pass measured.{}\n",
         if [subject, peer.prover].contains(&Prover::A) {
             " Prover A searched no blowup or final length above 128, so every ratio keeps to that range: “Beyond 128” is the other prover's smallest proof above it in a cell both hold, within the budget, shown likewise; it enters no ratio either. Within the budget, a proof not paired may lie above 128 as well."
         } else {
             ""
-        }
+        },
+        without_frontier_words(&sides),
     );
     s += &smallest_table(&sides);
     s.push('\n');
@@ -573,11 +622,7 @@ fn proof_cells(side: &Side<'_>, r: Option<&Record>, left_out: &str) -> [String; 
             format!(
                 "{}{}",
                 describe(side.prover, r),
-                if side.is_frontier(r) {
-                    " (frontier row)"
-                } else {
-                    ""
-                }
+                side.frontier_mark(r, " (frontier row)")
             ),
             format!("**{}**", group(bytes(r))),
             times(r),
@@ -585,6 +630,22 @@ fn proof_cells(side: &Side<'_>, r: Option<&Record>, left_out: &str) -> [String; 
         None => ["none".into(), "—".into(), "—".into()],
     };
     [configuration, shown + left_out, times]
+}
+
+/// What the ratio without frontier rows leaves out, in words; empty where the
+/// tables have none.
+fn without_frontier_words(sides: &[Side<'_>; 2]) -> String {
+    if !frontier_differs(sides) {
+        return String::new();
+    }
+    let [with, without] = if has_frontier(sides[0].prover) {
+        [sides[0].name(), sides[1].name()]
+    } else {
+        [sides[1].name(), sides[0].name()]
+    };
+    format!(
+        " The ratio without frontier rows can lean the other way, towards {without}: where the {TOP} smallest shapes of a cell of {with}'s extended sweep lie above 128, it leaves {with} no row of that cell, while {without} keeps its own."
+    )
 }
 
 /// Whether one of `sides` has a frontier pass and the other has none.
@@ -654,11 +715,10 @@ fn smallest_table(sides: &[Side<'_>; 2]) -> String {
 /// Per statement, suite and extension, and regime: the smallest proof of
 /// each prover at blowups and final lengths up to 128, then within the
 /// budget, with the ratios, in the first two scopes of [`smallest_table`]
-/// (so the budget's keeps to 128 next to prover A only); next to a prover without a frontier pass, the
-/// other's frontier rows are marked.
+/// (so the budget's keeps to 128 next to prover A only), the frontier rows
+/// marked.
 fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
     let names = [sides[0].name(), sides[1].name()];
-    let mark = frontier_differs(sides);
     let scopes = scopes(sides[0].prover, sides[1].prover);
     let mut rows = Vec::new();
     for statement in STATEMENTS {
@@ -675,10 +735,9 @@ fn per_cell_table(sides: &[Side<'_>; 2]) -> String {
                         smallest(&side.paired, statement, regime, |r| of(r) && keep(r))
                     });
                     for (side, r) in sides.iter().zip(best) {
-                        let mut shown = r.map_or("—".into(), |r| group(bytes(r)));
-                        if mark && r.is_some_and(|r| side.is_frontier(r)) {
-                            shown += " (frontier row)";
-                        }
+                        let mut shown = r.map_or("—".into(), |r| {
+                            group(bytes(r)) + side.frontier_mark(r, " (frontier row)")
+                        });
                         shown += &side.smaller_left_out(
                             statement,
                             regime,
@@ -723,9 +782,13 @@ pub fn header(csv: &Csv, peers: &[Peer]) -> String {
     );
     let _ = writeln!(
         s,
-        "- **Soundness.** Every row is sized to 128 classical bits by prover A2's calculator: calculator v2's composed levels (the algebraic terms with the additive hash term, capped at 128, never rounded up), each proof-of-work site credited exactly. Proven-UDR and proven-JB are proven bounds; the conjectured regime is not."
+        "- **Soundness.** Every row but the baseline's, which claims no level, is sized to 128 classical bits by prover A2's calculator: calculator v2's composed levels (the algebraic terms with the additive hash term, capped at 128, never rounded up), each proof-of-work site credited exactly. Proven-UDR and proven-JB are proven bounds; the conjectured regime is not."
     );
     s += &machine_and_budget();
+    let _ = writeln!(
+        s,
+        "- **Times.** The provers' timers do not cover the same work. A2's and prover B's prove times include the proof's encoding, their verification times its decoding and their setup times the circuit's construction; prover A's leave all three out, and include its circuit digest, hashed within each prove and each verify, which A2 and B compute at setup. Prover B's prove time also includes the statement's native check, which A's and A2's leave out."
+    );
     let mut sources = vec![format!("A2's figures from `{}`", csv.file)];
     let mut missing = Vec::new();
     for peer in peers {
@@ -744,6 +807,24 @@ pub fn header(csv: &Csv, peers: &[Peer]) -> String {
             format!(" Not read, so not compared: {}.", missing.join(", "))
         }
     );
+    let untimed: Vec<String> = peers
+        .iter()
+        .filter_map(|peer| peer.csv.as_ref().ok())
+        .chain([csv])
+        .filter(|csv| {
+            csv.records
+                .iter()
+                .all(|r| r.get("within_budget").is_empty())
+        })
+        .map(|csv| format!("`{}`", csv.file))
+        .collect();
+    if !untimed.is_empty() {
+        let _ = writeln!(
+            s,
+            "- **No four-thread times** in {}: the tables show none of its proofs within the budget, because none was measured against it.",
+            untimed.join(", ")
+        );
+    }
     s
 }
 
@@ -781,68 +862,22 @@ fn own_smallest(records: &[Record]) -> String {
     )
 }
 
-/// One row of a full table.
-fn full_row(r: &Record) -> Vec<String> {
-    let mut row = vec![
-        r.get("statement"),
-        format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
-        r.get("regime"),
-        pow2(r, "log_blowup"),
-        pow2(r, "log_arity"),
-        pow2(r, "log_final"),
-        r.get("cap"),
-    ];
-    if r.get("status") != "feasible" && r.get("status") != "baseline" {
-        row.push(format!("{}: {}", r.get("status"), r.get("reason")));
-        row.extend((0..7).map(|_| "—".to_string()));
-        return row;
-    }
-    row.extend([
-        format!("q{} g{}", r.get("queries"), grinding(r)),
-        if r.get("composed_bits").is_empty() {
-            "—".into()
-        } else {
-            r.get("composed_bits")
-        },
-        r.num("model_bytes").map_or("—".into(), group),
-        r.num("bytes_mean").map_or("—".into(), group),
-        ms(r, "prove_ms_4t"),
-        ms(r, "prove_ms_pool"),
-        ms(r, "prove_ms_1t"),
-        budget(r),
-    ]);
-    row
-}
-
 /// Every record of section `name`, one row each (in the sweeps and the model
-/// check, the measured ones).
+/// check, the measured ones): [`crate::report_b::full_table`] with the FRI
+/// shape.
 pub fn full_table(records: &[Record], name: &str) -> String {
     let sweeps = matches!(name, "fri-shape" | "fri-extended" | "model-check");
-    let rows: Vec<Vec<String>> = section(records, name)
+    let rows: Vec<&Record> = section(records, name)
         .into_iter()
         .filter(|r| !sweeps || measured(r))
-        .map(full_row)
         .collect();
-    md(
-        &[
-            "statement",
-            "suite",
-            "regime",
-            "blowup",
-            "arity",
-            "final",
-            "cap",
-            "queries, grinding l/o/b/c/q",
-            "bits",
-            "model B",
-            "bytes",
-            "4 thr ms",
-            "16 thr ms",
-            "1 thr ms",
-            "within budget",
-        ],
-        &[3, 4, 5, 6, 9, 10, 11, 12, 13],
+    full_table_of(
         &rows,
+        &[
+            ("arity", |r| pow2(r, "log_arity")),
+            ("final", |r| pow2(r, "log_final")),
+            ("cap", |r| r.get("cap")),
+        ],
     )
 }
 
@@ -857,7 +892,7 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> String {
     let _ = writeln!(s, "\n## A2 next to each prover\n");
     let _ = writeln!(
         s,
-        "A ratio compares the cells both CSVs hold. Within a cell the two provers searched different shapes: each comparison states both searches, so a ratio carries the difference between the searches as well as the one between the provers.\n"
+        "A ratio compares the cells both CSVs hold. Within a cell the two provers searched different shapes: each comparison states both searches, so a ratio carries the difference between the searches as well as the one between the provers. The tables take each CSV for a whole run: where one holds only some of the rows its run would measure in a cell, its smallest proof there is the smallest of those.\n"
     );
     for peer in peers {
         s += &against(Prover::A2, csv, peer);
@@ -870,6 +905,10 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> String {
     let _ = writeln!(s, "\n## Grinding trade-off\n");
     s += &crate::report_b::grinding_tables(records);
     let _ = writeln!(s, "## Model accuracy\n");
+    let _ = writeln!(
+        s,
+        "The expected bytes are a mean over the query positions, which decide how many Merkle siblings a proof sends; every other part is exact. A row's error is that of the mean of its few proofs, so it includes their spread, which is larger with fewer queries.\n"
+    );
     s += &crate::report_b::model_accuracy(records);
     s.push('\n');
     s += &crate::report_b::worst_model_errors(records, 10);
