@@ -9,6 +9,9 @@ use pq_security::{Extension, HashConfig, Regime};
 pub enum Prover {
     /// Prover A (`pq-prover`, Plonky3's STARK in zero knowledge).
     A,
+    /// Prover A2 (`pq-prover-a2`, Plonky3's FRI and Merkle trees, unpatched,
+    /// around prover B's masks, quotient chunks and encoding).
+    A2,
     /// Prover B with its FRI candidate (`pq-prover-b`).
     BFri,
     /// Prover B with its STIR candidate (`pq-prover-b`).
@@ -18,10 +21,14 @@ pub enum Prover {
 }
 
 impl Prover {
-    /// The name on the command line and the prefix of B's row keys.
+    /// Every prover, in table order.
+    pub const ALL: [Self; 5] = [Self::A, Self::A2, Self::BFri, Self::BStir, Self::BWhir];
+
+    /// The name on the command line and the prefix of A2's and B's row keys.
     pub const fn name(self) -> &'static str {
         match self {
             Self::A => "a",
+            Self::A2 => "a2",
             Self::BFri => "b-fri",
             Self::BStir => "b-stir",
             Self::BWhir => "b-whir",
@@ -30,9 +37,7 @@ impl Prover {
 
     /// The prover named `name`.
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::A, Self::BFri, Self::BStir, Self::BWhir]
-            .into_iter()
-            .find(|p| p.name() == name)
+        Self::ALL.into_iter().find(|p| p.name() == name)
     }
 
     /// Whether it is prover B (any candidate).
@@ -410,7 +415,7 @@ pub enum Section {
 }
 
 impl Section {
-    /// Every section, in table order.
+    /// Every section, in table order: prover A2's.
     pub const ALL: [Self; 7] = [
         Self::Main,
         Self::Poq,
@@ -448,6 +453,7 @@ impl Section {
     pub const fn of(prover: Prover) -> &'static [Self] {
         match prover {
             Prover::A => &Self::A,
+            Prover::A2 => &Self::ALL,
             Prover::BFri => &Self::FRI,
             Prover::BStir => &Self::STIR,
             Prover::BWhir => &Self::WHIR,
@@ -573,15 +579,15 @@ pub struct Spec {
     /// The prover.
     pub prover: Prover,
     /// How the constraint combination and the opening batch draw their
-    /// coefficients: prover A always takes the powers of one challenge;
-    /// prover B either.
+    /// coefficients: provers A and A2 always take the powers of one
+    /// challenge; prover B either.
     pub batching: Batching,
     /// Whether the input trees' leaves are the first fold's cosets (prover
-    /// B's FRI; always `false` for A, always `true` for STIR and WHIR, whose
+    /// B's FRI; always `false` for A and A2, always `true` for STIR and WHIR, whose
     /// input leaves are the first fold's cosets by construction).
     pub coset_leaves: bool,
-    /// `log2` of STIR's or WHIR's first fold (`log_first_folding`); 0 for A
-    /// and FRI.
+    /// `log2` of STIR's or WHIR's first fold (`log_first_folding`); 0 for A,
+    /// A2 and FRI.
     pub log_first_folding: usize,
 }
 
@@ -619,8 +625,8 @@ impl Spec {
         )
     }
 
-    /// The row's identifier in the CSV: prover A's as before; prover B's
-    /// prefixed by its candidate (`b-fri|`, `b-stir|`, `b-whir|`), with its
+    /// The row's identifier in the CSV: prover A's as before; prover A2's
+    /// the same prefixed by `a2|`; prover B's prefixed by its candidate (`b-fri|`, `b-stir|`, `b-whir|`), with its
     /// batching and input coset leaves after, and STIR's or WHIR's first fold
     /// last (`ff1`).
     pub fn key(&self) -> String {
@@ -648,6 +654,7 @@ impl Spec {
         };
         match self.prover {
             Prover::A => a,
+            Prover::A2 => format!("{}|{a}", Prover::A2.name()),
             Prover::BFri => b(Prover::BFri),
             p @ (Prover::BStir | Prover::BWhir) => {
                 format!("{}|ff{}", b(p), self.log_first_folding)
@@ -664,6 +671,9 @@ impl Spec {
             _ => None,
         };
         let (prover, a, batching, coset_leaves, log_first_folding) = match parts[..] {
+            [p, ref a @ ..] if p == Prover::A2.name() => {
+                (Prover::A2, a, Batching::Powers, false, 0)
+            }
             [b, ref a @ .., batching, c] if b == Prover::BFri.name() => {
                 (Prover::BFri, a, batching_from_name(batching)?, cl(c)?, 0)
             }

@@ -57,13 +57,17 @@ pub const EXTENDED_LOG_ARITIES: [usize; 2] = [3, 4];
 /// (`Instance::from_circuit(circuit, true)`).
 pub struct Instances(BTreeMap<(&'static str, CircuitKind), Instance>);
 
-fn circuit_instance<S: AirSuite>(kind: CircuitKind) -> Instance {
-    let circuit: Circuit<S> = match kind {
+/// The circuit `kind` on suite `S`.
+pub(crate) fn circuit_of<S: AirSuite>(kind: CircuitKind) -> Circuit<S> {
+    match kind {
         CircuitKind::Transfer => transfer_circuit::<S>(),
         CircuitKind::Pol => pol_circuit::<S>(),
         CircuitKind::Poq => poq_circuit::<S>(),
-    };
-    Instance::from_circuit(&circuit, true)
+    }
+}
+
+fn circuit_instance<S: AirSuite>(kind: CircuitKind) -> Instance {
+    Instance::from_circuit(&circuit_of::<S>(kind), true)
 }
 
 /// The zero-knowledge instance of `statement`'s circuit in `suite_ext`'s
@@ -524,6 +528,11 @@ pub fn poq_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
 /// The baseline rows: every statement, suite and extension of `suites` at
 /// `ZkParams::baseline` (the non-ZK baseline's FRI parameters, in zero knowledge).
 pub fn baseline_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
+    evaluate_all(instances, &baseline_specs(suites))
+}
+
+/// The specs of [`baseline_rows`].
+pub fn baseline_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
         for &suite_ext in suites {
@@ -546,7 +555,7 @@ pub fn baseline_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
             });
         }
     }
-    evaluate_all(instances, &specs)
+    specs
 }
 
 /// The grinding trade-off: for the smallest ZKTransfer and PoL row of `main`
@@ -597,6 +606,11 @@ pub const MODEL_CHECK_SHAPES: [(usize, usize, usize); 5] =
 /// a final polynomial of 32, so these shapes check `pq_security::size`
 /// where no top-ranked row does.
 pub fn model_check_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
+    evaluate_all(instances, &model_check_specs(suites))
+}
+
+/// The specs of [`model_check_rows`].
+pub fn model_check_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
     for suite_ext in SuiteExt::model_check(suites) {
         for (log_arity, log_final, cap) in MODEL_CHECK_SHAPES {
@@ -618,7 +632,7 @@ pub fn model_check_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> 
             });
         }
     }
-    evaluate_all(instances, &specs)
+    specs
 }
 
 /// One cell of the FRI shape sweep: a statement, suite and extension and

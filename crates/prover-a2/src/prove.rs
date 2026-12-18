@@ -282,6 +282,44 @@ where
         )
     }
 
+    /// A proof of the main trace `trace` (a mutated one, for the
+    /// cross-check of the provers) by the cheating prover
+    /// [`crate::testing::Cheat::WrongQuotient`]: what it emits for a trace
+    /// that does not satisfy the AIR, a verifier rejects. The hedge's witness
+    /// is the trace's cells (feature `test-config`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove_with_entropy`].
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn prove_trace(
+        &self,
+        key: &A2Key<S::F, D>,
+        publics: &[S::F],
+        trace: &pq_circuit::Trace<S::F>,
+        byte_inputs: &[&[u8]],
+        entropy: [u8; 32],
+    ) -> Result<Vec<u8>, ProveError> {
+        let faults = Faults {
+            cheat: Some(crate::hooks::Cheat::WrongQuotient),
+            ..Faults::default()
+        };
+        let binding = self
+            .binding(key, byte_inputs)
+            .map_err(ProveError::ByteInputs)?;
+        self.prove_main(
+            key,
+            publics,
+            &trace.main.values,
+            &trace.main,
+            &binding,
+            || Ok(entropy),
+            &mut Hooks::new(&faults, &mut Vec::new()),
+        )
+        .map(|p| p.bytes)
+    }
+
     /// [`Self::prove_with_entropy`] with forced restarts `faults` and the
     /// record of every attempt's draws (feature `test-config`).
     ///
@@ -311,23 +349,39 @@ where
         publics: &[S::F],
         witness: &[S::F],
         byte_inputs: &[&[u8]],
-        mut entropy: impl FnMut() -> Result<[u8; 32], String>,
+        entropy: impl FnMut() -> Result<[u8; 32], String>,
         hooks: &mut Hooks<'_, S::F>,
     ) -> Result<Proven, ProveError> {
         let binding = self
             .binding(key, byte_inputs)
             .map_err(ProveError::ByteInputs)?;
         let trace = self
-            .circuit
+            .circuit()
             .trace(publics, witness)
             .map_err(ProveError::Witness)?
             .main;
+        self.prove_main(key, publics, witness, &trace, &binding, entropy, hooks)
+    }
+
+    /// The attempts on the main trace `trace`, their roots hedged on
+    /// `witness`.
+    #[allow(clippy::too_many_arguments)]
+    fn prove_main(
+        &self,
+        key: &A2Key<S::F, D>,
+        publics: &[S::F],
+        witness: &[S::F],
+        trace: &RowMajorMatrix<S::F>,
+        binding: &[S::F],
+        mut entropy: impl FnMut() -> Result<[u8; 32], String>,
+        hooks: &mut Hooks<'_, S::F>,
+    ) -> Result<Proven, ProveError> {
         let mut restarts = Vec::new();
         for attempt in 0..MAX_ATTEMPTS {
             let e = entropy().map_err(ProveError::Entropy)?;
-            let mut root = ProofRng::attempt_root(&binding, attempt as u64, publics, witness, &e);
+            let mut root = ProofRng::attempt_root(binding, attempt as u64, publics, witness, &e);
             hooks.start(attempt);
-            match self.attempt(key, &trace, publics, &binding, &mut root, attempt, hooks)? {
+            match self.attempt(key, trace, publics, binding, &mut root, attempt, hooks)? {
                 Ok(proof) => {
                     return Ok(Proven {
                         bytes: encode::encode::<S, EF, D>(&proof),
@@ -390,7 +444,7 @@ where
         let params = &self.params;
         let k = <EF as p3_field::BasedVectorSpace<S::F>>::DIMENSION;
         let t = 1usize << dims.log_degree;
-        let air = self.circuit.air();
+        let air = self.circuit().air();
         let lookups = &self.lookups[..];
 
         // The six generators, in fork order (§13.5).
@@ -678,7 +732,7 @@ where
             dims.logup_width > 0,
         );
         let holds = quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
-            self.circuit.air(),
+            self.circuit().air(),
             &self.lookups,
             at.publics,
             dims.log_h,

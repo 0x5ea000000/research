@@ -15,7 +15,6 @@
 //! written with its folds as arities (`2^{k_0}`, then `2^k`), as STIR's are.
 //! The tables state figures; none ranks the candidates.
 
-use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use crate::fast_report::{configuration, smallest, times};
@@ -24,8 +23,9 @@ use crate::report_b::{
     any, b_configuration, bytes, in_a_range, md, measured, ratio, section, suites_of, within,
 };
 use crate::report_stir::{
-    FULL_HEAD, REGIMES, STATEMENTS, apply_fri_recheck, full_row, headline_keeps, range,
-    recheck_words, same_cell, short, stir_configuration,
+    FULL_HEAD, REGIMES, STATEMENTS, apply_fri_recheck, full_row, headline_keeps,
+    infeasible_reasons, machine_and_budget, range, recheck_words, same_cell, short,
+    stir_configuration,
 };
 use crate::rows_b::BFriCell;
 use crate::rows_whir::WHIR_LOG_FIRST_FOLDINGS;
@@ -76,14 +76,7 @@ pub fn header(rechecked: &Rechecks) -> String {
         s,
         "- **Conjectured regime.** A random-words analogue of Theorem 5.2, derived by us as STIR's is: the list size is 1, so the out-of-domain term vanishes; the fold terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (Diamond and Gruen, ePrint 2025/2010, §1.5), ρ′ the rate of the code it queries. It is a heuristic, not a proof; no attack is known."
     );
-    let _ = writeln!(
-        s,
-        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
-    );
-    let _ = writeln!(
-        s,
-        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
-    );
+    s += &machine_and_budget();
     let recheck = |name: &str, r: &Option<(usize, String)>| match r {
         Some((n, which)) => format!(
             " For {n} of {name}'s rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other {name} figure are its committed CSV's."
@@ -426,26 +419,7 @@ pub fn summary(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) -
             range(&ratios("prove_ms_1t")),
         );
     }
-    let mut reasons: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
-    for r in whir.iter().filter(|r| r.get("status") == "infeasible") {
-        let e = reasons.entry(r.get("reason")).or_default();
-        e.0 += 1;
-        *e.1.entry(r.get("section")).or_default() += 1;
-    }
-    if reasons.is_empty() {
-        let _ = writeln!(s, "- No infeasible row.");
-    }
-    for (reason, (n, sections)) in reasons {
-        let _ = writeln!(
-            s,
-            "- Infeasible, {n} rows ({}): {reason}.",
-            sections
-                .iter()
-                .map(|(sec, k)| format!("{sec} {k}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+    s += &infeasible_reasons(whir);
     s
 }
 

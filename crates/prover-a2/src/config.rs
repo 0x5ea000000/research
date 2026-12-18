@@ -15,6 +15,7 @@
 //!   statement, the suite and the configuration.
 
 use core::marker::PhantomData;
+use std::sync::Arc;
 
 use p3_air::BaseAir;
 use p3_commit::{ExtensionMmcs, Pcs};
@@ -103,12 +104,25 @@ pub struct A2VerifierKey<F: Clone, const D: usize> {
     pub digest: Digest<F>,
 }
 
+/// The circuit a configuration holds: its own ([`Owned`]), or one shared
+/// with the caller.
+type HeldCircuit<S> = Arc<dyn AsRef<Circuit<S>> + Send + Sync>;
+
+/// A circuit of the configuration's own.
+struct Owned<S: AirSuite>(Circuit<S>);
+
+impl<S: AirSuite> AsRef<Circuit<S>> for Owned<S> {
+    fn as_ref(&self) -> &Circuit<S> {
+        &self.0
+    }
+}
+
 /// Prover A2's configuration of one statement (module documentation). `W`,
 /// `D` are the suite's width and digest length and `SALT` its salt length,
 /// checked when it is built; use [`GlA2Config`] or [`KbA2Config`].
 pub struct A2Config<S: AirSuite, EF, const W: usize, const D: usize, const SALT: usize> {
     pub(crate) statement: StatementId,
-    pub(crate) circuit: Circuit<S>,
+    circuit: HeldCircuit<S>,
     pub(crate) params: A2Params,
     pub(crate) dims: A2Dims,
     pub(crate) lookups: Lookups<S::F>,
@@ -143,6 +157,31 @@ where
         circuit: Circuit<S>,
         params: A2Params,
     ) -> Result<Self, Refusal> {
+        Self::new_held(statement, Arc::new(Owned(circuit)), params)
+    }
+
+    /// [`Self::new`] for a circuit shared with the caller (a case of the
+    /// circuit's mutation inventory holds its circuit so; feature
+    /// `test-config`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn new_shared(
+        statement: StatementId,
+        circuit: Arc<dyn AsRef<Circuit<S>> + Send + Sync>,
+        params: A2Params,
+    ) -> Result<Self, Refusal> {
+        Self::new_held(statement, circuit, params)
+    }
+
+    fn new_held(
+        statement: StatementId,
+        held: HeldCircuit<S>,
+        params: A2Params,
+    ) -> Result<Self, Refusal> {
         const {
             assert!(
                 W == S::WIDTH && D == S::DIGEST_LEN,
@@ -153,7 +192,8 @@ where
                 "the suite's salt length"
             );
         };
-        let shape = A2Shape::from_circuit(&circuit);
+        let circuit = (*held).as_ref();
+        let shape = A2Shape::from_circuit(circuit);
         let dims = prover_a2::dims_for(&shape, &params)?;
         assert_eq!(
             params.ext.degree,
@@ -168,7 +208,7 @@ where
         );
         Ok(Self {
             statement,
-            circuit,
+            circuit: held,
             params,
             dims,
             lookups,
@@ -185,7 +225,7 @@ where
 
     /// The circuit.
     pub fn circuit(&self) -> &Circuit<S> {
-        &self.circuit
+        (*self.circuit).as_ref()
     }
 
     /// The parameters.
@@ -343,11 +383,11 @@ where
     /// every call.
     pub fn setup(&self) -> A2Key<S::F, D> {
         let fingerprint = transcript::constraint_fingerprint::<A2Stark<S, EF, W, D, SALT>, S>(
-            &self.circuit,
+            self.circuit(),
             &self.lookups,
         );
-        let digest = transcript::circuit_digest(&self.circuit, &fingerprint);
-        let air = self.circuit.air();
+        let digest = transcript::circuit_digest(self.circuit(), &fingerprint);
+        let air = self.circuit().air();
         let prep = (BaseAir::<S::F>::preprocessed_width(air) > 0).then(|| {
             let trace = BaseAir::<S::F>::preprocessed_trace(air).expect("preprocessed columns");
             let mut coeffs = quotient::coefficients(&self.dft, trace.clone());

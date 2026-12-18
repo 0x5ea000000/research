@@ -1,5 +1,5 @@
-//! The benchmark matrices of prover A and of prover B with FRI, with STIR
-//! and with WHIR, in zero knowledge.
+//! The benchmark matrices of prover A, of prover A2 and of prover B with
+//! FRI, with STIR and with WHIR, in zero knowledge.
 //!
 //! Every row is a statement, a suite with its challenge extension, a
 //! soundness regime and a FRI shape. The calculator (`pq-security`) sizes it
@@ -14,11 +14,15 @@
 //! the pool, each measurement in a child process of its own for its peak
 //! memory.
 //!
-//! - [`spec`]: the axes and the row identifiers (prover A's, and prover B's
-//!   prefixed `b-fri|`, `b-stir|` or `b-whir|`).
+//! - [`spec`]: the axes and the row identifiers (prover A's, prover A2's
+//!   prefixed `a2|`, and prover B's prefixed `b-fri|`, `b-stir|` or
+//!   `b-whir|`).
 //! - [`rows`]: the row sets (the main matrix, PoQ, the baseline, the grinding
 //!   trade-off, the FRI shape sweep), built without proving anything.
 //! - [`mod@measure`]: one row's proofs, verifications and byte breakdown.
+//! - [`rows_a2`], [`measure_a2`], [`report_a2`]: prover A2's row sets (sized
+//!   by `pq_security::prover_a2`), its measurement and its document's tables,
+//!   next to each other prover's, like for like.
 //! - [`rows_b`], [`measure_b`], [`report_b`]: prover B's row sets (sized by
 //!   `pq_security::prover_b`, `pq_security::prover_b_stir` and
 //!   `pq_security::prover_b_whir`), its measurement and its FRI document's
@@ -47,15 +51,18 @@
 pub mod cpus;
 pub mod fast_report;
 pub mod measure;
+pub mod measure_a2;
 pub mod measure_b;
 pub mod progress;
 pub mod repin;
 pub mod report;
+pub mod report_a2;
 pub mod report_b;
 pub mod report_mixed;
 pub mod report_stir;
 pub mod report_whir;
 pub mod rows;
+pub mod rows_a2;
 pub mod rows_b;
 pub mod rows_stir;
 pub mod rows_whir;
@@ -67,7 +74,7 @@ pub use measure::{Breakdown, Measured, ProofStats, measure};
 pub use rows::{Figures, Instances, Row, Status, evaluate};
 pub use spec::{Section, Spec, Statement, SuiteExt};
 
-/// A row of either prover's matrix, as the runner, the CSV and the progress
+/// A row of any prover's matrix, as the runner, the CSV and the progress
 /// log read it.
 pub trait MatrixRow: Clone {
     /// What was asked.

@@ -202,7 +202,7 @@ where
         let dims = &self.dims;
         let grinding = &self.params.grinding;
         let lookups = &self.lookups[..];
-        let expected = self.circuit.num_public();
+        let expected = self.circuit().num_public();
         if publics.len() != expected {
             return Err(VerifyError::Publics {
                 expected,
@@ -269,7 +269,7 @@ where
             logup_cap.is_some(),
         );
         if !quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
-            self.circuit.air(),
+            self.circuit().air(),
             lookups,
             publics,
             dims.log_h,

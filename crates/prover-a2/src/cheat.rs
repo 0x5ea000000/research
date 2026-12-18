@@ -70,7 +70,7 @@ where
     ) -> Result<Opening<S, EF, W, D, SALT>, ProveError> {
         let dims = &self.dims;
         let expected = quotient::expected_quotient_at::<A2Stark<S, EF, W, D, SALT>, _>(
-            self.circuit.air(),
+            self.circuit().air(),
             &self.lookups,
             at.publics,
             dims.log_h,

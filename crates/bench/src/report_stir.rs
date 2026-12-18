@@ -193,6 +193,20 @@ pub(crate) fn short(r: &Record) -> String {
     )
 }
 
+/// The header's lines on the machine and the wallet budget.
+pub(crate) fn machine_and_budget() -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
+    );
+    let _ = writeln!(
+        s,
+        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
+    );
+    s
+}
+
 /// The header: the zero-knowledge basis, the soundness accounting, the
 /// conjectured regime's derivation, the machine, the budget and the sources
 /// of A's and B-FRI's figures (`rechecked`: how many of B-FRI's rows have
@@ -212,14 +226,7 @@ pub fn header(rechecked: Option<(usize, &str)>) -> String {
         s,
         "- **Conjectured regime.** STIR's own conjectured setting rests on its Conjecture 5.6, a capacity-type list and proximity conjecture this calculator does not admit. The conjectured rows take instead a random-words analogue of Lemma 5.4, derived by us and not STIR's: the list size is 1, so the out-of-domain term vanishes; the fold and combination terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (Diamond and Gruen, ePrint 2025/2010, §1.5), ρ′ the rate of the code it queries (the previous fold's for a round's shift queries, the last fold's for the final queries). It is a heuristic, not a proof; no attack is known."
     );
-    let _ = writeln!(
-        s,
-        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
-    );
-    let _ = writeln!(
-        s,
-        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
-    );
+    s += &machine_and_budget();
     let _ = writeln!(
         s,
         "- **Sources.** Prover A's figures are those of its committed CSV (`{}.csv`) and B-FRI's of its own (`{}.csv`), each from its own run on the same machine and setting, not from this run.{}",
@@ -688,8 +695,15 @@ pub fn summary(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
             range(&ratios("prove_ms_1t")),
         );
     }
+    s += &infeasible_reasons(stir);
+    s
+}
+
+/// The infeasible rows' reasons, with their counts and sections.
+pub(crate) fn infeasible_reasons(records: &[Record]) -> String {
+    let mut s = String::new();
     let mut reasons: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
-    for r in stir.iter().filter(|r| r.get("status") == "infeasible") {
+    for r in records.iter().filter(|r| r.get("status") == "infeasible") {
         let e = reasons.entry(r.get("reason")).or_default();
         e.0 += 1;
         *e.1.entry(r.get("section")).or_default() += 1;
