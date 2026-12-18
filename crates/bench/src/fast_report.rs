@@ -11,6 +11,7 @@ use std::fmt::Write;
 
 use pq_security::{FriShape, Grinding, Regime, Report, assess};
 
+use crate::repin::CONFIGURATION;
 use crate::report::{ext_label, group};
 use crate::rows::{Instances, zk_shape};
 use crate::spec::Spec;
@@ -199,12 +200,6 @@ pub fn wallet_table(records: &[Record]) -> String {
         &rows,
     )
 }
-
-/// The configuration columns a re-pin compares: queries and grinding per
-/// site.
-const CONFIGURATION: [&str; 6] = [
-    "queries", "g_lookup", "g_ood", "g_batch", "g_commit", "g_query",
-];
 
 /// The hash term added to the algebraic level ([`findings`]).
 pub const HASH_TERM: &str = "hash term added";

@@ -2349,6 +2349,27 @@ PoQ instances draw in turn from one generator. The files are thus a function of 
 builders, the generator and its samplers: a change to any of them changes the vectors,
 which a test detects (below).
 
+**Supplementary vectors.** In files of their own next to these, from the same seed
+(`crates/statements/src/vectors/supplement.rs`, written by the same generator):
+
+- `transfer_inactive.json` (relation `transfer_inactive`): two honest ZKTransfers with 2
+  active inputs and 3 active outputs, with their outputs (`0^D` in an inactive slot). In
+  the first the active slots are a prefix; in the second they are not (`a = 0101`,
+  `b = 01001010`), which the statement accepts and no ledger makes (§6.1).
+- `pol_rejected.json`, `transfer_rejected.json` and `poq_rejected.json` (relations of the
+  same names): instances that the statement rejects, one for each violation of §7.5
+  (six), §6.5 (five) and §8.5 (six), in the order of the checks. Each is an honest
+  instance changed so that its first violated constraint is the one named: a root whose
+  last element only differs (`NotAged`, `NotLatest`, `NotRegistered`, `NotLeader`), a
+  lottery constant equal to `VRF_order` (`PublicOutOfRange`), the low leaf of a spent
+  note (`LowLeafNotBelow`, `NextLeafNotAbove`), `index = quota` (`IndexOverQuota`), an
+  input spent twice (`DuplicateNullifier(0, 1)`), and so on. A case has the key
+  `violation` instead of `outputs`: the violation's name, with its slots where it has
+  some, as the tables of §6.5, §7.5 and §8.5 write it.
+
+They test the statements. The negative tests of §2.6 are about traces and proofs, which
+these files do not hold.
+
 **Format.** Each file is a JSON object `{"suite", "relation", "seed", "cases"}`, with
 `suite` the name of the suite whose statements they are (§1.1; a mixed suite's parent),
 `relation` one of `pol`, `transfer`, `poq`, and `cases` a
@@ -2367,6 +2388,7 @@ reference types, which follow §6–§8; object keys are written sorted. Encodin
 - A path is `{"nodes": [digests], "selectors": [booleans]}`; flags and selectors are
   JSON booleans; bytes (`msg`, `k_part_*`) are lowercase hex; the role is `"core"`,
   `"leader"` or `"pow"`.
+- A violation is a string, e.g. `"InputNotInTree(2)"`.
 - Outputs: PoL `{entropy_contribution, reward_commitment}`, ZKTransfer
   `{nullifiers, commitments, excess_value}`, PoQ the key nullifier (a digest).
 
@@ -2382,7 +2404,9 @@ its suite and reproduces its outputs; the `gl-p2` vectors checked as `gl-rpo` (s
 field, other permutation) fail every relation, and the reader of one suite refuses the
 files of another; an element `≥ p` (`p`, `p + 1`, `2^64 − 1`, `2^64`) is rejected
 while `p − 1` is read; the committed elements are the canonical integers; and
-regenerating with seed 1 reproduces the files byte for byte.
+regenerating with seed 1 reproduces the files byte for byte, the supplementary ones
+included. Every supplementary honest case checks and reproduces its outputs, and every
+rejected case is rejected with the violation it names.
 
 ## 10. Correspondence
 

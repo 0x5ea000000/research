@@ -4,15 +4,26 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use p3_field::PrimeField64;
+use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_statements::pol::check_pol;
 use pq_statements::poq::check_poq;
 use pq_statements::transfer::{MAX_INPUTS, MAX_OUTPUTS, check_transfer};
-use pq_statements::vectors::{POQ_ROLES, SEED, Vectors, generate, read_vectors, write_vectors};
+use pq_statements::vectors::{
+    POQ_ROLES, SEED, Vectors, generate, read_supplement, read_vectors, write_supplement,
+    write_vectors,
+};
 use serde_json::Value;
 
 const FILES: [&str; 3] = ["pol.json", "transfer.json", "poq.json"];
+
+/// The supplementary vectors' files.
+const SUPPLEMENT: [&str; 4] = [
+    "transfer_inactive.json",
+    "pol_rejected.json",
+    "transfer_rejected.json",
+    "poq_rejected.json",
+];
 
 /// The committed vectors of `S`: its statement suite's.
 fn committed<S: Suite>() -> PathBuf {
@@ -74,11 +85,87 @@ fn committed_vectors_check<S: Suite>() {
     }
 }
 
+/// The supplementary vectors: the ZKTransfers with inactive slots are
+/// honest, reproduce their outputs (zero in an inactive slot) and have the
+/// flags stated, a prefix then not; every rejected instance is rejected with
+/// the violation it names, and each relation's cases name every violation
+/// of its checker once.
+fn supplement_checks<S: Suite>() {
+    let v = read_supplement::<S>(&committed::<S>()).expect("committed vectors");
+    assert_eq!(v.seed, SEED);
+    let flags = |bits: &str| bits.chars().map(|c| c == '1').collect::<Vec<_>>();
+    let active = [("1100", "11100000"), ("0101", "01001010")];
+    for (case, (inputs, outputs)) in v.transfer_inactive.iter().zip(active) {
+        let (p, o) = (&case.public, &case.outputs);
+        assert_eq!(p.inputs_active, flags(inputs));
+        assert_eq!(p.outputs_active, flags(outputs));
+        assert_eq!(check_transfer::<S>(p, &case.witness), Ok(o.clone()));
+        let slots = (p.inputs_active.iter().zip(&o.nullifiers))
+            .chain(p.outputs_active.iter().zip(&o.commitments));
+        for (&active, digest) in slots {
+            assert_eq!(digest.0.iter().any(|x| *x != S::F::ZERO), active);
+        }
+    }
+
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let mut violations = Vec::new();
+    for case in &v.pol_rejected {
+        let violation = check_pol::<S>(&case.public, &case.witness).expect_err("rejected");
+        assert_eq!(format!("{violation:?}"), case.violation);
+        violations.push(case.violation.clone());
+    }
+    assert_eq!(
+        violations,
+        names(&[
+            "PublicOutOfRange",
+            "NotAged",
+            "LosesLottery",
+            "NotLatest",
+            "LowLeafNotBelow",
+            "NextLeafNotAbove",
+        ])
+    );
+    violations.clear();
+    for case in &v.transfer_rejected {
+        let violation = check_transfer::<S>(&case.public, &case.witness).expect_err("rejected");
+        assert_eq!(format!("{violation:?}"), case.violation);
+        violations.push(case.violation.clone());
+    }
+    assert_eq!(
+        violations,
+        names(&[
+            "InactiveInputHasValue(3)",
+            "DuplicateNullifier(0, 1)",
+            "InputNotInTree(2)",
+            "InactiveOutputHasValue(7)",
+            "Unbalanced",
+        ])
+    );
+    violations.clear();
+    for case in &v.poq_rejected {
+        let violation = check_poq::<S>(&case.public, &case.witness).expect_err("rejected");
+        assert_eq!(format!("{violation:?}"), case.violation);
+        violations.push(case.violation.clone());
+    }
+    assert_eq!(
+        violations,
+        names(&[
+            "PublicOutOfRange",
+            "SlotOutOfWindow",
+            "IndexOverQuota",
+            "NotRegistered",
+            "NotLeader",
+            "PowNotWinning",
+        ])
+    );
+}
+
 /// Regenerating with the seed reproduces the committed files byte for byte.
 fn regeneration_is_byte_identical<S: Suite>() {
     let dir = scratch(&format!("regen-{}", S::NAME));
     write_vectors::<S>(&dir, SEED).unwrap();
-    for f in FILES {
+    write_supplement::<S>(&dir, SEED).unwrap();
+    for f in FILES.into_iter().chain(SUPPLEMENT) {
         let fresh = fs::read(dir.join(f)).unwrap();
         let committed = fs::read(committed::<S>().join(f)).unwrap();
         assert!(
@@ -131,6 +218,7 @@ macro_rules! suite_tests {
         mod $m {
             use super::*;
             #[test] fn committed_vectors_check() { super::committed_vectors_check::<$S>() }
+            #[test] fn supplement_checks() { super::supplement_checks::<$S>() }
             #[test] fn regeneration_is_byte_identical() { super::regeneration_is_byte_identical::<$S>() }
             #[test] fn element_not_below_p_rejected() { super::element_not_below_p_rejected::<$S>() }
         }

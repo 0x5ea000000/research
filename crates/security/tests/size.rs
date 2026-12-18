@@ -5,7 +5,9 @@
 //! of pruned digests depends on how the query indices collide. The test
 //! therefore checks the model exactly once the digests are set aside, and the
 //! whole model within 5 % (the digest count's spread is about 2 %), at the
-//! baseline FRI shape and at another arity, final length and cap height.
+//! baseline FRI shape and at another arity, final length and cap height. The
+//! entropy is fixed, so each proof, its query indices and its size are the
+//! same on every run: a failure is the model's, not a rare draw's.
 
 use p3_field::extension::{
     BinomialExtensionField, CubicTrinomialExtensionField, QuinticTrinomialExtensionField,
@@ -16,6 +18,7 @@ use p3_koala_bear::KoalaBear;
 use pq_circuit::statements::encoding::{pol_public_values, pol_witness};
 use pq_circuit::statements::pol::pol_circuit;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
+use pq_prover::retry::{Challenges, prove_until_good};
 use pq_prover::{StatementId, ZkConfig, ZkParams};
 use pq_security::{Extension, FriShape, HashConfig, Instance, ZkShape, size};
 use pq_statements::vectors::read_vectors;
@@ -24,6 +27,9 @@ type Gl3 = CubicTrinomialExtensionField<Goldilocks>;
 type Gl5 = BinomialExtensionField<Goldilocks, 5>;
 type Kb5 = QuinticTrinomialExtensionField<KoalaBear>;
 type Kb8 = BinomialExtensionField<KoalaBear, 8>;
+
+/// The entropy of every attempt.
+const ENTROPY: [u8; 32] = [1; 32];
 
 macro_rules! pol_size {
     ($name:ident, $suite:ty, $ef:ty, $w:literal, $d:literal, $salt:literal $(, $shape:expr)?) => {
@@ -48,9 +54,18 @@ macro_rules! pol_size {
             let mut params = ZkParams::baseline(ext.degree);
             $($shape(&mut params);)?
             let zk = ZkConfig::<S, $ef, $w, $d, $salt>::new(StatementId::POL, params);
-            let proof = zk
-                .prove(&circuit, &publics, &witness, &[&v.pol.public.msg])
-                .expect("proof");
+            let key = zk.setup_key(&circuit).expect("setup");
+            let (proof, _) = prove_until_good(
+                &zk,
+                &circuit,
+                &key,
+                &publics,
+                &witness,
+                &[&v.pol.public.msg],
+                || Ok(ENTROPY),
+                Challenges::is_good,
+            )
+            .expect("proof");
             let actual = postcard::to_allocvec(&proof).expect("bytes").len() as f64;
             let fri = &proof.opening_proof.1;
             let digests: usize = fri

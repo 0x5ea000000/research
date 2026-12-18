@@ -2,6 +2,8 @@
 //! their outputs, as JSON files, one directory per suite. The files name the
 //! suite of the statements (`Suite::STATEMENT_NAME`): a mixed suite, whose
 //! statements are its RPO parent's, writes and reads its parent's vectors.
+//! Next to them, in files of their own, honest ZKTransfers with inactive
+//! slots and instances that the statements reject ([`Supplement`]).
 //!
 //! Every field element is written as its canonical integer (`[0, p)`) in a
 //! decimal string, through this module's own encoding, never through Plonky3's
@@ -24,6 +26,13 @@ use crate::poq::{PoqPolBranch, PoqPublic, PoqWitness, QuotaRole, build_poq, chec
 use crate::transfer::{
     MAX_INPUTS, MAX_OUTPUTS, TransferInput, TransferOutput, TransferOutputs, TransferPublic,
     TransferWitness, build_transfer, check_transfer,
+};
+
+mod supplement;
+
+pub use supplement::{
+    Rejected, RejectedPol, RejectedPoq, RejectedTransfer, Supplement, generate_supplement,
+    read_supplement, write_supplement,
 };
 
 /// The seed of the committed vectors.

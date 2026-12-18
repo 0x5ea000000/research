@@ -11,14 +11,14 @@
 //!   randomizer, main, quotient and LogUp permutation trees and every FRI
 //!   layer; the preprocessed tree's salts are public), `s = ⌊SALT·log2 p⌋`.
 //! - **HVZK**: Plonky3's hiding PCS masks every private column with `h`
-//!   values, enough while `h ≥ 2·(q + D·points)` (its own budget check, after
+//!   values, enough while `h ≥ 2·(q_F + D·points)`, `q_F` the FRI queries (its own budget check, after
 //!   eprint 2024/1037 §4.2); within the budget the masking is perfect. The
 //!   factor 2 is load-bearing: each
 //!   quotient chunk `q_k + v_{H_k}·t_k` is unmasked on its own chunk domain
 //!   `H_k`, where a FRI query lands with probability 1 at blowups 2 and 4
 //!   (1/2 at 8, 1/4 at 16). The raw quotient value there reads the trace and
 //!   LogUp columns at `x·g`, so their masks must cover `{x_i} ∪ {x_i·g}` and
-//!   the conjugates of `ζ` and `ζ·g`: `2q + D·points ≤ h`, which the factor-2
+//!   the conjugates of `ζ` and `ζ·g`: `2·q_F + D·points ≤ h`, which the factor-2
 //!   budget implies. The two remaining events are
 //!   - the subfield event, `α` in a proper subfield (the randomizer then masks a subspace
 //!     only): `p^{d}/p^{D}`, `d` the largest proper subfield's degree;
@@ -223,7 +223,7 @@ pub fn terms(
     let zeta_domain =
         ext.modulus_bits() as f64 - (1.0 + lt.exp2() + (lt + fri.log_blowup as f64).exp2()).log2();
     // Plonky3's budget: mask height h (the trace before the ZK doubling) at
-    // least 2·(q + D·points), the factor 2 for the quotient chunks' raw
+    // least 2·(q_F + D·points), the factor 2 for the quotient chunks' raw
     // values at `x·g`.
     let mask_height = (instance.log_rows() as f64).exp2();
     let budget_ok =

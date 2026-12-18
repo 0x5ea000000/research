@@ -385,6 +385,14 @@ pub struct Figures {
     pub budget_ok: bool,
 }
 
+/// The report of `regime` among `reports` (`assess`'s, one per regime).
+pub(crate) fn report_of(reports: &[Report], regime: Regime) -> &Report {
+    reports
+        .iter()
+        .find(|r| r.regime == regime)
+        .expect("a report per regime")
+}
+
 impl Figures {
     /// The figures of `reports` (`assess`'s, in `Regime::ALL` order) for
     /// `fri`.
@@ -398,7 +406,7 @@ impl Figures {
             expected_hashes: fri.grinding.work(fold_rounds, has_lookups),
             bits: pick(|r| r.composed_bits),
             binding: core::array::from_fn(|i| reports[i].binding_term),
-            jb_m: reports[1].m,
+            jb_m: report_of(reports, Regime::ProvenJb).m,
             quantum: pick(|r| r.quantum_bits),
             zk_total: zk.total,
             salt_bits: zk.salt_bits,

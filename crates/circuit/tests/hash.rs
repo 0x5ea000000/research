@@ -548,10 +548,9 @@ fn statement_lanes_bound<S: AirSuite>() {
     }
 }
 
-/// The shape of a circuit with hash calls: the AIR's degree is the
-/// permutation's (3, kb-rpo 4) with the ports (each degree-2 port tuple alone
-/// in its fraction column: the accumulator, the gate columns, the byte
-/// column and one per port beyond the first input port).
+/// The shape of a circuit with hash calls: the largest degree is the LogUp
+/// packing's budget, 3 or, on the RPO suites (whose permutation has degree
+/// 4), 5; and the fraction columns, without and in zero knowledge.
 fn degree_and_aux<S: AirSuite>() {
     let t = table_circuit::<S>(2);
     // Without zero knowledge, the RPO suites' degree-4 AIR has a quotient

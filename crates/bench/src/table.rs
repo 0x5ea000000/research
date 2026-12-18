@@ -14,7 +14,7 @@ use pq_prover::BulkRng;
 use pq_security::{JbBound, Regime};
 
 use crate::measure::{Breakdown, MAIN, Measured, PERM, PREP, QUOTIENT, RANDOM};
-use crate::rows::Row;
+use crate::rows::{Row, report_of};
 use crate::spec::regime_name;
 
 /// The columns, in order.
@@ -432,14 +432,11 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         // The target regime's levels, one pair of columns per row; none for
         // a baseline row, which claims no level.
         if let Some(regime) = s.regime {
-            let i = Regime::ALL
-                .iter()
-                .position(|r| *r == regime)
-                .expect("a regime of Regime::ALL");
-            r.set("algebraic_bits", f2(v.reports[i].algebraic_bits));
-            r.set("composed_bits", f2(v.reports[i].composed_bits));
+            let report = report_of(v.reports, regime);
+            r.set("algebraic_bits", f2(report.algebraic_bits));
+            r.set("composed_bits", f2(report.composed_bits));
         }
-        let jb = &v.reports[1];
+        let jb = report_of(v.reports, Regime::ProvenJb);
         r.set("jb_bound", jb.jb_bound.map_or("", jb_bound_name));
         r.set("bciks20_bits", jb.bciks20_bits.map_or(String::new(), f2));
         if s.prover == crate::spec::Prover::BWhir {

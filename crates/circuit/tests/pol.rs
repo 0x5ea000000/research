@@ -261,8 +261,9 @@ fn shape<S: AirSuite>() {
 
 fn pol_degree<S: AirSuite>() {
     let t = pol_circuit_wires::<S>();
-    // The AIR has degree 3 (kb-rpo: 4); without zero knowledge Plonky3 packs
-    // the LogUp columns within the quotient bucket, up to `2^2 + 1 = 5`.
+    // The AIR has degree 3 (the RPO suites 4); without zero knowledge Plonky3
+    // packs the LogUp columns within the quotient bucket, up to 3 (the RPO
+    // suites `2^2 + 1 = 5`).
     assert!(t.circuit.max_constraint_degree() <= 5);
     assert_eq!(t.circuit.check_next_row_reads(), Ok(()));
 }

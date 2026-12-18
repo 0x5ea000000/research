@@ -23,6 +23,11 @@
 //!   constraints, with a low-degree quotient that is wrong at `ζ`, and with
 //!   a false claim that makes the constraints hold at `ζ`. The same provers
 //!   on an honest trace make proofs that verify.
+//! - `next_row_violations_rejected`: the Merkle path circuit's traces that
+//!   only a constraint on the next row rejects, an accumulator not linked to
+//!   the digest below and a path bit not held over its permutation, fail the
+//!   constraints at `ζ`: in zero knowledge the next row is opened at `ζ·g`,
+//!   `g` of order `|H|`, not `|H′|`. An honest trace of the circuit verifies.
 //!
 //! The proofs are made without proof of work, except where the witnesses
 //! are tested: a changed transcript then passes no check by chance. Release
@@ -30,13 +35,16 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{
     Gl3, Gl5, Instance, Kb5, Kb8, bound_instances, entropy, for_each_suite, gate, hash, params,
     params_without_grinding, slices,
 };
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
 use p3_merkle_tree::{MerkleTreeError, PrunedProofError};
-use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
+use pq_circuit::Trace;
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, path_root};
 use pq_prover::StatementId;
 use pq_prover_a2::decode::decode;
 use pq_prover_a2::encode::{A2Proof, encode};
@@ -746,6 +754,45 @@ macro_rules! suite_tests {
                     decode_error(&vec![0xff; bytes.len()]),
                     DecodeError::NonCanonical
                 );
+            }
+
+            #[test]
+            fn next_row_violations_rejected() {
+                use pq_circuit::mutations::{
+                    CircuitRef, hold, link, path_circuit, path_io, path_witness,
+                };
+                let p = params_without_grinding::<S, EF>();
+                let verdict = |circuit: &CircuitRef<S>, publics: &[F], trace: &Trace<F>| {
+                    let cfg =
+                        Cfg::new_shared(common::HASH, Arc::clone(circuit), p).expect("accepted");
+                    let key = cfg.setup();
+                    let proof = cfg
+                        .prove_trace(&key, publics, trace, &[], [12; 32])
+                        .expect("the unchecked prover");
+                    cfg.verify(&key.verifier_key(), publics, &[], &proof)
+                };
+                let honest: CircuitRef<S> = Arc::new(path_circuit::<S>(3));
+                let (sk, path, leaf) = path_io::<S>(3, 11, &[]);
+                let root = path_root::<S>(&leaf, &path).0;
+                let trace = (*honest)
+                    .as_ref()
+                    .trace(&root, &path_witness::<S>(&sk, &path))
+                    .expect("trace");
+                verdict(&honest, &root, &trace)
+                    .unwrap_or_else(|e| panic!("{}: the honest trace: {e}", S::NAME));
+                let cases = [("link", link::<S>()), ("hold", hold::<S>())];
+                for (what, cases) in cases {
+                    assert!(!cases.is_empty());
+                    for case in cases {
+                        rejected!(
+                            verdict(case.circuit_ref(), &case.publics, &case.trace()),
+                            VerifyError::Constraints,
+                            "{} {what}, {}",
+                            S::NAME,
+                            case.label
+                        );
+                    }
+                }
             }
 
             #[test]
