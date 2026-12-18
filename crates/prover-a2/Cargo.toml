@@ -42,8 +42,9 @@ default = ["parallel"]
 # Multi-threaded constraint evaluation, FFTs and FRI (Plonky3's `parallel`
 # features), and parallel bulk randomness.
 parallel = ["p3-maybe-rayon/parallel", "pq-prover/parallel"]
-# Test-only entry points: forced restarts and the attempt's draws, hidden
-# from the documentation.
+# Test-only entry points, hidden from the documentation: the prover with
+# forced restarts, the record of each attempt's draws and committed rows,
+# the cheating provers, and the verifier at a forced out-of-domain point.
 test-config = []
 
 [dev-dependencies]

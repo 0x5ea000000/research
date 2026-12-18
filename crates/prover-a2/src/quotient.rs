@@ -130,6 +130,29 @@ pub struct Openings<'a, EF> {
     pub quotient: &'a [Vec<EF>],
 }
 
+impl<'a, EF> Openings<'a, EF> {
+    /// The opened values of each tree, `trees`, in the order of the openings
+    /// (spec §13.6, step 10): preprocessed (if `prep`), main, LogUp (if
+    /// `logup`), quotient.
+    ///
+    /// # Panics
+    ///
+    /// If `trees` has fewer trees than that.
+    pub fn new(trees: impl IntoIterator<Item = &'a [Vec<EF>]>, prep: bool, logup: bool) -> Self {
+        let mut trees = trees.into_iter();
+        let mut next = |opened: bool| match opened {
+            true => trees.next().expect("the values of every opened tree"),
+            false => &[],
+        };
+        Self {
+            prep: next(prep),
+            main: next(true),
+            logup: next(logup),
+            quotient: next(true),
+        }
+    }
+}
+
 /// `Σ_i e_i·v_i` over each run of `k` values: the extension columns of
 /// opened base coordinates.
 pub fn recombine<F: Field, EF: ExtensionField<F>>(values: &[EF]) -> Vec<EF> {

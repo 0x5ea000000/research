@@ -19,6 +19,8 @@
 //! FRI's layer salts (the trees under FRI's `ExtensionMmcs`). Each serves
 //! its purpose only, and no commitment scheme or PCS is cloned.
 
+use std::borrow::Cow;
+
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -151,6 +153,34 @@ pub type OpeningProof<S, EF, const W: usize, const D: usize, const SALT: usize> 
     <S as pq_primitives::Suite>::F,
     Vec<BatchMultiOpening<<S as pq_primitives::Suite>::F, A2Mmcs<S, W, D, SALT>>>,
 >;
+
+/// What the LogUp gadget reads besides its challenges (spec §13.6, steps
+/// 4–5), on `H`.
+struct LookupInputs<'a, F: Clone + Send + Sync> {
+    trace: &'a RowMajorMatrix<F>,
+    prep: Option<RowMajorMatrix<F>>,
+    periodic: Cow<'a, [Vec<F>]>,
+    publics: &'a [F],
+}
+
+/// The LogUp tree of an attempt: the committed masked trace and its values
+/// on the quotient domain.
+struct LogUpTree<F: Clone + Send + Sync, const D: usize> {
+    committed: Committed<F, D>,
+    on_quotient: RowMajorMatrix<F>,
+}
+
+/// The challenges the constraints at `ζ` are checked with.
+pub(crate) struct AtZeta<'a, F, EF> {
+    pub(crate) publics: &'a [F],
+    pub(crate) lookup_challenges: &'a [EF],
+    pub(crate) alpha_c: EF,
+    pub(crate) zeta: EF,
+}
+
+/// What `TwoAdicFriPcs::open` returns.
+pub(crate) type Opening<S, EF, const W: usize, const D: usize, const SALT: usize> =
+    (OpenedValues<EF>, OpeningProof<S, EF, W, D, SALT>);
 
 /// An input tree of an attempt: its cap, its prover data and its points.
 pub(crate) struct Opened<'a, F: Clone + Send + Sync, EF, const D: usize> {
@@ -394,60 +424,25 @@ where
 
         // 4. Lookup grinding, then α_L and β_L.
         let lookup_witness = challenger.grind(params.grinding.lookup);
-        let prep_trace = key.prep.as_ref().map(|p| p.trace.clone());
-        let periodic = BaseAir::<S::F>::periodic_columns(air);
-        let challenges = if lookups.is_empty() {
-            Vec::new()
-        } else {
-            let mut alpha: EF = challenger.sample_algebra_element();
-            let beta: EF = challenger.sample_algebra_element();
-            if hooks.zero_fingerprint(attempt) {
-                // Shift every π_b by the first tuple's fingerprint on row 0.
-                let challenges = transcript::lookup_challenges(lookups, alpha, beta);
-                alpha -= transcript::fingerprint(
-                    trace,
-                    prep_trace.as_ref(),
-                    &periodic,
-                    publics,
-                    lookups,
-                    &challenges,
-                    0,
-                    0,
-                    0,
-                );
-            }
-            transcript::lookup_challenges(lookups, alpha, beta)
+        let inputs = LookupInputs {
+            trace,
+            prep: key.prep.as_ref().map(|p| p.trace.clone()),
+            periodic: BaseAir::<S::F>::periodic_columns(air),
+            publics,
         };
+        let challenges =
+            self.lookup_challenges(&inputs, &mut challenger, hooks.zero_fingerprint(attempt));
 
         // 5. The zero-fingerprint check, then the LogUp tree.
         let (logup, logup_q) = if lookups.is_empty() {
             (None, None)
         } else {
-            if transcript::has_zero_fingerprint(
-                trace,
-                prep_trace.as_ref(),
-                &periodic,
-                publics,
-                lookups,
-                &challenges,
-            ) {
+            let Some(tree) = self.logup_tree(&pcs, &inputs, &challenges, &mut logup_rng, hooks)?
+            else {
                 return Ok(Err(Restart::LogUpZero));
-            }
-            let (perm, _) = LogUpGadget::new().generate_permutation::<S::F, EF>(
-                trace,
-                &prep_trace,
-                &periodic,
-                publics,
-                lookups,
-                &challenges,
-            );
-            let mask = masks::draw_trace(&mut logup_rng, dims.trace_mask, dims.logup_width);
-            hooks.record(Draw::LogUp(&mask));
-            let coeffs = self.masked(perm.flatten_to_base(), &mask);
-            let on_q = quotient::on_coset(&self.dft, &coeffs, dims.log_quotient_domain);
-            let (cap, data) = self.commit(&pcs, quotient::on_subgroup(&self.dft, coeffs))?;
-            challenger.observe(cap.clone());
-            (Some((cap, data)), Some(on_q))
+            };
+            challenger.observe(tree.committed.0.clone());
+            (Some(tree.committed), Some(tree.on_quotient))
         };
 
         // 6. The constraint challenge.
@@ -493,96 +488,28 @@ where
         }
 
         // 10. The opening.
-        let zeta_next = zeta * S::F::two_adic_generator(dims.log_h);
-        let mut trees: Vec<Opened<'_, S::F, EF, D>> = Vec::with_capacity(4);
-        if let Some(prep) = &key.prep {
-            let points = if dims.prep_points == 2 {
-                vec![zeta, zeta_next]
-            } else {
-                vec![zeta]
-            };
-            trees.push(Opened {
-                cap: prep.cap.clone(),
-                data: &prep.data,
-                points,
-            });
-        }
-        trees.push(Opened {
-            cap: main_cap.clone(),
-            data: &main_data,
-            points: vec![zeta, zeta_next],
-        });
-        if let Some((cap, data)) = &logup {
-            trees.push(Opened {
-                cap: cap.clone(),
-                data,
-                points: vec![zeta, zeta_next],
-            });
-        }
-        trees.push(Opened {
-            cap: quotient_cap.clone(),
-            data: &quotient_data,
-            points: vec![zeta],
-        });
+        let trees = self.opened_trees(
+            key,
+            (&main_cap, &main_data),
+            logup.as_ref(),
+            (&quotient_cap, &quotient_data),
+            zeta,
+        );
         #[cfg(feature = "test-config")]
         hooks.committed(|| self.committed_rows(&trees));
-        let before = challenger.clone();
-        let requests = trees
-            .iter()
-            .map(|tree| OpeningRequest {
-                prover_data: tree.data,
-                points: vec![tree.points.clone()],
-            })
-            .collect();
-        let (opened, fri) =
-            Pcs::<EF, ProofChallenger<S, W, D>>::open(&pcs, requests, &mut challenger)
-                .map_err(|e| ProveError::Pcs(format!("{e:?}")))?;
-
-        // The verifier's constraint check at ζ: a prover bug fails it.
-        let (prep_at, rest) = opened.split_at(usize::from(key.prep.is_some()));
-        let (main_at, rest) = rest.split_at(1);
-        let (logup_at, quotient_at) = rest.split_at(usize::from(logup.is_some()));
-        let openings = quotient::Openings {
-            prep: prep_at.first().map_or(&[][..], |r| &r[0][..]),
-            main: &main_at[0][0],
-            logup: logup_at.first().map_or(&[][..], |r| &r[0][..]),
-            quotient: &quotient_at[0][0],
-        };
-        let holds = quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
-            air,
-            lookups,
+        let at = AtZeta {
             publics,
-            dims.log_h,
-            &openings,
-            &challenges,
+            lookup_challenges: &challenges,
             alpha_c,
             zeta,
-            dims.chunks,
-            dims.chunk_span,
-        );
-        if !holds && !hooks.wrong_quotient() {
-            return Err(ProveError::Constraints);
-        }
-        #[cfg(feature = "test-config")]
-        let (opened, fri) = if hooks.false_opening() {
-            let expected = quotient::expected_quotient_at::<A2Stark<S, EF, W, D, SALT>, _>(
-                air,
-                lookups,
-                publics,
-                dims.log_h,
-                &openings,
-                &challenges,
-                alpha_c,
-                zeta,
-            );
-            let expected = expected.expect("the AIR's periodic columns fit H");
-            self.false_opening(&pcs, before.clone(), &trees, &opened, zeta, expected)?
-        } else {
-            (opened, fri)
         };
+        let (opened, fri) = self.open_checked(&pcs, &challenger, &trees, &at, hooks)?;
 
         // 11. α, from a replay of `open`'s transcript.
-        let alpha = hooks.alpha(attempt, self.recover_alpha(before, &trees, &opened, &fri))?;
+        let alpha = hooks.alpha(
+            attempt,
+            self.recover_alpha(challenger, &trees, &opened, &fri),
+        )?;
         if transcript::alpha_in_proper_subfield::<S::F, EF>(alpha) {
             return Ok(Err(Restart::Alpha));
         }
@@ -622,6 +549,154 @@ where
             });
         }
         Ok(Ok(proof))
+    }
+
+    /// The per-lookup challenges from `α_L` and `β_L`, drawn from
+    /// `challenger` (none without bus interactions). With `zero_fingerprint`
+    /// (a test's forced restart), `α_L` is shifted so that the first tuple of
+    /// the first lookup has a zero fingerprint on row 0.
+    fn lookup_challenges(
+        &self,
+        inputs: &LookupInputs<'_, S::F>,
+        challenger: &mut ProofChallenger<S, W, D>,
+        zero_fingerprint: bool,
+    ) -> Vec<EF> {
+        let lookups = &self.lookups[..];
+        if lookups.is_empty() {
+            return Vec::new();
+        }
+        let mut alpha: EF = challenger.sample_algebra_element();
+        let beta: EF = challenger.sample_algebra_element();
+        if zero_fingerprint {
+            let challenges = transcript::lookup_challenges(lookups, alpha, beta);
+            alpha -= transcript::fingerprint(
+                inputs.trace,
+                inputs.prep.as_ref(),
+                &inputs.periodic,
+                inputs.publics,
+                lookups,
+                &challenges,
+                0,
+                0,
+                0,
+            );
+        }
+        transcript::lookup_challenges(lookups, alpha, beta)
+    }
+
+    /// The LogUp tree, its masks drawn from `rng`; `None` if a fingerprint
+    /// is zero, before the gadget inverts it and before any mask is drawn.
+    fn logup_tree(
+        &self,
+        pcs: &A2Pcs<S, EF, W, D, SALT>,
+        inputs: &LookupInputs<'_, S::F>,
+        challenges: &[EF],
+        rng: &mut ProofRng<S>,
+        hooks: &mut Hooks<'_, S::F>,
+    ) -> Result<Option<LogUpTree<S::F, D>>, ProveError> {
+        let dims = &self.dims;
+        let lookups = &self.lookups[..];
+        if transcript::has_zero_fingerprint(
+            inputs.trace,
+            inputs.prep.as_ref(),
+            &inputs.periodic,
+            inputs.publics,
+            lookups,
+            challenges,
+        ) {
+            return Ok(None);
+        }
+        let (perm, _) = LogUpGadget::new().generate_permutation::<S::F, EF>(
+            inputs.trace,
+            &inputs.prep,
+            &inputs.periodic,
+            inputs.publics,
+            lookups,
+            challenges,
+        );
+        let mask = masks::draw_trace(rng, dims.trace_mask, dims.logup_width);
+        hooks.record(Draw::LogUp(&mask));
+        let coeffs = self.masked(perm.flatten_to_base(), &mask);
+        let on_quotient = quotient::on_coset(&self.dft, &coeffs, dims.log_quotient_domain);
+        let committed = self.commit(pcs, quotient::on_subgroup(&self.dft, coeffs))?;
+        Ok(Some(LogUpTree {
+            committed,
+            on_quotient,
+        }))
+    }
+
+    /// The input trees, each with its points, in the order of step 10: the
+    /// preprocessed tree (if any), `main`, `logup` (if any), `quotient`.
+    fn opened_trees<'a>(
+        &self,
+        key: &'a A2Key<S::F, D>,
+        main: (&Cap<S::F, D>, &'a TreeData<S::F, D>),
+        logup: Option<&'a Committed<S::F, D>>,
+        quotient: (&Cap<S::F, D>, &'a TreeData<S::F, D>),
+        zeta: EF,
+    ) -> Vec<Opened<'a, S::F, EF, D>> {
+        let points = [zeta, zeta * S::F::two_adic_generator(self.dims.log_h)];
+        let tree = |(cap, data): (&Cap<S::F, D>, &'a TreeData<S::F, D>), n: usize| Opened {
+            cap: cap.clone(),
+            data,
+            points: points[..n].to_vec(),
+        };
+        let prep = key.prep.as_ref();
+        prep.map(|p| tree((&p.cap, &p.data), self.dims.prep_points))
+            .into_iter()
+            .chain([tree(main, 2)])
+            .chain(logup.map(|(cap, data)| tree((cap, data), 2)))
+            .chain([tree(quotient, 1)])
+            .collect()
+    }
+
+    /// The opening of `trees` on a copy of the duplex `challenger`, once the
+    /// verifier's constraint check holds on its values at `ζ` (a prover bug
+    /// fails it).
+    fn open_checked(
+        &self,
+        pcs: &A2Pcs<S, EF, W, D, SALT>,
+        challenger: &ProofChallenger<S, W, D>,
+        trees: &[Opened<'_, S::F, EF, D>],
+        at: &AtZeta<'_, S::F, EF>,
+        hooks: &Hooks<'_, S::F>,
+    ) -> Result<Opening<S, EF, W, D, SALT>, ProveError> {
+        let dims = &self.dims;
+        let requests = trees
+            .iter()
+            .map(|tree| OpeningRequest {
+                prover_data: tree.data,
+                points: vec![tree.points.clone()],
+            })
+            .collect();
+        let (opened, fri) =
+            Pcs::<EF, ProofChallenger<S, W, D>>::open(pcs, requests, &mut challenger.clone())
+                .map_err(|e| ProveError::Pcs(format!("{e:?}")))?;
+        let openings = quotient::Openings::new(
+            opened.iter().map(|round| &round[0][..]),
+            dims.prep_width > 0,
+            dims.logup_width > 0,
+        );
+        let holds = quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
+            self.circuit.air(),
+            &self.lookups,
+            at.publics,
+            dims.log_h,
+            &openings,
+            at.lookup_challenges,
+            at.alpha_c,
+            at.zeta,
+            dims.chunks,
+            dims.chunk_span,
+        );
+        if !holds && !hooks.wrong_quotient() {
+            return Err(ProveError::Constraints);
+        }
+        #[cfg(feature = "test-config")]
+        if hooks.false_opening() {
+            return self.false_opening(pcs, challenger.clone(), trees, &openings, at);
+        }
+        Ok((opened, fri))
     }
 
     /// The batching challenge `α` of an `open` that started on the duplex

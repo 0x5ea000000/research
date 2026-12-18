@@ -1,27 +1,32 @@
 //! The parts of the cheating prover ([`crate::hooks::Cheat`]) and of the
 //! attempts' record that read committed trees (feature `test-config`).
 
-use p3_commit::{Mmcs, OpenedValues, OpeningRequest, Pcs};
+use p3_batch_stark::folder::VerifierConstraintFolderWithLookups;
+use p3_commit::{Mmcs, OpeningRequest, Pcs};
 use p3_field::TwoAdicField;
 use p3_field::coset::TwoAdicMultiplicativeCoset;
 use p3_fri::BatchMultiOpening;
 use p3_matrix::dense::RowMajorMatrix;
 use pq_air::AirSuite;
+use pq_circuit::StatementAir;
 use pq_prover::ProofChallenger;
 use pq_prover_b::BExt;
 
 use crate::config::{Cap, TreeData};
-use crate::prove::{MultiProof, Opened, OpeningProof, ProveError};
-use crate::{A2Config, A2Mmcs, A2Pcs, quotient};
-
-/// What `TwoAdicFriPcs::open` returns.
-type Opening<S, EF, const W: usize, const D: usize, const SALT: usize> =
-    (OpenedValues<EF>, OpeningProof<S, EF, W, D, SALT>);
+use crate::prove::{AtZeta, MultiProof, Opened, Opening, OpeningProof, ProveError};
+use crate::{A2Config, A2Mmcs, A2Pcs, A2Stark, quotient};
 
 impl<S, EF, const W: usize, const D: usize, const SALT: usize> A2Config<S, EF, W, D, SALT>
 where
     S: AirSuite<F: TwoAdicField + Ord>,
     EF: BExt<S::F>,
+    A2Stark<S, EF, W, D, SALT>: p3_uni_stark::StarkGenericConfig<
+            Challenge = EF,
+            Challenger = ProofChallenger<S, W, D>,
+            Pcs = A2Pcs<S, EF, W, D, SALT>,
+        >,
+    StatementAir<S>:
+        for<'a> p3_air::Air<VerifierConstraintFolderWithLookups<'a, A2Stark<S, EF, W, D, SALT>>>,
     A2Pcs<S, EF, W, D, SALT>: Pcs<
             EF,
             ProofChallenger<S, W, D>,
@@ -50,7 +55,8 @@ where
     }
 
     /// The opening of `trees` on the duplex `challenger` with a false claim:
-    /// the quotient at `ζ` is `expected`, not the value `opened` holds. FRI
+    /// the quotient at `ζ` is the one the constraints ask for on the honest
+    /// values `openings`, not the one `openings` holds. FRI
     /// runs, honestly, on the quotient matrix with a constant added to the
     /// first chunk; the rows sent for the quotient tree are those of the
     /// tree committed before `ζ` was drawn, with their valid Merkle paths.
@@ -59,13 +65,27 @@ where
         pcs: &A2Pcs<S, EF, W, D, SALT>,
         mut challenger: ProofChallenger<S, W, D>,
         trees: &[Opened<'_, S::F, EF, D>],
-        opened: &OpenedValues<EF>,
-        zeta: EF,
-        expected: EF,
+        openings: &quotient::Openings<'_, EF>,
+        at: &AtZeta<'_, S::F, EF>,
     ) -> Result<Opening<S, EF, W, D, SALT>, ProveError> {
         let dims = &self.dims;
-        let values = &opened.last().expect("the quotient tree")[0][0];
-        let claimed = quotient::quotient_at::<S::F, EF>(values, dims.chunks, dims.chunk_span, zeta);
+        let expected = quotient::expected_quotient_at::<A2Stark<S, EF, W, D, SALT>, _>(
+            self.circuit.air(),
+            &self.lookups,
+            at.publics,
+            dims.log_h,
+            openings,
+            at.lookup_challenges,
+            at.alpha_c,
+            at.zeta,
+        )
+        .expect("the AIR's periodic columns fit H");
+        let claimed = quotient::quotient_at::<S::F, EF>(
+            &openings.quotient[0],
+            dims.chunks,
+            dims.chunk_span,
+            at.zeta,
+        );
         let shift = expected - claimed;
 
         // Chunk 0 has weight ζ^0 = 1 in q(ζ).

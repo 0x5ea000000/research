@@ -4112,7 +4112,9 @@ LogUp values recombined as `Σ_i e_i·v_i` per `EF` column, the quotient from th
 matrix's first `d·k` columns as above), then runs `TwoAdicFriPcs::verify` on the same
 duplex with the claims of step 10: every tree's cap, the domain `H′` of every matrix,
 and the proof's opened values. Any failed witness, check or rejection of `verify`
-rejects.
+rejects. The verifier does not test whether `α` lies in a proper subfield of `EF`: the
+prover's restart at step 11 serves zero knowledge, not soundness (§13.5), and the
+batching error counts `α` over all of `EF`, subfields included.
 
 #### Zero knowledge
 

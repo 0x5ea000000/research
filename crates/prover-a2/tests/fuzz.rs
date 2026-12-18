@@ -9,9 +9,10 @@
 //!   element that is not canonical (a decoding error) or fails the check
 //!   that reads the field ([`Class::allows`]);
 //! - **structural mutations**: truncation, appended bytes, a sibling count
-//!   duplicated or changed by one, two openings or two leaves of one
-//!   swapped, two caps swapped, an element set to `p` or to the largest
-//!   integer of its width;
+//!   duplicated or changed by one, two openings swapped (as a changed
+//!   sibling count: every later item moves), two leaves of one opening or
+//!   two caps swapped (the check that reads the first of the two), an
+//!   element set to `p` or to the largest integer of its width;
 //! - **random bytes** of random lengths.
 //!
 //! `mutants_rejected` runs a small sample on the hash circuit;
@@ -90,6 +91,16 @@ impl Class {
     }
 }
 
+/// The classes of the swaps: two openings, two leaves of an input tree or of
+/// a layer, two caps, the first before `ζ` or a layer's.
+const SWAPPED: [Class; 5] = [
+    Class::Count,
+    Class::InputOpening,
+    Class::Fold,
+    Class::Transcript,
+    Class::Queries,
+];
+
 /// A field of the proof: its name, the check that reads it, its bytes.
 struct Field {
     name: String,
@@ -117,6 +128,8 @@ impl Field {
 /// An opening's encoding: the whole, its leaves, its sibling count.
 struct OpeningLayout {
     whole: Range<usize>,
+    /// The check that reads the leaves' contents.
+    class: Class,
     leaves: Vec<Range<usize>>,
     count: Range<usize>,
 }
@@ -127,7 +140,7 @@ struct Layout {
     at: usize,
     fields: Vec<Field>,
     openings: Vec<OpeningLayout>,
-    caps: Vec<Range<usize>>,
+    caps: Vec<(Class, Range<usize>)>,
 }
 
 impl Layout {
@@ -179,6 +192,7 @@ impl Layout {
         self.take(&format!("{name} siblings"), classes[1], siblings * digest);
         self.openings.push(OpeningLayout {
             whole: start..self.at,
+            class: classes[0],
             leaves,
             count,
         });
@@ -196,14 +210,14 @@ impl Layout {
         let cap = shape.input_cap * digest;
         let mut l = Self::default();
         let r = l.take("main cap", Class::Transcript, cap);
-        l.caps.push(r);
+        l.caps.push((Class::Transcript, r));
         l.take("lookup witness", Class::Witness("lookup"), eb);
         if shape.logup {
             let r = l.take("LogUp cap", Class::Transcript, cap);
-            l.caps.push(r);
+            l.caps.push((Class::Transcript, r));
         }
         let r = l.take("quotient cap", Class::Transcript, cap);
-        l.caps.push(r);
+        l.caps.push((Class::Transcript, r));
         l.take("out-of-domain witness", Class::Witness("ood"), eb);
         for t in &shape.trees {
             l.take("opened values", Class::Opened, t.points * t.width * ext);
@@ -211,7 +225,7 @@ impl Layout {
         l.take("batch witness", Class::Witness("batch"), eb);
         for layer in &shape.layers {
             let r = l.take("layer caps", Class::Queries, layer.cap * digest);
-            l.caps.push(r);
+            l.caps.push((Class::Queries, r));
             l.take("commit witnesses", Class::Witness("commit"), eb);
         }
         l.take("final polynomial", Class::Queries, shape.final_len * ext);
@@ -324,7 +338,6 @@ fn fuzz<F: PrimeField64>(
     let mut total = 0;
     let decoding = |e: &VerifyError| matches!(e, VerifyError::Decode(_));
     let exactly = |want: DecodeError| move |e: &VerifyError| matches!(e, VerifyError::Decode(got) if *got == want);
-    let any = |_: &VerifyError| true;
 
     for f in &layout.fields {
         let bits = sample(&mut rng, f.len() * 8, effort.flips);
@@ -395,29 +408,33 @@ fn fuzz<F: PrimeField64>(
     );
 
     // Two openings swapped, two leaves of one, two caps.
-    let mut swaps: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut swaps: Vec<(Class, Range<usize>, Range<usize>)> = Vec::new();
     for (i, a) in layout.openings.iter().enumerate() {
         for b in &layout.openings[i + 1..] {
-            swaps.push((a.whole.clone(), b.whole.clone()));
+            swaps.push((Class::Count, a.whole.clone(), b.whole.clone()));
         }
         for (j, leaf) in a.leaves.iter().enumerate().skip(1) {
-            swaps.push((a.leaves[j - 1].clone(), leaf.clone()));
+            swaps.push((a.class, a.leaves[j - 1].clone(), leaf.clone()));
         }
     }
-    for (i, a) in layout.caps.iter().enumerate() {
-        for b in &layout.caps[i + 1..] {
-            swaps.push((a.clone(), b.clone()));
+    for (i, (class, a)) in layout.caps.iter().enumerate() {
+        for (_, b) in &layout.caps[i + 1..] {
+            assert_eq!(a.len(), b.len(), "one cap height: nothing else moves");
+            swaps.push((*class, a.clone(), b.clone()));
         }
     }
     // Two queries of one leaf open it alike: not a mutation.
-    swaps.retain(|(a, b)| proof[a.clone()] != proof[b.clone()]);
-    total += run(
-        &format!("{name}: swapped"),
-        swaps.len(),
-        |i| swapped(proof, &swaps[i].0, &swaps[i].1),
-        &verify,
-        any,
-    );
+    swaps.retain(|(_, a, b)| proof[a.clone()] != proof[b.clone()]);
+    for class in SWAPPED {
+        let swaps: Vec<_> = swaps.iter().filter(|(c, ..)| *c == class).collect();
+        total += run(
+            &format!("{name}: swapped, {class:?}"),
+            swaps.len(),
+            |i| swapped(proof, &swaps[i].1, &swaps[i].2),
+            &verify,
+            |e| class.allows(e),
+        );
+    }
 
     // An element set to p, or to its width's maximum.
     let elements: Vec<usize> = layout

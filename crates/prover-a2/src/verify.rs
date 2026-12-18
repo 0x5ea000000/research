@@ -49,7 +49,8 @@ pub enum VerifyError {
     /// The byte inputs are not the statement's (count or lengths).
     ByteInputs(ByteInputsError),
     /// The key is not this configuration's: it has a preprocessed cap and
-    /// the AIR no preprocessed column, or the converse.
+    /// the AIR no preprocessed column, or the converse, or its circuit
+    /// digest is not a digest of the suite.
     Key,
     /// The bytes are not a proof's encoding (spec §13.4).
     Decode(DecodeError),
@@ -208,7 +209,7 @@ where
                 got: publics.len(),
             });
         }
-        if key.prep_cap.is_some() != (dims.prep_width > 0) {
+        if key.prep_cap.is_some() != (dims.prep_width > 0) || key.digest.0.len() != D {
             return Err(VerifyError::Key);
         }
         let binding = self
@@ -261,16 +262,12 @@ where
         }
 
         // The constraints at ζ. The decoder gives one entry of `opened` per
-        // opened tree: preprocessed (if any), main, LogUp (if any), quotient.
-        let (prep, rest) = proof.opened.split_at(usize::from(key.prep_cap.is_some()));
-        let (main, rest) = rest.split_at(1);
-        let (logup, quotient) = rest.split_at(usize::from(logup_cap.is_some()));
-        let openings = quotient::Openings {
-            prep: prep.first().map_or(&[][..], |points| &points[..]),
-            main: &main[0],
-            logup: logup.first().map_or(&[][..], |points| &points[..]),
-            quotient: &quotient[0],
-        };
+        // opened tree.
+        let openings = quotient::Openings::new(
+            proof.opened.iter().map(|points| &points[..]),
+            key.prep_cap.is_some(),
+            logup_cap.is_some(),
+        );
         if !quotient::constraints_hold_at::<A2Stark<S, EF, W, D, SALT>, _>(
             self.circuit.air(),
             lookups,

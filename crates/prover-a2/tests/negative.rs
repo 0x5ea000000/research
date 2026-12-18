@@ -338,6 +338,15 @@ macro_rules! suite_tests {
                         VerifyError::Key,
                         "{name}: no preprocessed cap"
                     );
+                    for len in [0, $d - 1, $d + 1] {
+                        let mut other = key.clone();
+                        other.digest.0.resize(len, F::ZERO);
+                        rejected!(
+                            cfg.verify(&other, &inst.publics, &inputs, proof),
+                            VerifyError::Key,
+                            "{name}: a circuit digest of {len} elements"
+                        );
+                    }
 
                     // A preprocessed cap sent with the proof: the verifier
                     // reads its key's only.
