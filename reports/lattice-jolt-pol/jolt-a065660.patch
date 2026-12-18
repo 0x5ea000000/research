@@ -1,0 +1,734 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 8bfdbd7..88c4b34 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -87,6 +87,8 @@ members = [
+   "examples/p256-ecdsa-verify",
+   "examples/p256-ecdsa-verify/guest",
+   "examples/mdoc-verify/guest",
++  "examples/pol-sha2/guest",
++  "examples/pol-blake3/guest",
+   "examples/sha2-ex",
+   "examples/sha2-ex/guest",
+   "examples/sha3-ex",
+diff --git a/crates/jolt-prover/Cargo.toml b/crates/jolt-prover/Cargo.toml
+index 439238d..1d821e8 100644
+--- a/crates/jolt-prover/Cargo.toml
++++ b/crates/jolt-prover/Cargo.toml
+@@ -157,6 +157,7 @@ tracer = { workspace = true, optional = true }
+ 
+ [dev-dependencies]
+ bincode.workspace = true
++jolt-inlines-blake3 = { workspace = true, features = ["host"] }
+ jolt-inlines-keccak256 = { workspace = true, features = ["host"] }
+ jolt-inlines-ntt = { workspace = true, features = ["host"] }
+ jolt-inlines-p256 = { workspace = true, features = ["host"] }
+diff --git a/crates/jolt-prover/tests/akita_zk/benchmark.rs b/crates/jolt-prover/tests/akita_zk/benchmark.rs
+index c8b5cd3..28362b1 100644
+--- a/crates/jolt-prover/tests/akita_zk/benchmark.rs
++++ b/crates/jolt-prover/tests/akita_zk/benchmark.rs
+@@ -29,7 +29,7 @@ use super::mdoc::{mdoc, mdoc_mldsa, mdoc_mldsa_plain};
+ use super::preprocess;
+ #[cfg(not(feature = "zk"))]
+ use super::prove_clear;
+-use super::{config, fibonacci, muldiv, sha2, sha2_chain, witness_config};
++use super::{config, fibonacci, muldiv, pol, pol_blake3, pol_blake3_fast, sha2, sha2_chain, witness_config};
+ #[cfg(feature = "zk")]
+ use super::{prepare_verifier, setup, tail, verifier_setup, zk, AkitaZkOpening, OsRng};
+ 
+@@ -385,6 +385,9 @@ fn measure(name: &str) {
+         "sha2" => sha2(),
+         "sha2_chain" => sha2_chain(),
+         "mdoc" => mdoc(),
++        "pol" => pol(),
++        "pol_blake3" => pol_blake3(),
++        "pol_blake3_fast" => pol_blake3_fast(),
+         "mdoc_mldsa" => mdoc_mldsa(),
+         "mdoc_mldsa_plain" => mdoc_mldsa_plain(),
+         _ => panic!("unknown benchmark workload {name}"),
+diff --git a/crates/jolt-prover/tests/akita_zk/schedule_cases.rs b/crates/jolt-prover/tests/akita_zk/schedule_cases.rs
+index d05b7af..a90981a 100644
+--- a/crates/jolt-prover/tests/akita_zk/schedule_cases.rs
++++ b/crates/jolt-prover/tests/akita_zk/schedule_cases.rs
+@@ -127,6 +127,9 @@ fn collect_mdoc_zk_schedule_cases() {
+             AkitaScheduleArtifacts::shared_from_default_directory(AkitaChunkProfile::new(8, 2));
+         let run = match env::var("JOLT_BENCH_WORKLOAD").as_deref() {
+             Err(_) | Ok("mdoc") => super::mdoc::mdoc(),
++            Ok("pol") => super::pol(),
++            Ok("pol_blake3") => super::pol_blake3(),
++            Ok("pol_blake3_fast") => super::pol_blake3_fast(),
+             Ok("mdoc_mldsa") => super::mdoc::mdoc_mldsa(),
+             Ok("mdoc_mldsa_plain") => super::mdoc::mdoc_mldsa_plain(),
+             Ok(other) => panic!("no mDOC workload {other}"),
+diff --git a/crates/jolt-prover/tests/akita_zk_e2e.rs b/crates/jolt-prover/tests/akita_zk_e2e.rs
+index dbc6701..b3ecf16 100644
+--- a/crates/jolt-prover/tests/akita_zk_e2e.rs
++++ b/crates/jolt-prover/tests/akita_zk_e2e.rs
+@@ -10,6 +10,7 @@
+ 
+ mod support;
+ 
++extern crate jolt_inlines_blake3;
+ extern crate jolt_inlines_keccak256;
+ extern crate jolt_inlines_ntt;
+ extern crate jolt_inlines_p256;
+@@ -142,6 +143,51 @@ fn sha2_chain() -> PreparedGuest {
+     })
+ }
+ 
++/// Cost model of the Logos Proof of Leadership statement (`examples/pol-sha2`):
++/// 5,440 hidden witness bytes and 112 public bytes, fixed pseudo-random.
++/// `JOLT_POL_LOG_T` sets the padded trace maximum (default 21).
++fn pol() -> PreparedGuest {
++    pol_guest("pol-sha2-guest", "pol")
++}
++
++/// The same statement with BLAKE3 (`examples/pol-blake3`).
++fn pol_blake3() -> PreparedGuest {
++    pol_guest("pol-blake3-guest", "pol")
++}
++
++/// BLAKE3 with one-copy input decoding and the keyed node inline.
++fn pol_blake3_fast() -> PreparedGuest {
++    pol_guest("pol-blake3-guest", "pol_fast")
++}
++
++fn pol_guest(name: &'static str, func: &'static str) -> PreparedGuest {
++    let mut state = 0x9E37_79B9_7F4A_7C15u64;
++    let mut bytes = |n: usize| -> Vec<u8> {
++        (0..n)
++            .map(|_| {
++                state = state
++                    .wrapping_mul(6_364_136_223_846_793_005)
++                    .wrapping_add(1_442_695_040_888_963_407);
++                (state >> 56) as u8
++            })
++            .collect()
++    };
++    let witness = bytes(5440);
++    let public_input = bytes(112);
++    let log_t = std::env::var("JOLT_POL_LOG_T").map_or(21, |value| {
++        value.parse::<u32>().expect("JOLT_POL_LOG_T is a log2 trace length")
++    });
++    support::prepare(&GuestCase {
++        func: Some(func),
++        stack_size: Some(1 << 16),
++        max_untrusted_advice_size: Some(8192),
++        inputs: postcard::to_stdvec(&public_input).expect("encode PoL public input"),
++        untrusted_advice: postcard::to_stdvec(&witness).expect("encode PoL witness"),
++        max_padded_trace_length: Some(1 << log_t),
++        ..GuestCase::new(name)
++    })
++}
++
+ fn witness_config(config: &ProverConfig, io: &JoltDevice) -> JoltVmWitnessConfig {
+     JoltVmWitnessConfig::new(
+         config.trace_length.ilog2() as usize,
+diff --git a/examples/pol-blake3/guest/Cargo.toml b/examples/pol-blake3/guest/Cargo.toml
+new file mode 100644
+index 0000000..138be6d
+--- /dev/null
++++ b/examples/pol-blake3/guest/Cargo.toml
+@@ -0,0 +1,24 @@
++[package]
++name = "pol-blake3-guest"
++version = "0.1.0"
++edition = "2021"
++
++[features]
++guest = []
++field-inline = ["jolt/field-inline"]
++
++[dependencies]
++jolt = { package = "jolt-sdk", path = "../../../jolt-sdk" }
++jolt-inlines-blake3.workspace = true
++serde = { workspace = true, features = ["alloc"] }
++
++[lib]
++test = false
++doctest = false
++bench = false
++
++[[bin]]
++name = "pol-blake3-guest"
++path = "src/main.rs"
++test = false
++bench = false
+diff --git a/examples/pol-blake3/guest/src/lib.rs b/examples/pol-blake3/guest/src/lib.rs
+new file mode 100644
+index 0000000..dfdfb72
+--- /dev/null
++++ b/examples/pol-blake3/guest/src/lib.rs
+@@ -0,0 +1,248 @@
++#![cfg_attr(feature = "guest", no_std)]
++
++//! Cost model of the Logos Proof of Leadership statement (research PR #31,
++//! `circuit-pq/crates/statements/src/pol.rs`) with BLAKE3 as the hash.
++//! The BLAKE3 inline takes one 64-byte block, so a Merkle node is one
++//! compression and a longer input is chained 32 bytes at a time.
++//! Same derivations and comparisons, four Merkle paths of depth 40. The
++//! checks are folded into a flag byte of the output instead of asserted, so
++//! any witness of the right length runs the full statement. The witness is
++//! untrusted advice (hidden by a zero-knowledge proof); slot, epoch nonce,
++//! lottery constants and reward value are the public input.
++
++extern crate alloc;
++use alloc::vec::Vec;
++
++use jolt::UntrustedAdvice;
++use jolt_inlines_blake3::{blake3_keyed64, AlignedHash32, Blake3, BLAKE3_IV};
++
++const DEPTH: usize = 40;
++const PATH: usize = DEPTH * 32;
++pub const WITNESS_LEN: usize = 5440;
++pub const PUBLIC_LEN: usize = 112;
++
++type D = [u8; 32];
++
++fn h(parts: &[&[u8]]) -> D {
++    let mut buf = [0u8; 160];
++    let mut len = 0;
++    for p in parts {
++        buf[len..len + p.len()].copy_from_slice(p);
++        len += p.len();
++    }
++    if len <= 64 {
++        return Blake3::digest(&buf[..len]);
++    }
++    let mut state = Blake3::digest(&buf[..64]);
++    let mut at = 64;
++    while at < len {
++        let n = core::cmp::min(32, len - at);
++        let mut block = [0u8; 64];
++        block[..32].copy_from_slice(&state);
++        block[32..32 + n].copy_from_slice(&buf[at..at + n]);
++        state = Blake3::digest(&block[..32 + n]);
++        at += n;
++    }
++    state
++}
++
++fn path_root(leaf: &D, nodes: &[u8], selectors: u64) -> D {
++    let mut cur = *leaf;
++    for i in 0..DEPTH {
++        let sib = &nodes[i * 32..(i + 1) * 32];
++        cur = if (selectors >> i) & 1 == 1 {
++            h(&[sib, &cur])
++        } else {
++            h(&[&cur, sib])
++        };
++    }
++    cur
++}
++
++fn u256(b: &[u8]) -> [u64; 4] {
++    let mut l = [0u64; 4];
++    for i in 0..4 {
++        let mut x = [0u8; 8];
++        x.copy_from_slice(&b[i * 8..(i + 1) * 8]);
++        l[i] = u64::from_le_bytes(x);
++    }
++    l
++}
++
++fn mul_u64(a: &[u64; 4], v: u64) -> [u64; 4] {
++    let mut r = [0u64; 4];
++    let mut carry = 0u128;
++    for i in 0..4 {
++        let t = (a[i] as u128) * (v as u128) + carry;
++        r[i] = t as u64;
++        carry = t >> 64;
++    }
++    r
++}
++
++fn add(a: &[u64; 4], b: &[u64; 4]) -> [u64; 4] {
++    let mut r = [0u64; 4];
++    let mut carry = 0u128;
++    for i in 0..4 {
++        let t = (a[i] as u128) + (b[i] as u128) + carry;
++        r[i] = t as u64;
++        carry = t >> 64;
++    }
++    r
++}
++
++fn lt(a: &[u64; 4], b: &[u64; 4]) -> bool {
++    for i in (0..4).rev() {
++        if a[i] != b[i] {
++            return a[i] < b[i];
++        }
++    }
++    false
++}
++
++#[jolt::provable(
++    max_input_size = 4096,
++    max_untrusted_advice_size = 8192,
++    stack_size = 65536,
++    max_trace_length = 4194304
++)]
++fn pol(witness: UntrustedAdvice<Vec<u8>>, public_input: Vec<u8>) -> [u8; 32] {
++    statement(&witness, &public_input, path_root)
++}
++
++/// The same statement with the inputs decoded in one copy and each Merkle
++/// node hashed by the keyed 64-byte BLAKE3 inline.
++#[jolt::provable(
++    max_input_size = 4096,
++    max_untrusted_advice_size = 8192,
++    stack_size = 65536,
++    max_trace_length = 4194304
++)]
++fn pol_fast(witness: UntrustedAdvice<Bytes>, public_input: Bytes) -> [u8; 32] {
++    statement(&witness, &public_input, path_root_keyed)
++}
++
++/// `pol_fast` with the witness as public input, for the recursion harness
++/// (its inner proofs take no advice).
++#[jolt::provable(max_input_size = 8192, stack_size = 65536, max_trace_length = 524288)]
++fn pol_public(witness: Bytes, public_input: Bytes) -> [u8; 32] {
++    statement(&witness, &public_input, path_root_keyed)
++}
++
++fn path_root_keyed(leaf: &D, nodes: &[u8], selectors: u64) -> D {
++    let mut cur = AlignedHash32::new(*leaf);
++    for i in 0..DEPTH {
++        let mut sib = AlignedHash32::zeroed();
++        sib.0.copy_from_slice(&nodes[i * 32..(i + 1) * 32]);
++        let mut out = BLAKE3_IV;
++        if (selectors >> i) & 1 == 1 {
++            blake3_keyed64(&sib, &cur, &mut out);
++        } else {
++            blake3_keyed64(&cur, &sib, &mut out);
++        }
++        cur = out;
++    }
++    cur.0
++}
++
++/// A byte string that postcard decodes with one copy (as in the mDOC guest).
++pub struct Bytes(pub Vec<u8>);
++
++impl core::ops::Deref for Bytes {
++    type Target = [u8];
++
++    fn deref(&self) -> &[u8] {
++        &self.0
++    }
++}
++
++impl serde::Serialize for Bytes {
++    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
++        serializer.serialize_bytes(&self.0)
++    }
++}
++
++impl<'de> serde::Deserialize<'de> for Bytes {
++    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
++        struct Visitor;
++
++        impl serde::de::Visitor<'_> for Visitor {
++            type Value = Bytes;
++
++            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++                formatter.write_str("a byte string")
++            }
++
++            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<Bytes, E> {
++                Ok(Bytes(bytes.to_vec()))
++            }
++        }
++
++        deserializer.deserialize_bytes(Visitor)
++    }
++}
++
++fn statement(w: &[u8], p: &[u8], path_root: fn(&D, &[u8], u64) -> D) -> [u8; 32] {
++    assert!(w.len() == WITNESS_LEN && p.len() == PUBLIC_LEN);
++    let epoch_nonce = &p[0..32];
++    let slot = &p[32..40];
++    let t0 = &p[40..72];
++    let t1 = &p[72..104];
++    let reward_value = &p[104..112];
++
++    let mut o = 0usize;
++    let mut take = |n: usize| {
++        let s = &w[o..o + n];
++        o += n;
++        s
++    };
++    let nf_key = take(32);
++    let staking_sk = take(32);
++    let value = take(8);
++    let nonce = take(32);
++    let sel_cm = u64::from_le_bytes(take(8).try_into().unwrap());
++    let sel_set = u64::from_le_bytes(take(8).try_into().unwrap());
++    let sel_low = u64::from_le_bytes(take(8).try_into().unwrap());
++    let cm_aged_path = take(PATH);
++    let nf_root_aged = take(32);
++    let set_aged_path = take(PATH);
++    let low_nf = take(32);
++    let next_nf = take(32);
++    let low_leaf_path = take(PATH);
++    let cm_root_latest = take(32);
++    let set_latest_path = take(PATH);
++    let reward_pk = take(32);
++    let reward_rand = take(32);
++
++    // The note and its aged membership.
++    let pk = h(&[nf_key]);
++    let stake_pk = h(&[staking_sk]);
++    let cm = h(&[value, nonce, &pk, &stake_pk]);
++    let cm_root_aged = path_root(&cm, cm_aged_path, sel_cm);
++    let aged_leaf = h(&[&cm_root_aged, nf_root_aged]);
++    let eligible_aged = path_root(&aged_leaf, set_aged_path, sel_set);
++
++    // Lottery: ticket < v * (t0 + t1 * v) mod 2^256.
++    let ticket = h(&[epoch_nonce, slot, &cm, staking_sk]);
++    let v = u64::from_le_bytes(value.try_into().unwrap());
++    let threshold = mul_u64(&add(&u256(t0), &mul_u64(&u256(t1), v)), v);
++    let wins = lt(&u256(&ticket), &threshold);
++
++    // Nullifier and non-membership in the latest state.
++    let nf = h(&[&cm, nf_key]);
++    let low_leaf = h(&[low_nf, next_nf]);
++    let nf_root_latest = path_root(&low_leaf, low_leaf_path, sel_low);
++    let latest_leaf = h(&[cm_root_latest, &nf_root_latest]);
++    let eligible_latest = path_root(&latest_leaf, set_latest_path, sel_set);
++    let below = lt(&u256(low_nf), &u256(&nf));
++    let next = u256(next_nf);
++    let above = next == [0u64; 4] || lt(&u256(&nf), &next);
++
++    // Outputs.
++    let entropy = h(&[slot, &cm, staking_sk]);
++    let reward_nonce = h(&[slot, reward_rand]);
++    let reward_cm = h(&[reward_value, &reward_nonce, reward_pk, reward_pk]);
++
++    let flags = [wins as u8 | (below as u8) << 1 | (above as u8) << 2];
++    h(&[&eligible_aged, &eligible_latest, &entropy, &reward_cm, &flags])
++}
+diff --git a/examples/pol-blake3/guest/src/main.rs b/examples/pol-blake3/guest/src/main.rs
+new file mode 100644
+index 0000000..b71a9dc
+--- /dev/null
++++ b/examples/pol-blake3/guest/src/main.rs
+@@ -0,0 +1,5 @@
++#![cfg_attr(feature = "guest", no_std)]
++#![no_main]
++
++#[allow(unused_imports)]
++use pol_blake3_guest::*;
+diff --git a/examples/pol-sha2/guest/Cargo.toml b/examples/pol-sha2/guest/Cargo.toml
+new file mode 100644
+index 0000000..fea5dd8
+--- /dev/null
++++ b/examples/pol-sha2/guest/Cargo.toml
+@@ -0,0 +1,24 @@
++[package]
++name = "pol-sha2-guest"
++version = "0.1.0"
++edition = "2021"
++
++[features]
++guest = []
++field-inline = ["jolt/field-inline"]
++
++[dependencies]
++jolt = { package = "jolt-sdk", path = "../../../jolt-sdk" }
++jolt-inlines-sha2.workspace = true
++serde = { workspace = true, features = ["alloc"] }
++
++[lib]
++test = false
++doctest = false
++bench = false
++
++[[bin]]
++name = "pol-sha2-guest"
++path = "src/main.rs"
++test = false
++bench = false
+diff --git a/examples/pol-sha2/guest/src/lib.rs b/examples/pol-sha2/guest/src/lib.rs
+new file mode 100644
+index 0000000..2e9e1df
+--- /dev/null
++++ b/examples/pol-sha2/guest/src/lib.rs
+@@ -0,0 +1,157 @@
++#![cfg_attr(feature = "guest", no_std)]
++
++//! Cost model of the Logos Proof of Leadership statement (research PR #31,
++//! `circuit-pq/crates/statements/src/pol.rs`) with SHA-256 as the hash.
++//! Same derivations and comparisons, four Merkle paths of depth 40. The
++//! checks are folded into a flag byte of the output instead of asserted, so
++//! any witness of the right length runs the full statement. The witness is
++//! untrusted advice (hidden by a zero-knowledge proof); slot, epoch nonce,
++//! lottery constants and reward value are the public input.
++
++extern crate alloc;
++use alloc::vec::Vec;
++
++use jolt::UntrustedAdvice;
++use jolt_inlines_sha2::Sha256;
++
++const DEPTH: usize = 40;
++const PATH: usize = DEPTH * 32;
++pub const WITNESS_LEN: usize = 5440;
++pub const PUBLIC_LEN: usize = 112;
++
++type D = [u8; 32];
++
++fn h(parts: &[&[u8]]) -> D {
++    let mut s = Sha256::new();
++    for p in parts {
++        s.update(p);
++    }
++    s.finalize()
++}
++
++fn path_root(leaf: &D, nodes: &[u8], selectors: u64) -> D {
++    let mut cur = *leaf;
++    for i in 0..DEPTH {
++        let sib = &nodes[i * 32..(i + 1) * 32];
++        cur = if (selectors >> i) & 1 == 1 {
++            h(&[sib, &cur])
++        } else {
++            h(&[&cur, sib])
++        };
++    }
++    cur
++}
++
++fn u256(b: &[u8]) -> [u64; 4] {
++    let mut l = [0u64; 4];
++    for i in 0..4 {
++        let mut x = [0u8; 8];
++        x.copy_from_slice(&b[i * 8..(i + 1) * 8]);
++        l[i] = u64::from_le_bytes(x);
++    }
++    l
++}
++
++fn mul_u64(a: &[u64; 4], v: u64) -> [u64; 4] {
++    let mut r = [0u64; 4];
++    let mut carry = 0u128;
++    for i in 0..4 {
++        let t = (a[i] as u128) * (v as u128) + carry;
++        r[i] = t as u64;
++        carry = t >> 64;
++    }
++    r
++}
++
++fn add(a: &[u64; 4], b: &[u64; 4]) -> [u64; 4] {
++    let mut r = [0u64; 4];
++    let mut carry = 0u128;
++    for i in 0..4 {
++        let t = (a[i] as u128) + (b[i] as u128) + carry;
++        r[i] = t as u64;
++        carry = t >> 64;
++    }
++    r
++}
++
++fn lt(a: &[u64; 4], b: &[u64; 4]) -> bool {
++    for i in (0..4).rev() {
++        if a[i] != b[i] {
++            return a[i] < b[i];
++        }
++    }
++    false
++}
++
++#[jolt::provable(
++    max_input_size = 4096,
++    max_untrusted_advice_size = 8192,
++    stack_size = 65536,
++    max_trace_length = 4194304
++)]
++fn pol(witness: UntrustedAdvice<Vec<u8>>, public_input: Vec<u8>) -> [u8; 32] {
++    let w: &[u8] = &witness;
++    let p: &[u8] = &public_input;
++    assert!(w.len() == WITNESS_LEN && p.len() == PUBLIC_LEN);
++    let epoch_nonce = &p[0..32];
++    let slot = &p[32..40];
++    let t0 = &p[40..72];
++    let t1 = &p[72..104];
++    let reward_value = &p[104..112];
++
++    let mut o = 0usize;
++    let mut take = |n: usize| {
++        let s = &w[o..o + n];
++        o += n;
++        s
++    };
++    let nf_key = take(32);
++    let staking_sk = take(32);
++    let value = take(8);
++    let nonce = take(32);
++    let sel_cm = u64::from_le_bytes(take(8).try_into().unwrap());
++    let sel_set = u64::from_le_bytes(take(8).try_into().unwrap());
++    let sel_low = u64::from_le_bytes(take(8).try_into().unwrap());
++    let cm_aged_path = take(PATH);
++    let nf_root_aged = take(32);
++    let set_aged_path = take(PATH);
++    let low_nf = take(32);
++    let next_nf = take(32);
++    let low_leaf_path = take(PATH);
++    let cm_root_latest = take(32);
++    let set_latest_path = take(PATH);
++    let reward_pk = take(32);
++    let reward_rand = take(32);
++
++    // The note and its aged membership.
++    let pk = h(&[nf_key]);
++    let stake_pk = h(&[staking_sk]);
++    let cm = h(&[value, nonce, &pk, &stake_pk]);
++    let cm_root_aged = path_root(&cm, cm_aged_path, sel_cm);
++    let aged_leaf = h(&[&cm_root_aged, nf_root_aged]);
++    let eligible_aged = path_root(&aged_leaf, set_aged_path, sel_set);
++
++    // Lottery: ticket < v * (t0 + t1 * v) mod 2^256.
++    let ticket = h(&[epoch_nonce, slot, &cm, staking_sk]);
++    let v = u64::from_le_bytes(value.try_into().unwrap());
++    let threshold = mul_u64(&add(&u256(t0), &mul_u64(&u256(t1), v)), v);
++    let wins = lt(&u256(&ticket), &threshold);
++
++    // Nullifier and non-membership in the latest state.
++    let nf = h(&[&cm, nf_key]);
++    let low_leaf = h(&[low_nf, next_nf]);
++    let nf_root_latest = path_root(&low_leaf, low_leaf_path, sel_low);
++    let latest_leaf = h(&[cm_root_latest, &nf_root_latest]);
++    let eligible_latest = path_root(&latest_leaf, set_latest_path, sel_set);
++    let below = lt(&u256(low_nf), &u256(&nf));
++    let next = u256(next_nf);
++    let above = next == [0u64; 4] || lt(&u256(&nf), &next);
++
++    // Outputs.
++    let entropy = h(&[slot, &cm, staking_sk]);
++    let reward_nonce = h(&[slot, reward_rand]);
++    let reward_cm = h(&[reward_value, &reward_nonce, reward_pk, reward_pk]);
++
++    let flags = [wins as u8 | (below as u8) << 1 | (above as u8) << 2];
++    h(&[&eligible_aged, &eligible_latest, &entropy, &reward_cm, &flags])
++}
+diff --git a/examples/pol-sha2/guest/src/main.rs b/examples/pol-sha2/guest/src/main.rs
+new file mode 100644
+index 0000000..666335e
+--- /dev/null
++++ b/examples/pol-sha2/guest/src/main.rs
+@@ -0,0 +1,5 @@
++#![cfg_attr(feature = "guest", no_std)]
++#![no_main]
++
++#[allow(unused_imports)]
++use pol_sha2_guest::*;
+diff --git a/examples/recursion/Cargo.toml b/examples/recursion/Cargo.toml
+index e79a544..f5a1a24 100644
+--- a/examples/recursion/Cargo.toml
++++ b/examples/recursion/Cargo.toml
+@@ -32,6 +32,7 @@ jolt-riscv = { path = "../../crates/jolt-riscv" }
+ jolt-inlines-ntt = { workspace = true, features = ["host"], optional = true }
+ # Registers the Blake2b inline with the tracer for the guest transcripts.
+ jolt-inlines-blake2 = { workspace = true, features = ["host"] }
++jolt-inlines-blake3 = { workspace = true, features = ["host"] }
+ jolt-sdk = { workspace = true, features = ["host", "transcript-blake2b"] }
+ tracing-subscriber.workspace = true
+ tracing.workspace = true
+diff --git a/examples/recursion/src/main.rs b/examples/recursion/src/main.rs
+index 21ae941..ab9f5e4 100644
+--- a/examples/recursion/src/main.rs
++++ b/examples/recursion/src/main.rs
+@@ -10,6 +10,7 @@ use jolt_akita::{
+ };
+ use jolt_field::Ring;
+ use jolt_inlines_blake2::Blake2b;
++use jolt_inlines_blake3 as _;
+ #[cfg(feature = "ntt-inline")]
+ use jolt_inlines_ntt as _;
+ use jolt_poly::{CompressedPoly, UnivariatePoly};
+@@ -244,6 +245,8 @@ enum Commands {
+ enum GuestProgram {
+     Fibonacci,
+     Muldiv,
++    /// Logos Proof of Leadership cost model (`examples/pol-blake3`), all inputs public.
++    Pol,
+ }
+ 
+ #[derive(Clone, PartialEq, Eq)]
+@@ -259,6 +262,7 @@ impl GuestProgram {
+         match s.to_lowercase().as_str() {
+             "fibonacci" => Some(GuestProgram::Fibonacci),
+             "muldiv" => Some(GuestProgram::Muldiv),
++            "pol" => Some(GuestProgram::Pol),
+             _ => None,
+         }
+     }
+@@ -267,6 +271,7 @@ impl GuestProgram {
+         match self {
+             GuestProgram::Fibonacci => "fibonacci-guest",
+             GuestProgram::Muldiv => "muldiv-guest",
++            GuestProgram::Pol => "pol-blake3-guest",
+         }
+     }
+ 
+@@ -274,6 +279,7 @@ impl GuestProgram {
+         match self {
+             GuestProgram::Fibonacci => "fib",
+             GuestProgram::Muldiv => "muldiv",
++            GuestProgram::Pol => "pol_public",
+         }
+     }
+ 
+@@ -286,6 +292,26 @@ impl GuestProgram {
+                 GuestProgram::Muldiv => {
+                     postcard::to_stdvec(&(10u32 + index, 5u32, 2u32 + index)).unwrap()
+                 }
++                GuestProgram::Pol => {
++                    let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ u64::from(index);
++                    let mut bytes = |n: usize| -> Vec<u8> {
++                        (0..n)
++                            .map(|_| {
++                                state = state
++                                    .wrapping_mul(6_364_136_223_846_793_005)
++                                    .wrapping_add(1_442_695_040_888_963_407);
++                                (state >> 56) as u8
++                            })
++                            .collect()
++                    };
++                    let witness = bytes(5440);
++                    let public_input = bytes(112);
++                    [
++                        postcard::to_stdvec(&witness).unwrap(),
++                        postcard::to_stdvec(&public_input).unwrap(),
++                    ]
++                    .concat()
++                }
+             })
+             .collect()
+     }
+@@ -329,6 +355,13 @@ impl GuestProgram {
+                     3000000
+                 }
+             }
++            GuestProgram::Pol => {
++                if use_embed {
++                    1 << 29
++                } else {
++                    1 << 19
++                }
++            }
+         }
+     }
+ }
+@@ -482,6 +515,10 @@ fn collect_guest_proofs(
+         heap_size: 32768u64,
+         ..Default::default()
+     };
++    if guest == GuestProgram::Pol {
++        memory_config.max_input_size = 8192;
++        memory_config.stack_size = 65536;
++    }
+     let mut program = Program::new(guest.name());
+     #[cfg(feature = "field-inline")]
+     program.enable_field_inline();
