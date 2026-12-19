@@ -1,7 +1,7 @@
 //! Prover B's STARK layer (spec §12.6) end to end, with the direct
 //! low-degree test of `tests/common` standing in for the IOPP, on the four
-//! suites (GL³ on the Goldilocks suites, KB⁵ on the KoalaBear ones; GL⁵ and
-//! KB⁸ on the gate circuit).
+//! suites (GL³ on the Goldilocks suites, KB⁵ on the KoalaBear ones and KB⁶
+//! on kb-p2; GL⁵ and KB⁸ on the gate circuit).
 //!
 //! - `honest_proof_verifies`: the gate and hash smoke circuits, and in
 //!   release builds ZKTransfer, PoL and PoQ (three roles), with both
@@ -43,7 +43,7 @@ use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::{Circuit, CircuitBuilder};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::stark::{Hooks, Prepared, ProveError, VerifyError};
 use pq_prover_b::{Batching, ConfigError};
 
@@ -101,7 +101,7 @@ where
     }
 }
 
-/// The second extension of each field, on the gate circuit.
+/// Another extension of the field, on the gate circuit.
 fn honest_gate<S: AirSuite, EF: BExt<S::F>>()
 where
     S::F: TwoAdicField + Ord,
@@ -531,4 +531,5 @@ macro_rules! suite {
 suite!(gl_p2, GlP2, Gl3, Gl5, 0x6d79_0642_e32f_73c3, 57);
 suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x45e5_cc3b_6d37_9d21, 57);
 suite!(kb_p2, KbP2, Kb5, Kb8, 0x3205_f4b9_bd9d_9393, 24);
+suite!(kb_p2_kb6, KbP2, Kb6, Kb8, 0x2d0e_0c21_9cc7_2c5e, 24);
 suite!(kb_rpo, KbRpo, Kb5, Kb8, 0xf578_f7c0_e0b1_d51e, 24);

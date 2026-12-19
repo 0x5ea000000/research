@@ -3,9 +3,11 @@
 //! [`BPol`] and [`BPoq`].
 //!
 //! - `statements_prove_and_verify`: ZKTransfer, PoL and PoQ in its three
-//!   roles prove and verify on the six suites, both extensions of each
-//!   field (GL³ and GL⁵; KB⁵ and KB⁸); a changed byte input or output is
-//!   rejected. In debug builds only PoL, on the first extension.
+//!   roles prove and verify on the six suites, every extension of each
+//!   field (GL³ and GL⁵; KB⁵, KB⁶ and KB⁸), each proof of the size model's
+//!   length (`common::size`); a changed byte input or output is rejected.
+//!   In debug builds only PoL, on the six suites' first extension and on
+//!   kb-p2 KB⁶.
 //! - `poq_roles_hide_role`: proofs of the three PoQ roles have the same
 //!   fixed-length part, and their variable part (the multi-openings) is the
 //!   function of the opened leaf sets that §12.3 and §12.4 define,
@@ -14,13 +16,16 @@
 
 mod common;
 
-use common::{fri, params};
+use common::size::{assert_size_is_the_models, encoded_len, model_len};
+use common::{fri, params, sorted};
 use p3_field::TwoAdicField;
 use pq_air::AirSuite;
 use pq_circuit::mutations;
+use pq_circuit::statements::encoding::{
+    pol_public_values, poq_public_values, transfer_public_values,
+};
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
-use pq_prover_b::encode::elem_bytes;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, layers};
 use pq_prover_b::merkle::MultiOpening;
 use pq_prover_b::stark::BParams;
@@ -47,6 +52,13 @@ where
         let (proof, outputs) = t.prove(&public, &witness).expect("ZKTransfer proof");
         t.verify(&public, &outputs, &proof)
             .expect("ZKTransfer verifies");
+        assert_size_is_the_models(
+            &format!("{} k={} transfer", S::NAME, EF::DIMENSION),
+            t.prepared(),
+            &transfer_public_values::<S>(&public, &outputs).expect("encodable"),
+            &[&public.msg],
+            &proof,
+        );
         println!(
             "{} k={} transfer: {} bytes",
             S::NAME,
@@ -65,6 +77,13 @@ where
     let (_, public, witness) = mutations::pol::instance::<S>(1);
     let (proof, outputs) = pol.prove(&public, &witness).expect("PoL proof");
     pol.verify(&public, &outputs, &proof).expect("PoL verifies");
+    assert_size_is_the_models(
+        &format!("{} k={} pol", S::NAME, EF::DIMENSION),
+        pol.prepared(),
+        &pol_public_values::<S>(&public, &outputs).expect("encodable"),
+        &[&public.msg],
+        &proof,
+    );
     println!("{} k={} pol: {} bytes", S::NAME, EF::DIMENSION, proof.len());
     let mut changed = public.clone();
     changed.msg[31] ^= 1;
@@ -80,6 +99,13 @@ where
             let (proof, nullifier) = poq.prove(&public, &witness).expect("PoQ proof");
             poq.verify(&public, &nullifier, &proof)
                 .expect("PoQ verifies");
+            assert_size_is_the_models(
+                &format!("{} k={} poq-{name}", S::NAME, EF::DIMENSION),
+                poq.prepared(),
+                &poq_public_values::<S>(&public, &nullifier).expect("encodable"),
+                &[&public.k_part_one, &public.k_part_two],
+                &proof,
+            );
             println!(
                 "{} k={} poq-{name}: {} bytes",
                 S::NAME,
@@ -93,94 +119,8 @@ where
     }
 }
 
-/// Both extensions of the field, every statement (release); PoL on the
-/// first extension (debug).
-fn statements<S: AirSuite, EF1: BExt<S::F>, EF2: BExt<S::F>>()
-where
-    S::F: TwoAdicField + Ord,
-{
-    let release = !cfg!(debug_assertions);
-    prove_all::<S, EF1>(release);
-    if release {
-        prove_all::<S, EF2>(true);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Role hiding.
-
-/// The bytes of a LEB128 length.
-fn leb_len(mut n: usize) -> usize {
-    let mut bytes = 1;
-    while n >= 0x80 {
-        n >>= 7;
-        bytes += 1;
-    }
-    bytes
-}
-
-/// The encoded length of a multi-opening (§12.4).
-fn encoded_len<S: Suite>(o: &MultiOpening<S>) -> usize {
-    let eb = elem_bytes::<S::F>();
-    let contents: usize = o
-        .rows
-        .iter()
-        .zip(o.salts.iter().map(Vec::len).chain(core::iter::repeat(0)))
-        .map(|(r, s)| r.len() + s)
-        .sum();
-    leb_len(o.rows.len())
-        + contents * eb
-        + leb_len(o.siblings.len())
-        + o.siblings.len() * S::DIGEST_LEN * eb
-}
-
-/// The §12.3 sibling count of the sorted, deduplicated leaf set `leaves` in
-/// a tree of `2^log_leaves` leaves below a cap of height `cap`.
-fn siblings(leaves: &[usize], log_leaves: usize, cap: usize) -> usize {
-    let mut path = leaves.to_vec();
-    let mut count = 0;
-    for _ in 0..log_leaves - cap.min(log_leaves) {
-        let mut next = Vec::new();
-        let mut k = 0;
-        while k < path.len() {
-            let i = path[k];
-            if i.is_multiple_of(2) && path.get(k + 1) == Some(&(i + 1)) {
-                k += 2;
-            } else {
-                count += 1;
-                k += 1;
-            }
-            next.push(i >> 1);
-        }
-        next.dedup();
-        path = next;
-    }
-    count
-}
-
-/// The encoded length of an opening of `leaves` (sorted, deduplicated) in a
-/// tree of `2^log_leaves` leaves of `leaf_len` elements plus `salt` salt
-/// elements, below a cap of height `cap`.
-fn model_len<S: Suite>(
-    leaves: &[usize],
-    log_leaves: usize,
-    leaf_len: usize,
-    salt: usize,
-    cap: usize,
-) -> usize {
-    let eb = elem_bytes::<S::F>();
-    let sib = siblings(leaves, log_leaves, cap);
-    leb_len(leaves.len())
-        + leaves.len() * (leaf_len + salt) * eb
-        + leb_len(sib)
-        + sib * S::DIGEST_LEN * eb
-}
-
-fn sorted(mut v: Vec<usize>) -> Vec<usize> {
-    v.sort_unstable();
-    v.dedup();
-    v
-}
 
 fn roles_hide_role<S: AirSuite, EF: BExt<S::F>>()
 where
@@ -206,9 +146,7 @@ where
         for role in mutations::poq::ROLES {
             let (public, witness) = mutations::poq::instance::<S>(1, role);
             let (proof, nullifier) = poq.prove(&public, &witness).expect("PoQ proof");
-            let publics =
-                pq_circuit::statements::encoding::poq_public_values::<S>(&public, &nullifier)
-                    .expect("encodable");
+            let publics = poq_public_values::<S>(&public, &nullifier).expect("encodable");
             let bytes = [&public.k_part_one[..], &public.k_part_two[..]];
             let (result, log) = prepared.verify_logged(&publics, &bytes, &proof);
             result.expect("verifies");
@@ -285,14 +223,20 @@ where
     }
 }
 
+/// The tests of a suite on an extension `$ef`. Every statement is proven on
+/// `$ef` and on each `$ef2` (release); PoL on `$ef` (debug).
 macro_rules! suite {
-    ($m:ident, $s:ty, $ef:ty, $ef2:ty) => {
+    ($m:ident, $s:ty, $ef:ty, [$($ef2:ty),*]) => {
         mod $m {
             use super::*;
 
             #[test]
             fn statements_prove_and_verify() {
-                statements::<$s, $ef, $ef2>();
+                let release = !cfg!(debug_assertions);
+                prove_all::<$s, $ef>(release);
+                if release {
+                    $(prove_all::<$s, $ef2>(true);)*
+                }
             }
 
             #[test]
@@ -303,9 +247,10 @@ macro_rules! suite {
     };
 }
 
-suite!(gl_p2, GlP2, Gl3, Gl5);
-suite!(gl_rpo, GlRpo, Gl3, Gl5);
-suite!(kb_p2, KbP2, Kb5, Kb8);
-suite!(kb_rpo, KbRpo, Kb5, Kb8);
-suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5);
-suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8);
+suite!(gl_p2, GlP2, Gl3, [Gl5]);
+suite!(gl_rpo, GlRpo, Gl3, [Gl5]);
+suite!(kb_p2, KbP2, Kb5, [Kb8]);
+suite!(kb_p2_kb6, KbP2, Kb6, []);
+suite!(kb_rpo, KbRpo, Kb5, [Kb8, Kb6]);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, [Gl5]);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, [Kb8, Kb6]);

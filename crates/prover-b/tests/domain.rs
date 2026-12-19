@@ -13,7 +13,7 @@ use p3_field::{ExtensionField, Field, TwoAdicField};
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
 use pq_prover_b::Coset;
-use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb6, Kb8};
 use rand::distr::{Distribution, StandardUniform};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -77,6 +77,7 @@ fn vanishing_is_zero_exactly_on_coset() {
     vanishing::<Goldilocks, Gl5>(2);
     vanishing::<KoalaBear, Kb5>(3);
     vanishing::<KoalaBear, Kb8>(4);
+    vanishing::<KoalaBear, Kb6>(9);
 }
 
 /// The Lagrange polynomial of `points[j]` over `points`, at `x`.
@@ -120,4 +121,5 @@ fn selectors_match_lagrange() {
     selectors::<Goldilocks, Gl5>(6);
     selectors::<KoalaBear, Kb5>(7);
     selectors::<KoalaBear, Kb8>(8);
+    selectors::<KoalaBear, Kb6>(10);
 }

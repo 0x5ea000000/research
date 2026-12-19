@@ -37,6 +37,9 @@
 //!   and the path circuit's sweep only.
 //! - `inventory_verdicts_agree_full_sweep` (ignored, release): the same
 //!   with every sweep cell.
+//! - `b_inventory_verdicts_agree_on_kb6`: B's three candidates over KB⁶,
+//!   which is prover B's alone, on the kb-p2 inventory, with the verdicts of
+//!   `inventory_verdicts_agree`.
 //! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
 //!   (`gl-rpo-p2`, `kb-rpo-p2`) given to the same prover's verifier under
 //!   its RPO parent (`gl-rpo`, `kb-rpo`), and the other way round, is
@@ -68,7 +71,7 @@ use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::statements::{ZkPol, ZkPoq, ZkTransfer};
 use pq_prover::{StatementId, ZkParams};
 use pq_prover_a2::{A2Key, A2Params, GlA2Config, KbA2Config, VerifyError};
-use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::field::{BExt, Gl3, Kb5, Kb6};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, Stir, StirParams};
@@ -329,6 +332,47 @@ where
     prepared.verify(&case.publics, &[], &proof).is_ok()
 }
 
+/// B's three candidates on one circuit: B-FRI, B-STIR and B-WHIR.
+type BAll<S, EF> = (
+    Prepared<S, EF, Fri>,
+    Prepared<S, EF, Stir>,
+    Prepared<S, EF, Whir>,
+);
+
+/// [`BAll`] on `circuit`, under [`b_params`] and the STIR and WHIR
+/// parameters that follow the circuit's degree; `at` names it.
+fn b_prepare<S: AirSuite, EF: BExt<S::F>>(circuit: &SharedCircuit<S>, at: &str) -> BAll<S, EF>
+where
+    S::F: TwoAdicField + Ord,
+{
+    let (b, fri) = b_params::<S>();
+    let by_fri = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), fri)
+        .unwrap_or_else(|e| panic!("{at}: B-FRI configuration: {e}"));
+    let p = stir_like(&by_fri, &b);
+    let by_stir = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), p)
+        .unwrap_or_else(|e| panic!("{at}: B-STIR configuration: {e}"));
+    let p = whir_like(&by_fri, &b);
+    let by_whir = Prepared::new_shared(CROSS, Arc::clone(circuit), b, p)
+        .unwrap_or_else(|e| panic!("{at}: B-WHIR configuration: {e}"));
+    (by_fri, by_stir, by_whir)
+}
+
+/// The verdicts of B's three candidates on `case`, in [`BAll`]'s order.
+fn b_verdicts<S: AirSuite, EF: BExt<S::F>>(
+    (by_fri, by_stir, by_whir): &BAll<S, EF>,
+    case: &Case<S>,
+    what: &str,
+) -> [bool; 3]
+where
+    S::F: TwoAdicField + Ord,
+{
+    [
+        b_accepts(by_fri, case, &format!("{what} (FRI)")),
+        b_accepts(by_stir, case, &format!("{what} (STIR)")),
+        b_accepts(by_whir, case, &format!("{what} (WHIR)")),
+    ]
+}
+
 /// A's trace path on `case`: Plonky3's proof of the trace under the Keccak
 /// test configuration, unchecked, then A's verifier. `Err` if A's setup or
 /// prover panicked (counted, and the test fails on any); an error A's
@@ -386,17 +430,21 @@ fn sampled(i: usize) -> bool {
     z.is_multiple_of(SWEEP_RATE)
 }
 
+/// The parts of the inventory that debug builds run.
+fn in_debug(name: &str) -> bool {
+    matches!(name, "link" | "hold" | "byte-range" | "sweep/path")
+}
+
 fn inventory_agree<S: A2Suite + TestConfigSuite, EF: BExt<S::F>>(sweep_mode: Sweep)
 where
     S::F: TwoAdicField + Ord,
     S::TestConfig: pq_circuit::CircuitConfig<S>,
 {
     let release = !cfg!(debug_assertions);
-    let (b, fri) = b_params::<S>();
     let mut total = 0;
     let mut accepted = 0;
     for m in inventory::<S>() {
-        if !release && !matches!(m.name, "link" | "hold" | "byte-range" | "sweep/path") {
+        if !release && !in_debug(m.name) {
             continue;
         }
         let t = Instant::now();
@@ -404,31 +452,16 @@ where
         let cases = (m.cases)();
         let every = !sweep || sweep_mode == Sweep::Full || m.name == "sweep/path";
         // One prepared statement per distinct circuit and candidate.
-        type All<S, EF> = (
-            <S as A2Suite>::A2,
-            Prepared<S, EF, Fri>,
-            Prepared<S, EF, Stir>,
-            Prepared<S, EF, Whir>,
-        );
-        let mut prepared: HashMap<usize, All<S, EF>> = HashMap::new();
+        let mut prepared: HashMap<usize, (S::A2, BAll<S, EF>)> = HashMap::new();
         for case in &cases {
             let key = Arc::as_ptr(case.circuit_ref()) as *const () as usize;
             prepared.entry(key).or_insert_with(|| {
                 let circuit = case.circuit_ref();
                 let by_a2 = S::a2(CROSS, Arc::clone(circuit), a2_params::<S>(8, 0));
-                let by_fri = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), fri)
-                    .unwrap_or_else(|e| panic!("{} {}: B-FRI configuration: {e}", S::NAME, m.name));
-                let p = stir_like(&by_fri, &b);
-                let by_stir = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), p)
-                    .unwrap_or_else(|e| {
-                        panic!("{} {}: B-STIR configuration: {e}", S::NAME, m.name)
-                    });
-                let p = whir_like(&by_fri, &b);
-                let by_whir = Prepared::new_shared(CROSS, Arc::clone(circuit), b.clone(), p)
-                    .unwrap_or_else(|e| {
-                        panic!("{} {}: B-WHIR configuration: {e}", S::NAME, m.name)
-                    });
-                (by_a2, by_fri, by_stir, by_whir)
+                (
+                    by_a2,
+                    b_prepare(circuit, &format!("{} {}", S::NAME, m.name)),
+                )
             });
         }
         let verdicts: Vec<Verdicts> = cases
@@ -451,13 +484,9 @@ where
                     check: r.is_ok(),
                     a_trace: (release && (!sweep || r.is_ok())).then(|| a_trace_accepts(case)),
                     others: proven.then(|| {
-                        let (by_a2, by_fri, by_stir, by_whir) = &prepared[&key];
-                        [
-                            S::a2_accepts(by_a2, case, &what),
-                            b_accepts(by_fri, case, &format!("{what} (FRI)")),
-                            b_accepts(by_stir, case, &format!("{what} (STIR)")),
-                            b_accepts(by_whir, case, &format!("{what} (WHIR)")),
-                        ]
+                        let (by_a2, by_b) = &prepared[&key];
+                        let [fri, stir, whir] = b_verdicts(by_b, case, &what);
+                        [S::a2_accepts(by_a2, case, &what), fri, stir, whir]
                     }),
                 }
             })
@@ -527,6 +556,61 @@ where
     );
     // Rejections, and in release builds honest controls accepted (debug
     // runs only the path and range circuits' cases, all rejected).
+    assert!(total > accepted && (accepted > 0 || !release));
+}
+
+/// B's three candidates over KB⁶, which provers A and A2 do not take, on the
+/// kb-p2 inventory that `kb_p2::inventory_verdicts_agree` runs over KB⁵: the
+/// same cases, the same sampled sweep cells, and each verdict the circuit's
+/// own check, which is also every verdict asked of KB⁵ there.
+#[test]
+fn b_inventory_verdicts_agree_on_kb6() {
+    type S = KbP2;
+    let release = !cfg!(debug_assertions);
+    let (mut total, mut accepted) = (0, 0);
+    for m in inventory::<S>() {
+        if !release && !in_debug(m.name) {
+            continue;
+        }
+        let t = Instant::now();
+        let cases = (m.cases)();
+        let every = !m.name.starts_with("sweep/") || m.name == "sweep/path";
+        let mut prepared: HashMap<usize, BAll<S, Kb6>> = HashMap::new();
+        for case in &cases {
+            let key = Arc::as_ptr(case.circuit_ref()) as *const () as usize;
+            prepared
+                .entry(key)
+                .or_insert_with(|| b_prepare(case.circuit_ref(), &format!("KB⁶ {}", m.name)));
+        }
+        let proven: Vec<bool> = cases
+            .par_iter()
+            .enumerate()
+            .filter_map(|(i, case)| {
+                let check = case.circuit().check(&case.trace(), &case.publics).is_ok();
+                (every || check || sampled(i)).then(|| {
+                    let key = Arc::as_ptr(case.circuit_ref()) as *const () as usize;
+                    let what = format!("{} KB⁶ {} {}", S::NAME, m.name, case.label);
+                    let verdicts = b_verdicts(&prepared[&key], case, &what);
+                    assert_eq!(
+                        verdicts, [check; 3],
+                        "{what}: B-FRI's, B-STIR's and B-WHIR's verdicts, the circuit's check"
+                    );
+                    check
+                })
+            })
+            .collect();
+        total += proven.len();
+        accepted += proven.iter().filter(|&&ok| ok).count();
+        println!(
+            "{} KB⁶ {}: {} cases, {} proven by each B candidate, {:.1} s",
+            S::NAME,
+            m.name,
+            cases.len(),
+            proven.len(),
+            t.elapsed().as_secs_f64()
+        );
+    }
+    println!("{} KB⁶: {total} cases proven, {accepted} accepted", S::NAME);
     assert!(total > accepted && (accepted > 0 || !release));
 }
 

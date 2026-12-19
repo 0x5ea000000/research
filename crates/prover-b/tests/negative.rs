@@ -30,6 +30,11 @@
 //! a proof of one candidate given to another's verifier, the same statement
 //! and `BParams`, is rejected, for every pair.
 //!
+//! `fri_proofs_do_not_cross_extensions` and its STIR and WHIR twins: on the
+//! KoalaBear suites (kb-p2 only in debug builds), a proof over KB⁵, KB⁶ or
+//! KB⁸ given to the verifier of another of the three, the same statement and
+//! parameters, is rejected.
+//!
 //! Release builds run every statement (ZKTransfer, PoL, PoQ in its three
 //! roles); debug builds the gate circuit under a `msg`-like and the hash
 //! circuit under a `k_part`-like statement ID. Prover A's proofs given to B
@@ -45,11 +50,12 @@ use common::{
     Instance, fri, gate, hash, log_degree_of, params, statements, stir_fit_first, whir_fit,
 };
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
+use p3_koala_bear::KoalaBear;
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::{ProofRng, StatementId};
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{Stir, StirParams};
 use pq_prover_b::iopp::whir::{Whir, WhirParams};
@@ -514,8 +520,8 @@ fn relabelled_rejects<S, EF, I, const C: usize>(
     );
 }
 
-/// N6 for the candidate `I` on `S` with the extension `EF` (and `EF2`, the
-/// field's other one), `S2` the other suite of the field.
+/// N6 for the candidate `I` on `S` with the extension `EF` (and `EF2`,
+/// another of the field), `S2` the other suite of the field.
 fn n6<S, EF, EF2, S2, I>()
 where
     S: AirSuite,
@@ -748,6 +754,64 @@ where
     }
 }
 
+/// Proofs of `I` over KB⁵, KB⁶ and KB⁸, the same statement and configuration
+/// but for the extension: each verifies over its own and is rejected by the
+/// verifiers of the two others.
+fn extensions_do_not_cross<S, I>()
+where
+    S: AirSuite<F = KoalaBear>,
+    I: Tested<S, Kb6>
+        + Tested<S, Kb5, Params = <I as Iopp<S, Kb6>>::Params>
+        + Tested<S, Kb8, Params = <I as Iopp<S, Kb6>>::Params>,
+{
+    for inst in instances::<S>() {
+        let name = format!("{} {} {}", <I as Tested<S, Kb6>>::NAME, S::NAME, inst.name);
+        let (b, p) = <I as Tested<S, Kb6>>::config(log_degree_of(&(inst.circuit)()));
+        let (publics, bytes) = (&inst.publics, inst.byte_inputs());
+        type Verify<'a> = Box<dyn Fn(&[u8]) -> Result<(), VerifyError> + 'a>;
+        let mut provers: Vec<(&str, Vec<u8>, Verify<'_>)> = Vec::new();
+        macro_rules! over {
+            ($label:literal, $ef:ty) => {{
+                let prepared =
+                    Prepared::<S, $ef, I>::new(inst.id, (inst.circuit)(), b.clone(), p.clone())
+                        .unwrap_or_else(|e| panic!("{name}: {} configuration: {e}", $label));
+                let proof = prepared
+                    .prove(publics, &inst.witness, &bytes)
+                    .unwrap_or_else(|e| panic!("{name}: {} proves: {e}", $label));
+                let bytes = &bytes;
+                let verify = move |proof: &[u8]| prepared.verify(publics, bytes, proof);
+                provers.push(($label, proof, Box::new(verify)));
+            }};
+        }
+        over!("KB⁵", Kb5);
+        over!("KB⁶", Kb6);
+        over!("KB⁸", Kb8);
+        for (from, proof, verify) in &provers {
+            verify(proof).unwrap_or_else(|e| panic!("{name}: {from} verifies: {e}"));
+            for (to, _, verify) in provers.iter().filter(|(to, ..)| to != from) {
+                rejected(&format!("{name}: a {from} proof to {to}"), || verify(proof));
+            }
+        }
+    }
+}
+
+macro_rules! extensions {
+    ($name:ident, $i:ty) => {
+        #[test]
+        fn $name() {
+            extensions_do_not_cross::<KbP2, $i>();
+            if !cfg!(debug_assertions) {
+                extensions_do_not_cross::<KbRpo, $i>();
+                extensions_do_not_cross::<KbRpoP2, $i>();
+            }
+        }
+    };
+}
+
+extensions!(fri_proofs_do_not_cross_extensions, Fri);
+extensions!(stir_proofs_do_not_cross_extensions, Stir);
+extensions!(whir_proofs_do_not_cross_extensions, Whir);
+
 macro_rules! suite {
     ($module:ident, $s:ty, $ef:ty, $ef2:ty, $s2:ty) => {
         mod $module {
@@ -784,6 +848,7 @@ macro_rules! suite {
 suite!(gl_p2, GlP2, Gl3, Gl5, GlRpo);
 suite!(gl_rpo, GlRpo, Gl3, Gl5, GlP2);
 suite!(kb_p2, KbP2, Kb5, Kb8, KbRpo);
+suite!(kb_p2_kb6, KbP2, Kb6, Kb5, KbRpo);
 suite!(kb_rpo, KbRpo, Kb5, Kb8, KbP2);
 // The other suite of the field: the RPO parent, the same statements.
 suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5, GlRpo);

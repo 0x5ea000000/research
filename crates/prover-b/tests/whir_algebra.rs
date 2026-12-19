@@ -17,7 +17,7 @@
 use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
-use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::field::{BExt, Gl3, Kb5, Kb6};
 use pq_prover_b::iopp::fold::fold_coset_with;
 use pq_prover_b::iopp::stir::ood;
 use pq_prover_b::iopp::whir::sumcheck::{
@@ -78,6 +78,7 @@ fn pow_point_matches<F: PrimeField64, EF: BExt<F>>() {
 fn pow_point_matches_univariate() {
     pow_point_matches::<Goldilocks, Gl3>();
     pow_point_matches::<KoalaBear, Kb5>();
+    pow_point_matches::<KoalaBear, Kb6>();
 }
 
 /// A weight of `m` variables with `n` random terms.
@@ -138,6 +139,7 @@ fn round_poly_sums<F: PrimeField64, EF: BExt<F>>() {
 fn round_poly_sums_to_the_claim() {
     round_poly_sums::<Goldilocks, Gl3>();
     round_poly_sums::<KoalaBear, Kb5>();
+    round_poly_sums::<KoalaBear, Kb6>();
 }
 
 /// The word of `coeffs` on `shift·⟨ω⟩` of `2^log_n` points, stored order.
@@ -203,6 +205,7 @@ fn fold_matches<F: TwoAdicField + Ord + PrimeField64, EF: BExt<F>>() {
 fn fold_coeffs_matches_fold_coset() {
     fold_matches::<Goldilocks, Gl3>();
     fold_matches::<KoalaBear, Kb5>();
+    fold_matches::<KoalaBear, Kb6>();
 }
 
 fn weight_matches<F: PrimeField64, EF: BExt<F>>() {
@@ -249,6 +252,7 @@ fn weight_matches<F: PrimeField64, EF: BExt<F>>() {
 fn weight_eval_matches_naive() {
     weight_matches::<Goldilocks, Gl3>();
     weight_matches::<KoalaBear, Kb5>();
+    weight_matches::<KoalaBear, Kb6>();
 }
 
 #[test]

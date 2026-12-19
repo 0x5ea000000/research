@@ -62,6 +62,7 @@ pq-prover-b = { path = ".", features = ["test-config", "log"] }
 pq-circuit = { workspace = true, features = ["test-config"] }
 rand = { workspace = true, features = ["std_rng"] }
 rayon.workspace = true
-# The calculator's tuned configurations, which `tests/whir_stark.rs` proves
-# (B's code never depends on it).
+# The calculator's tuned configurations, which `tests/whir_stark.rs` proves,
+# and its size model, which the statements' proofs match
+# (`tests/common/size.rs`); B's code never depends on it.
 pq-security.workspace = true
