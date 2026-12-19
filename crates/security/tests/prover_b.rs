@@ -35,7 +35,7 @@ use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, CircuitBuilder, Wire};
 use pq_primitives::{Dst, GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::StatementId;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule, layers};
 use pq_prover_b::stark::{BParams, PowSites};
 use pq_prover_b::statements::BPol;
@@ -644,7 +644,7 @@ fn b_refusals_agree_with_prover() {
     refusals::<GlRpo, Gl5>();
     refusals::<KbP2, Kb5>();
     refusals::<KbRpo, Kb8>();
-    // Prover B takes GL³, GL⁵, KB⁵ and KB⁸ only.
+    // Prover B takes GL³, GL⁵, KB⁵, KB⁶ and KB⁸ only.
     let inst = Instance::from_shape(&shape_of::<GlP2, Gl3>(GATE, gate_circuit::<GlP2>()));
     let b = params::<GlP2>(Batching::Powers, 1, 4);
     for ext in [Extension::GL2, Extension::KB4] {
@@ -840,6 +840,8 @@ where
 fn tune_fri_confirms() {
     tunes::<GlP2, Gl3>();
     tunes::<KbP2, Kb5>();
+    tunes::<KbP2, Kb6>();
+    tunes::<KbRpo, Kb6>();
 }
 
 // ---------------------------------------------------------------------------

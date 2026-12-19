@@ -102,8 +102,8 @@ pub enum Error {
         /// Its order.
         order: u64,
     },
-    /// An extension Plonky3 does not provide at the pinned revision for this
-    /// field.
+    /// An extension this workspace does not provide for this field (Plonky3's
+    /// at the pinned revision, and KB⁶ of `pq-field`).
     UnknownExtension {
         /// The base field.
         field: BaseField,
@@ -187,7 +187,10 @@ impl BaseField {
 
 /// The challenge field: an extension of degree `degree` of `field`, one of
 /// those Plonky3 provides at the pinned revision (GL², GL³, GL⁵, KB⁴, KB⁵,
-/// KB⁸). GL² and KB⁴ exist only to fail (security review §4.2).
+/// KB⁸) or KB⁶, which `pq-field` provides. GL² and KB⁴ exist only to fail
+/// (security review §4.2). KB⁶ is prover B's alone (spec §12.2): [`assess`]
+/// is arithmetic over any extension it knows, as for GL² and KB⁴, while A2's
+/// calculator refuses it ([`prover_a2::Refusal::Extension`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Extension {
     /// The base field.
@@ -207,6 +210,8 @@ impl Extension {
     pub const KB4: Self = Self::known(BaseField::KoalaBear, 4);
     /// KoalaBear⁵ (trinomial).
     pub const KB5: Self = Self::known(BaseField::KoalaBear, 5);
+    /// KoalaBear⁶ (`X⁶ + X³ + 1`), prover B's alone.
+    pub const KB6: Self = Self::known(BaseField::KoalaBear, 6);
     /// KoalaBear⁸.
     pub const KB8: Self = Self::known(BaseField::KoalaBear, 8);
 
@@ -214,10 +219,11 @@ impl Extension {
         Self { field, degree }
     }
 
-    /// The degree-`degree` extension of `field`, if Plonky3 provides it.
+    /// The degree-`degree` extension of `field`, if this workspace provides
+    /// it (Plonky3's, and KB⁶ of `pq-field`).
     pub const fn new(field: BaseField, degree: usize) -> Result<Self, Error> {
         match (field, degree) {
-            (BaseField::Goldilocks, 2 | 3 | 5) | (BaseField::KoalaBear, 4 | 5 | 8) => {
+            (BaseField::Goldilocks, 2 | 3 | 5) | (BaseField::KoalaBear, 4 | 5 | 6 | 8) => {
                 Ok(Self { field, degree })
             }
             _ => Err(Error::UnknownExtension { field, degree }),

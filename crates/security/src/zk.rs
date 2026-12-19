@@ -219,7 +219,8 @@ pub fn terms(
     let salt = salt_check(ext.field, zk.salt_elems, log2_leaves);
     let alpha_subfield = (ext.degree - ext.largest_proper_subfield()) as f64 * lp;
     let lt = instance.log_trace as f64;
-    // `log2 |EF|` floored, as every term (`Extension::modulus_bits`).
+    // `log2 |EF|` floored (`Extension::modulus_bits`, as the soundness
+    // terms); the LogUp term below is on the exact size.
     let zeta_domain =
         ext.modulus_bits() as f64 - (1.0 + lt.exp2() + (lt + fri.log_blowup as f64).exp2()).log2();
     // Plonky3's budget: mask height h (the trace before the ZK doubling) at

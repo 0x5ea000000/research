@@ -2772,6 +2772,33 @@ element count, then its elements), with two changes:
   protocol string precedes B's list only, and their lengths differ as well (13 in A,
   `13 + n_iopp` in B, 16 for FRI and at least 18 for STIR and for WHIR).
 
+*The challenge field.* Item 3 binds the extension by its degree `k` alone, so this table
+fixes, for each permitted `k`, the field `EF` that a prover and a verifier of such a
+proof build: the base field, the minimal polynomial of `X` over it, and the basis in
+which every `EF` element of a committed row and of an opening is read and in which the
+randomizer's `k` base columns are combined (§12.3, §12.6).
+
+| Base field | `k` | `EF` | Minimal polynomial of `X` | Basis, in order |
+|---|---|---|---|---|
+| Goldilocks | 3 | GL³ | `X³ − X − 1` | `1, X, X²` |
+| Goldilocks | 5 | GL⁵ | `X⁵ − 3` | `1, X, X², X³, X⁴` |
+| KoalaBear | 5 | KB⁵ | `X⁵ + X² − 1` | `1, X, X², X³, X⁴` |
+| KoalaBear | 6 | KB⁶ | `X⁶ + X³ + 1` | `1, X, …, X⁵` |
+| KoalaBear | 8 | KB⁸ | `X⁸ − 3` | `1, X, …, X⁷` |
+
+Every basis is the power basis `1, X, …, X^{k−1}` in that order, which is Plonky3's
+`BasedVectorSpace` order at the pinned revision; the polynomials are its own for GL³,
+GL⁵, KB⁵ and KB⁸. No other `k`, and no other polynomial of a permitted `k`, is a
+challenge field of B: a configuration naming one is refused at configuration time,
+before any commitment.
+
+Provers A and A2 do not take KB⁶: their challenge extensions are GL³, GL⁵, KB⁵ and KB⁸
+(A2: §13.6, *Refusals*), so a KB⁶ configuration is refused there as GL² and KB⁴ are.
+KB⁶'s multiplicative group has a larger power-of-two subgroup than KoalaBear's (`2^25`
+against `2^24`), which changes no limit of §12.6: `H`, `H′`, the LDE coset `K` and the
+prover's quotient domain all lie in the base field `F`, so the two-adicity that bounds
+them is `F`'s whatever the extension.
+
 Items 4 and 5 are O6's: B's circuit digest is A's for the same statement and suite (the
 same AIR), and the verifier rejects a byte input of another length before absorbing
 anything. As in A, the prover and the verifier build the binding from the statement ID,

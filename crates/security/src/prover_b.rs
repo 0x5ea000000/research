@@ -11,7 +11,7 @@
 //! and their degree `D`, the columns, the LogUp argument.
 //! [`Instance::dims`] derives the rest for a configuration as the prover's
 //! `configure` does (spec §12.6), and refuses what the prover refuses, in
-//! the prover's order: the extension (GL³, GL⁵, KB⁵, KB⁸), the blowup, the
+//! the prover's order: the extension (GL³, GL⁵, KB⁵, KB⁶, KB⁸), the blowup, the
 //! queries, the salts, the proof-of-work cap, the domains, FRI's own checks
 //! (it calls [`pq_prover_b::iopp::fri::check`]), and, once the budget and the
 //! salt rule pass, the quotient domain, LogUp's multiplicities and the
@@ -336,10 +336,10 @@ impl Instance {
         let field = ext.field;
         if !matches!(
             (field, ext.degree),
-            (BaseField::Goldilocks, 3 | 5) | (BaseField::KoalaBear, 5 | 8)
+            (BaseField::Goldilocks, 3 | 5) | (BaseField::KoalaBear, 5 | 6 | 8)
         ) {
             return fail(format!(
-                "prover B takes GL³, GL⁵, KB⁵ and KB⁸, not {field:?} of degree {}",
+                "prover B takes GL³, GL⁵, KB⁵, KB⁶ and KB⁸, not {field:?} of degree {}",
                 ext.degree
             ));
         }
@@ -614,7 +614,8 @@ pub(crate) fn zk_of(instance: &Instance, dims: &Dims, params: &BParams, ext: Ext
     let salt = salt_check(ext.field, params.salt_elems, log2_leaves);
     let t = (dims.log_degree as f64).exp2();
     let lde = (dims.log_lde as f64).exp2();
-    // ζ ∈ H′ ∪ K, on the floored log2 |EF| as every term.
+    // ζ ∈ H′ ∪ K, on the floored log2 |EF| (`Extension::modulus_bits`, as the
+    // soundness terms); the LogUp term below is on the exact size.
     let zeta_domain = ext.modulus_bits() as f64 - (t + lde).log2();
     let logup_zero_denominator = instance.logup.map_or(f64::INFINITY, |l| {
         let weight = (l.count_weight as f64).max(l.interactions as f64);

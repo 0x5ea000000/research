@@ -52,8 +52,8 @@
 //! p3_lookup as l;`) and glob imports from a guarded crate (`use
 //! pq_circuit::*;`) are refused, since they would hide the names checked.
 //! [`scanner_catches_back_doors`] and the tests after it pin each of these
-//! forms. [`bext_sealed_to_the_four_extensions`] checks that `BExt` is
-//! sealed and implemented for GL³, GL⁵, KB⁵ and KB⁸ only.
+//! forms. [`bext_sealed_to_the_five_extensions`] checks that `BExt` is
+//! sealed and implemented for GL³, GL⁵, KB⁵, KB⁶ and KB⁸ only.
 //!
 //! Limits (what the scan cannot see):
 //!
@@ -1400,11 +1400,11 @@ fn p3_matrix_and_p3_air_items_allowlisted() {
 }
 
 /// `BExt` is sealed: its private supertrait `sealed::Sealed` and `BExt`
-/// itself are implemented exactly for GL³, GL⁵, KB⁵ and KB⁸, in
+/// itself are implemented exactly for GL³, GL⁵, KB⁵, KB⁶ and KB⁸, in
 /// `field.rs`, and nowhere else in `src/` (outside this crate the sealed
 /// supertrait cannot be named, so no other crate can implement `BExt`).
 #[test]
-fn bext_sealed_to_the_four_extensions() {
+fn bext_sealed_to_the_five_extensions() {
     let src = crate_dir().join("src");
     let mut paths = Vec::new();
     rust_files(&src, &mut paths);
@@ -1425,14 +1425,14 @@ fn bext_sealed_to_the_four_extensions() {
             }
         }
     }
-    let four: Vec<(String, String)> = ["Gl3", "Gl5", "Kb5", "Kb8"]
+    let five: Vec<(String, String)> = ["Gl3", "Gl5", "Kb5", "Kb6", "Kb8"]
         .iter()
         .map(|t| ("field.rs".to_owned(), (*t).to_owned()))
         .collect();
     bext.sort();
     sealed.sort();
-    assert_eq!(bext, four, "impls of BExt");
-    assert_eq!(sealed, four, "impls of the sealed supertrait");
+    assert_eq!(bext, five, "impls of BExt");
+    assert_eq!(sealed, five, "impls of the sealed supertrait");
     // The supertrait is private and bounds BExt.
     let field = tokenize(&fs::read_to_string(src.join("field.rs")).expect("field.rs"));
     let sealed_mod = field

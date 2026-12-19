@@ -38,5 +38,8 @@ p3-goldilocks.workspace = true
 p3-koala-bear.workspace = true
 p3-matrix.workspace = true
 postcard.workspace = true
+# KB⁶, prover B's own extension: a `compile_fail` doctest of `ZkConfig::new`
+# shows that prover A does not take it.
+pq-field.workspace = true
 rand = { workspace = true, features = ["std_rng"] }
 rayon.workspace = true

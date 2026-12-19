@@ -300,10 +300,10 @@ where
     /// At compile time, if `W`, `D` are not the suite's width and digest
     /// length, `SALT` not its salt length, or `EF` not a permitted extension
     /// ([`pq_air::config::permitted_extension`]: GL³ or GL⁵ on Goldilocks,
-    /// KB⁵ or KB⁸ on KoalaBear; never GL² or KB⁴). When called, if `params`
-    /// has a zero blowup, query count or folding arity (Plonky3's verifier
-    /// accepts no proof of it), fewer random codewords than the extension
-    /// degree, a proof-of-work bit count above the field's cap
+    /// KB⁵ or KB⁸ on KoalaBear; never GL², KB⁴ or KB⁶). When called, if
+    /// `params` has a zero blowup, query count or folding arity (Plonky3's
+    /// verifier accepts no proof of it), fewer random codewords than the
+    /// extension degree, a proof-of-work bit count above the field's cap
     /// ([`ZkParams::pow_bits_fit`]: an honest prover could find no witness),
     /// or a parameter not below `p` (the binding encodes each as one
     /// element). The checks that need the circuit are
@@ -354,6 +354,17 @@ where
     ///     ZkParams::baseline(4),
     /// );
     /// ```
+    ///
+    /// Nor does KB⁶, which is prover B's alone (spec §12.2), although it is
+    /// large enough and implements the same field traits:
+    ///
+    /// ```compile_fail
+    /// use pq_field::Kb6;
+    /// use pq_primitives::KbP2;
+    /// use pq_prover::{KbZkConfig, StatementId, ZkParams};
+    ///
+    /// KbZkConfig::<KbP2, Kb6>::new(StatementId::POL, ZkParams::baseline(6));
+    /// ```
     pub fn new(statement: StatementId, params: ZkParams) -> Self {
         const {
             check_shape::<S, W, D>();
@@ -363,7 +374,8 @@ where
             );
             assert!(
                 permitted_extension(S::F::ORDER_U64, EF::DIMENSION),
-                "the challenge extension must be GL³, GL⁵, KB⁵ or KB⁸ (never GL² or KB⁴)"
+                "the challenge extension must be GL³, GL⁵, KB⁵ or KB⁸ \
+                 (never GL², KB⁴ or KB⁶)"
             );
         };
         assert!(params.log_blowup > 0, "log_blowup must be at least 1");
@@ -884,9 +896,9 @@ mod tests {
         5
     );
 
-    /// GL³, GL⁵, KB⁵ and KB⁸ only: GL², KB⁴, any other degree and any other
-    /// field are refused (`ZkConfig::new` asserts it at compile time; its
-    /// documentation has the `compile_fail` cases).
+    /// GL³, GL⁵, KB⁵ and KB⁸ only: GL², KB⁴, KB⁶ (prover B's alone), any
+    /// other degree and any other field are refused (`ZkConfig::new` asserts
+    /// it at compile time; its documentation has the `compile_fail` cases).
     #[test]
     fn permitted_extensions_only() {
         let gl = <Goldilocks as PrimeField64>::ORDER_U64;

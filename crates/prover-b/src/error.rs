@@ -6,7 +6,7 @@ use core::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
     /// The challenge field is not one of the permitted extensions (GL³, GL⁵,
-    /// KB⁵, KB⁸): `base` its base field, `degree` its degree over it.
+    /// KB⁵, KB⁶, KB⁸): `base` its base field, `degree` its degree over it.
     Extension { base: &'static str, degree: usize },
     /// A parameter out of range (`what` names it).
     Parameter { what: &'static str },
@@ -47,7 +47,8 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Extension { base, degree } => write!(
                 f,
-                "extension of degree {degree} over {base} is not permitted (GL³, GL⁵, KB⁵, KB⁸ only)"
+                "extension of degree {degree} over {base} is not permitted \
+                 (GL³, GL⁵, KB⁵, KB⁶, KB⁸ only)"
             ),
             Self::Parameter { what } => write!(f, "parameter out of range: {what}"),
             Self::Domain {

@@ -32,7 +32,7 @@ use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, CircuitBuilder};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::StatementId;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::StirParams;
 use pq_prover_b::iopp::whir::{self, WhirParams};
@@ -1347,7 +1347,7 @@ where
 /// algebraic level and 128 composed bits, the prover accepting it, or
 /// refused with a reason.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: tunes 240 cells")]
+#[cfg_attr(debug_assertions, ignore = "release only: tunes 300 cells")]
 fn whir_tuner_meets_128() {
     let (mut feasible, mut total) = (0, 0);
     tune_cells::<GlP2, Gl3>(&mut feasible, &mut total);
@@ -1358,8 +1358,56 @@ fn whir_tuner_meets_128() {
     tune_cells::<KbP2, Kb8>(&mut feasible, &mut total);
     tune_cells::<KbRpo, Kb5>(&mut feasible, &mut total);
     tune_cells::<KbRpo, Kb8>(&mut feasible, &mut total);
-    assert_eq!(total, 240);
-    assert!(feasible >= 120, "{feasible} feasible cells");
+    tune_cells::<KbP2, Kb6>(&mut feasible, &mut total);
+    tune_cells::<KbRpo, Kb6>(&mut feasible, &mut total);
+    assert_eq!(total, 300);
+    assert!(feasible >= 150, "{feasible} feasible cells");
+}
+
+/// Blowup 128 in the proven Johnson regime, the regime KB⁶ is for: with at
+/// most 16 bits of grinding per site, KB⁵ has no configuration there and KB⁶
+/// has one. The search is the public entry point
+/// (`prover_b_whir::tune_whir`) on the same target, and the size is
+/// `prover_b_size::size_whir` of what it returns.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: two tuned cells")]
+fn whir_kb6_reaches_blowup_128_where_kb5_does_not() {
+    type S = KbRpo;
+    let hash = HashConfig::of_suite::<S>();
+    let zk = ZkShape {
+        salt_elems: salt::<S>(),
+    };
+    let target = main_target(Regime::ProvenJb, 7);
+    assert_eq!((target.base.query_pow, target.base.max_grinding), (16, 16));
+
+    let inst = instance::<S, Kb5>(StatementId::ZK_TRANSFER, transfer_circuit::<S>());
+    let kb5 = prover_b_whir::tune_whir(&inst, &target, Extension::KB5, &hash, &zk).expect("tune");
+    let BTunedWhir::Infeasible { reason } = &kb5 else {
+        panic!("KB⁵ is feasible at blowup 128: {kb5:?}");
+    };
+    assert!(!reason.is_empty());
+    println!("KB5 blowup 128 proven-JB: infeasible: {reason}");
+
+    let inst = instance::<S, Kb6>(StatementId::ZK_TRANSFER, transfer_circuit::<S>());
+    let BTunedWhir::Feasible {
+        params,
+        whir,
+        report,
+    } = prover_b_whir::tune_whir(&inst, &target, Extension::KB6, &hash, &zk).expect("tune")
+    else {
+        panic!("KB⁶ is infeasible at blowup 128");
+    };
+    assert_eq!(report.regime, Regime::ProvenJb);
+    assert!(report.composed_bits >= 128.0 && report.passes_128);
+    assert!(report.zk.passes_128);
+    assert!(prover_b::grinding(&params.pow).max() <= 16);
+    let bytes = prover_b_size::size_whir(&inst, &params, &whir, Extension::KB6, &hash)
+        .expect("size")
+        .total();
+    println!(
+        "KB6 blowup 128 proven-JB: {:.2} bits, t {:?}, pow {:?}, {bytes:.0} bytes",
+        report.composed_bits, whir.round_queries, params.pow
+    );
 }
 
 // ---------------------------------------------------------------------------

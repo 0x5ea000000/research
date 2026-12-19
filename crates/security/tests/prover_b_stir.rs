@@ -42,7 +42,7 @@ use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, CircuitBuilder};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::StatementId;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::stark::{BParams, PowSites};
@@ -1287,16 +1287,18 @@ fn main_cells() -> Vec<Cell> {
     tune_cells::<KbP2, Kb8>(&mut cells);
     tune_cells::<KbRpo, Kb5>(&mut cells);
     tune_cells::<KbRpo, Kb8>(&mut cells);
+    tune_cells::<KbP2, Kb6>(&mut cells);
+    tune_cells::<KbRpo, Kb6>(&mut cells);
     cells
 }
 
 /// Every main-matrix cell is feasible, with every term at the required
 /// algebraic level and 128 composed bits, or refused with a reason.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: tunes 240 cells")]
+#[cfg_attr(debug_assertions, ignore = "release only: tunes 300 cells")]
 fn stir_tuned_rows_reach_128() {
     let cells = main_cells();
-    assert_eq!(cells.len(), 240);
+    assert_eq!(cells.len(), 300);
     let mut feasible = 0;
     for c in &cells {
         let at = format!("{} {:?} lb{}", c.name, c.regime, c.log_blowup);
@@ -1353,7 +1355,7 @@ fn stir_tuned_rows_reach_128() {
             }
         }
     }
-    assert!(feasible >= 120, "{feasible} feasible cells");
+    assert!(feasible >= 150, "{feasible} feasible cells");
 }
 
 /// The search takes the smallest `s`: 0 in proven-UDR and the conjectured

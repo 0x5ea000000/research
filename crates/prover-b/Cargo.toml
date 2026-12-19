@@ -21,6 +21,8 @@ p3-lookup.workspace = true
 p3-matrix.workspace = true
 # The suite trait of the statement AIRs (`AirSuite`).
 pq-air.workspace = true
+# KB⁶, the one challenge extension Plonky3 does not provide (`field::Kb6`).
+pq-field.workspace = true
 pq-circuit.workspace = true
 # The proof hash and the §1.5 duplex reference (`ProofTranscript`), the
 # protocol strings and `bytes_to_elems`.
