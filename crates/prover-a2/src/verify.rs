@@ -153,6 +153,13 @@ where
     /// `byte_inputs`, with the verifier's part `key` of this configuration's
     /// key ([`crate::A2Key::verifier_key`]).
     ///
+    /// For a statement, `publics` must come from its encoder
+    /// ([`pq_circuit::statements::encoding`]: `pol_public_values`,
+    /// `transfer_public_values`, `poq_public_values`), and `byte_inputs` must
+    /// be the byte inputs of the same instance. The encoder refuses what has
+    /// no encoding (a ZKTransfer `excess_value` of `2^66` or more); this
+    /// function takes field elements, and does not compare the two arguments.
+    ///
     /// # Errors
     ///
     /// A [`VerifyError`] for a rejected proof; never a panic.

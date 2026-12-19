@@ -39,15 +39,14 @@
 //!    pin_sel_{p,l} · a_l + pin_sel_{p,W} · bit)` with count `pin_cnt_p` (one
 //!    port, two on gl-rpo, four on kb-rpo: layout module), then each output port
 //!    `(pout_id_q, Σ_e pout_sel_{q,e} · h_e)` with count `pout_cnt_q` (one,
-//!    two on kb-rpo). The selectors
-//!    are periodic, the ids and counts preprocessed. Their values have
-//!    degree 2: in zero knowledge each sits alone in its fraction column, but
-//!    for the first input port's, which shares one with a gate tuple
-//!    (`1 + 1 + 2`). On kb-rpo
-//!    (more than three ports: `layout::degree_one_ports`) each port reads a
-//!    main column `v` of its own instead, `sel_l·(v − cell_l) = 0` for every
-//!    cell it may read and `(1 − Σ_l sel_l)·v = 0` (degree 2): the tuples
-//!    have degree 1, three per fraction column in zero knowledge.
+//!    two on kb-rpo). The selectors are periodic, the ids and counts
+//!    preprocessed. Their values have degree 2: in zero knowledge each sits
+//!    alone in its fraction column, but for the first input port's, which
+//!    shares one with a gate tuple (`1 + 1 + 2`). On kb-rpo (more than three
+//!    ports: `layout::degree_one_ports`) each port reads a main column `v` of
+//!    its own instead, `sel_l·(v − cell_l) = 0` for every cell it may read and
+//!    `(1 − Σ_l sel_l)·v = 0` (degree 2): the tuples have degree 1, three per
+//!    fraction column in zero knowledge.
 //! 4. bus `"byte"`: `(w0)` with count `q_rng`; `(table)` with count `−mult`,
 //!    `table` the last periodic column.
 //!

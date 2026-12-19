@@ -237,6 +237,12 @@ where
     /// A proof that `publics` are the public values of a witness of the
     /// statement, with operating-system entropy: its encoding (spec §13.4).
     ///
+    /// For a statement, `publics` must come from its encoder
+    /// ([`pq_circuit::statements::encoding`]: `pol_public_values`,
+    /// `transfer_public_values`, `poq_public_values`), and `byte_inputs` must
+    /// be the byte inputs of the same instance: the proof binds both as
+    /// given, and this function does not compare them.
+    ///
     /// # Errors
     ///
     /// A [`ProveError`].

@@ -27,13 +27,14 @@
 //!   - `same_entropy_same_proof`: identical inputs (statement, witness,
 //!     attempt and entropy) give the same proof bytes, and another attempt
 //!     counter another proof;
-//!   - `retry_on_forced_bad_alpha` / `retry_on_forced_bad_zeta`: a predicate that rejects the first `n` challenges makes the
-//!     prover retry `n` times with fresh randomness; the proof verifies and
-//!     its challenges are none of the rejected ones; `n ≥ 8` gives
-//!     `TooManyRetries` after 8 attempts, without a panic;
+//!   - `retry_on_forced_bad_alpha` / `retry_on_forced_bad_zeta`: a predicate
+//!     that rejects the first `n` challenges makes the prover retry `n` times
+//!     with fresh randomness; the proof verifies and its challenges are none
+//!     of the rejected ones; `n ≥ 8` gives `TooManyRetries` after 8 attempts,
+//!     without a panic;
 //!   - `prover_panics`: Plonky3's panics on `ζ` in the LDE coset and at
-//!     `ζ = 0` are rejected attempts, retried; any other panic is returned at once as
-//!     `ZkProveError::Panic`, not retried;
+//!     `ζ = 0` are rejected attempts, retried; any other panic is returned at
+//!     once as `ZkProveError::Panic`, not retried;
 //!   - `zk_verify_with_non_zk_key_rejected`: a proof of the other mode's
 //!     degree (a ZK proof against a non-ZK verifier, or the reverse) is the
 //!     distinct `VerifyError::ZkMismatch`, never a panic.
@@ -789,10 +790,10 @@ macro_rules! zk_tests {
 
             /// A panic of Plonky3's prover: the LDE-coset one ("Tried to
             /// invert zero", as `&str` or `String`) and the one at `ζ = 0`
-            /// are rejected attempts, retried with fresh randomness (`ZkProveError::Panic` once
-            /// every attempt hits it: a deterministic inversion of zero);
-            /// any other returns at once as `ZkProveError::Panic` with its
-            /// message, never retried.
+            /// are rejected attempts, retried with fresh randomness
+            /// (`ZkProveError::Panic` once every attempt hits it: a
+            /// deterministic inversion of zero); any other returns at once as
+            /// `ZkProveError::Panic` with its message, never retried.
             #[test]
             #[cfg_attr(debug_assertions, ignore = "proving: release builds only")]
             fn prover_panics() {

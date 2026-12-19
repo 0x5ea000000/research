@@ -680,11 +680,11 @@ pub fn zk_terms(shape: &A2Shape, dims: &A2Dims, params: &A2Params) -> ZkTerms {
             .map(|q| (k - k / q) as f64 * lp)
             .collect::<Vec<_>>(),
     );
-    // ζ ∈ {0} ∪ H′ ∪ K, on the floored log2 |EF| as every term.
+    // ζ ∈ {0} ∪ H′ ∪ K, on the floored log2 |EF|.
     let t = (dims.log_degree as f64).exp2();
     let lde = (dims.log_lde as f64).exp2();
     let zeta_domain = ext.modulus_bits() as f64 - (1.0 + t + lde).log2();
-    // A zero fingerprint: |H|·I/|EF|.
+    // A zero fingerprint: |H|·I/|EF|, on the exact log2 |EF|.
     let logup_zero_denominator = shape.logup.map_or(f64::INFINITY, |l| {
         ext.exact_bits() - shape.log_h as f64 - (l.interactions.max(1) as f64).log2()
     });

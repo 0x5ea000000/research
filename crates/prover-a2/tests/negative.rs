@@ -23,11 +23,14 @@
 //!   constraints, with a low-degree quotient that is wrong at `ζ`, and with
 //!   a false claim that makes the constraints hold at `ζ`. The same provers
 //!   on an honest trace make proofs that verify.
-//! - `next_row_violations_rejected`: the Merkle path circuit's traces that
-//!   only a constraint on the next row rejects, an accumulator not linked to
-//!   the digest below and a path bit not held over its permutation, fail the
-//!   constraints at `ζ`: in zero knowledge the next row is opened at `ζ·g`,
-//!   `g` of order `|H|`, not `|H′|`. An honest trace of the circuit verifies.
+//! - `next_row_violations_rejected`: traces of the Merkle path circuits of 3
+//!   and 4 levels that violate a constraint on the next row, an accumulator
+//!   not linked to the digest below or a path bit not held over its
+//!   permutation, fail the constraints at `ζ`: in zero knowledge the next row
+//!   is opened at `ζ·g`, `g` of order `|H|`, not `|H′|`. In a few of them the
+//!   wire bus is unbalanced too: the last level changed under the honest
+//!   root, and the bit not held where its port reads the permutation's first
+//!   row. An honest trace of each of the two circuits verifies.
 //!
 //! The proofs are made without proof of work, except where the witnesses
 //! are tested: a changed transcript then passes no check by chance. Release
@@ -771,15 +774,19 @@ macro_rules! suite_tests {
                         .expect("the unchecked prover");
                     cfg.verify(&key.verifier_key(), publics, &[], &proof)
                 };
-                let honest: CircuitRef<S> = Arc::new(path_circuit::<S>(3));
-                let (sk, path, leaf) = path_io::<S>(3, 11, &[]);
-                let root = path_root::<S>(&leaf, &path).0;
-                let trace = (*honest)
-                    .as_ref()
-                    .trace(&root, &path_witness::<S>(&sk, &path))
-                    .expect("trace");
-                verdict(&honest, &root, &trace)
-                    .unwrap_or_else(|e| panic!("{}: the honest trace: {e}", S::NAME));
+                // The circuits of `hold` (3 levels) and `link` (4 levels).
+                for depth in [3, 4] {
+                    let honest: CircuitRef<S> = Arc::new(path_circuit::<S>(depth));
+                    let (sk, path, leaf) = path_io::<S>(depth, 11, &[]);
+                    let root = path_root::<S>(&leaf, &path).0;
+                    let trace = (*honest)
+                        .as_ref()
+                        .trace(&root, &path_witness::<S>(&sk, &path))
+                        .expect("trace");
+                    verdict(&honest, &root, &trace).unwrap_or_else(|e| {
+                        panic!("{}: the honest trace, {depth} levels: {e}", S::NAME)
+                    });
+                }
                 let cases = [("link", link::<S>()), ("hold", hold::<S>())];
                 for (what, cases) in cases {
                     assert!(!cases.is_empty());

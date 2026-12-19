@@ -4,7 +4,14 @@
 //! - `a2_refuses_salt_rule_and_budget`: the refusals of §13.6 in their
 //!   order: `|K|` and the quotient domain beyond the two-adicity, KoalaBear's
 //!   24-bit query indices, the leakage budget `2·(k + n_D) ≤ |H|` at its
-//!   boundary, the salt rule at its boundary, and the configuration values.
+//!   boundary, the salt rule with too few salt elements, and the
+//!   configuration values.
+//! - `a2_salt_rule_at_its_limit`: the suites' salts hold up to `log2 L = 26`
+//!   on KoalaBear, which the largest accepted `|K|` stays under.
+//! - `a2_refuses_goldilocks_domains`: `|K|` and the quotient domain beyond
+//!   Goldilocks' two-adicity.
+//! - `a2_refuses_logup_multiplicities`: `|H|·Σ_i w_i ≥ p`, on both fields, at
+//!   the boundary.
 //! - `a2_batch_count_is_plonky3s`: the DEEP batch counts one term per
 //!   committed base column and opening point (the randomizer's `k` columns at
 //!   `ζ` only), for every statement, suite and extension; the size model's
@@ -33,6 +40,7 @@ use pq_prover_b::stark::{BParams, PowSites};
 use pq_security::prover_a2::{self, A2LogUp, A2Params, A2Shape, A2Tuned, MAX_ATTEMPTS, Refusal};
 use pq_security::prover_a2_size::model_bytes;
 use pq_security::prover_b::{self, Instance};
+use pq_security::zk::salt_check;
 use pq_security::{BaseField, Extension, Grinding, Regime, TuneTarget, prover_b_size};
 
 /// `SALT_ELEMS`: 3 on Goldilocks, 5 on KoalaBear.
@@ -229,6 +237,96 @@ fn a2_refuses_salt_rule_and_budget() {
     assert!(prover_a2::evaluate(&shape, &over).is_err());
     assert!(prover_a2::evaluate(&shape, &few).is_err());
     assert!(prover_a2::evaluate(&shape, &p).is_ok());
+}
+
+/// The salt rule at its limit on KoalaBear: 154 salt bits hold for
+/// `L = 2^26` leaves and not for one more. No accepted configuration gets
+/// there: the largest `|K| = 2^24`, folded in halves down to a constant, has
+/// `2^26 − 2` leaves.
+#[test]
+fn a2_salt_rule_at_its_limit() {
+    let field = BaseField::KoalaBear;
+    let holds = |leaves: u64| salt_check(field, salt(field), (leaves as f64).log2()).ok;
+    assert!(holds(1 << 26));
+    assert!(!holds((1 << 26) + 1));
+    let largest = A2Shape {
+        log_h: 22,
+        degree: 3,
+        ..A2Shape::from_circuit(&pol_circuit::<KbRpo>())
+    };
+    let halves = A2Params {
+        log_arity: 1,
+        log_final_len: 0,
+        ..params(Extension::KB5, 1, 1)
+    };
+    let d = prover_a2::dims_for(&largest, &halves).expect("within every rule");
+    assert_eq!(d.log_lde, 24);
+    assert_eq!(d.private_leaves, (1 << 26) - 2);
+}
+
+/// Goldilocks' two-adicity is 32: `|K| = 2^32` is accepted and `2^33`
+/// refused, as is a quotient domain of `2^33` points under `|K| = 2^32`.
+#[test]
+fn a2_refuses_goldilocks_domains() {
+    let shape = A2Shape::from_circuit(&pol_circuit::<GlRpo>());
+    let log_t = shape.log_h + 1;
+    let refusal = |what| {
+        Err(Refusal::Domain {
+            what,
+            log_size: 33,
+            two_adicity: 32,
+        })
+    };
+    let at = |log_lde: usize| params(Extension::GL3, log_lde - log_t, 1);
+    let d = prover_a2::dims_for(&shape, &at(32)).expect("|K| = 2^32 is within every rule");
+    assert_eq!(d.log_lde, 32);
+    assert_eq!(
+        prover_a2::dims_for(&shape, &at(33)),
+        refusal("the LDE coset K")
+    );
+    let tall = A2Shape {
+        log_h: 30,
+        ..shape.clone()
+    };
+    assert_eq!(
+        prover_a2::dims_for(&tall, &params(Extension::GL3, 1, 1)),
+        refusal("the quotient domain")
+    );
+}
+
+/// The LogUp multiplicities: the largest `Σ_i w_i` with `|H|·Σ_i w_i < p`
+/// is accepted, one more is refused, and so is a product beyond 64 bits.
+#[test]
+fn a2_refuses_logup_multiplicities() {
+    for (shape, ext) in [
+        (
+            A2Shape::from_circuit(&pol_circuit::<GlRpo>()),
+            Extension::GL3,
+        ),
+        (
+            A2Shape::from_circuit(&pol_circuit::<KbRpo>()),
+            Extension::KB5,
+        ),
+    ] {
+        let rows = 1usize << shape.log_h;
+        let dims = |count_weight: u64| {
+            let logup = shape.logup.map(|l| A2LogUp { count_weight, ..l });
+            let shape = A2Shape {
+                logup,
+                ..shape.clone()
+            };
+            prover_a2::dims_for(&shape, &params(ext, 2, 20))
+        };
+        let largest = (ext.field.order() - 1) / rows as u64;
+        assert!(dims(largest).is_ok(), "{ext:?}");
+        for count_weight in [largest + 1, u64::MAX] {
+            assert_eq!(
+                dims(count_weight),
+                Err(Refusal::LogUpMultiplicities { rows, count_weight }),
+                "{ext:?}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

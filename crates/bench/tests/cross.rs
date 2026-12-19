@@ -883,7 +883,7 @@ macro_rules! suite {
             }
 
             #[test]
-            #[ignore = "every sweep cell proven (10 to 40 min per suite on 32 threads): run on demand"]
+            #[ignore = "every sweep cell proven (10 to 100 min per suite on 32 threads): run on demand"]
             fn inventory_verdicts_agree_full_sweep() {
                 inventory_agree::<$s, $ef>(Sweep::Full);
             }
