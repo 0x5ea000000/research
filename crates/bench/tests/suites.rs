@@ -1437,6 +1437,77 @@ fn kb6_errors_exit_before_sizing() {
     }
 }
 
+/// No run over KB⁶, selected or named by a key, takes a CSV tracked in
+/// `docs/benchmarks` unless the CSV holds rows outside the four suites: the
+/// files are listed by git, so that one committed later is checked too.
+#[test]
+fn kb6_never_lands_in_a_committed_csv() {
+    let out = Command::new("git")
+        .args(["ls-files", "docs/benchmarks/*.csv"])
+        .current_dir(root())
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "{out:?}");
+    let files = text(&out).0;
+    let stems: Vec<&str> = files
+        .lines()
+        .filter_map(|f| f.strip_prefix("docs/benchmarks/")?.strip_suffix(".csv"))
+        .filter(|stem| !pq_bench::report_mixed::is_mixed(&committed(stem)))
+        .collect();
+    assert!(stems.len() >= 16, "{stems:?}");
+    for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let specs = rows_b::main_specs(prover, &SuiteExt::SEXTIC, QUERY_POW, MAX_GRINDING);
+        let key = specs[0].key();
+        for stem in &stems {
+            let elsewhere = format!("../benchmarks/{stem}");
+            for csv in [*stem, &elsewhere] {
+                let args = ["--prover", prover.name(), "--dry-run", "--csv", csv];
+                for of in [["--suites", "kb6"], ["--keys", &key]] {
+                    let out = matrix(&args)
+                        .args(of)
+                        .args(["--sections", "main"])
+                        .output()
+                        .expect("run the matrix binary");
+                    assert_eq!(out.status.code(), Some(2), "{args:?} {of:?}");
+                    assert!(text(&out).0.is_empty(), "{args:?} {of:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Every mode that appends to a CSV or rewrites it (a run, `--keys`, the
+/// wallet pass, `--repin`) refuses, with status 2, one that holds a row of
+/// another prover, and leaves it as it was.
+#[test]
+fn no_run_takes_a_csv_of_another_prover() {
+    let dir = scratch("other-prover");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let stir = renamed_kb6(&committed(Prover::BStir.csv_stem()));
+    let mut mostly_a = committed(Prover::A.csv_stem());
+    mostly_a.push(stir[0].clone());
+    let fri_key =
+        rows_b::main_specs(Prover::BFri, &SuiteExt::ALL, QUERY_POW, MAX_GRINDING)[0].key();
+    let a_key = rows::main_specs(&SuiteExt::ALL, QUERY_POW, MAX_GRINDING)[0].key();
+    for (stem, records) in [("kb6-stir", &stir), ("mostly-a", &mostly_a)] {
+        let path = dir.join(format!("{stem}.csv"));
+        table::write(&path, records).expect("write the CSV");
+        let before = std::fs::read(&path).expect("the CSV");
+        let error = format!("{stem}.csv holds a row that is not ");
+        let csv = ["--out", dir_str, "--csv", stem, "--sections", "main"];
+        for (prover, key) in [("b-fri", &fri_key), ("a", &a_key)] {
+            for mode in [&[][..], &["--keys", key], &["--wallet"]] {
+                let args = [&["--prover", prover, "--dry-run"], &csv[..], mode].concat();
+                assert_refused(&args, &format!("{error}{prover}'s"));
+            }
+        }
+        let path_str = path.to_str().expect("a UTF-8 path");
+        assert_refused(&["--repin", path_str], &format!("{error}a's"));
+        assert_eq!(std::fs::read(&path).expect("the CSV"), before, "{stem}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `profile_b` runs KB⁵ and GL³ only: `--suites kb6` exits with status 2.
 #[test]
 #[cfg(feature = "profile-b")]
@@ -1785,5 +1856,67 @@ fn kb6_whir_markdown_reads_both_candidates() {
         "{rows:?}"
     );
     assert!(stdout.contains("## KB⁶ next to KB⁵ and KB⁸"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `--markdown` on a CSV of KB⁶ or of the mixed suites checks whose rows it
+/// reads: its own CSV's must be the prover's, each peer's that peer's, and a
+/// peer must hold a suite and extension of the CSV; otherwise it exits with
+/// status 2 before it prints anything.
+#[test]
+fn markdown_checks_whose_rows_it_reads() {
+    let dir = scratch("whose-rows");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let write = |stem: &str, records: &[Record]| {
+        table::write(&dir.join(format!("{stem}.csv")), records).expect("write the CSV");
+    };
+    for prover in [Prover::A, Prover::BFri, Prover::BStir] {
+        let four = committed(prover.csv_stem());
+        write(&format!("four-{}", prover.name()), &four);
+        write(&format!("mixed-{}", prover.name()), &renamed_mixed(&four));
+        write(&format!("kb6-{}", prover.name()), &renamed_kb6(&four));
+    }
+    let refused = |prover: &str, csv: &str, extra: &[&str], error: &str| {
+        let args = ["--prover", prover, "--markdown", "--out", dir_str, "--csv"];
+        assert_refused(&[&args[..], &[csv], extra].concat(), error);
+    };
+    // Its own CSV is another prover's.
+    let error = "--csv: `kb6-b-stir.csv` holds a row that is not b-fri's";
+    refused("b-fri", "kb6-b-stir", &[], error);
+    for prover in ["a", "a2"] {
+        let error = format!("--csv: `mixed-b-fri.csv` holds a row that is not {prover}'s");
+        refused(prover, "mixed-b-fri", &[], &error);
+    }
+    // A peer's CSV is another prover's.
+    let error = "--peers b-fri: `kb6-b-stir.csv` holds a row that is not b-fri's";
+    refused(
+        "b-stir",
+        "kb6-b-stir",
+        &["--peers", "b-fri=kb6-b-stir"],
+        error,
+    );
+    let peers = ["--peers", "a=mixed-b-fri"];
+    let error = "--peers a: `mixed-b-fri.csv` holds a row that is not a's";
+    refused("b-fri", "mixed-b-fri", &peers, error);
+    let peers = ["--peers", "a=mixed-a,a2=mixed-a"];
+    let error = "--peers a2: `mixed-a.csv` holds a row that is not a2's";
+    refused("b-fri", "mixed-b-fri", &peers, error);
+    let shapes = pq_bench::rows_a2::A2Shapes::build();
+    let a2 = pq_bench::rows_a2::baseline_rows(&shapes, &[SuiteExt::KbRpoP2Kb5]);
+    let a2: Vec<Record> = a2
+        .iter()
+        .map(|row| pq_bench::MatrixRow::record(row, None, None))
+        .collect();
+    write("mixed-a2", &a2);
+    let error = "--peers b-fri: `mixed-a.csv` holds a row that is not b-fri's";
+    refused("a2", "mixed-a2", &["--peers", "b-fri=mixed-a"], error);
+    // A peer holds none of the CSV's suites and extensions.
+    for stem in ["four-b-fri", "mixed-b-fri"] {
+        let error = format!("--peers b-fri: `{stem}.csv` holds no row of kb-p2 KB⁶, kb-rpo KB⁶");
+        let peers = format!("b-fri={stem}");
+        refused("b-stir", "kb6-b-stir", &["--peers", &peers], &error);
+    }
+    let error = "--peers a: `four-a.csv` holds no row of gl-rpo-p2 GL³";
+    refused("b-fri", "mixed-b-fri", &["--peers", "a=four-a"], error);
     std::fs::remove_dir_all(&dir).ok();
 }
