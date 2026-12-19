@@ -1,6 +1,6 @@
 //! The tables of a CSV of the mixed suites (`gl-rpo-p2`,
-//! `kb-rpo-p2`: RPO statements, Poseidon2 proofs; `matrix --markdown` on a
-//! CSV that holds their rows, [`is_mixed`]).
+//! `kb-rpo-p2`: RPO statements, Poseidon2 proofs) or of KB⁶ (prover B's
+//! alone; `matrix --markdown` on a CSV that holds their rows, [`is_mixed`]).
 //!
 //! - Every comparator of the prover's tables (prover A's, B-FRI's, B-STIR's
 //!   rows next to B's) is restricted to the suites and extensions of the
@@ -14,6 +14,10 @@
 //!   budget of each over the sections both suites hold
 //!   ([`within_budget`]); and per row of the CSV, the parents' rows at the
 //!   same parameters ([`same_parameters`]).
+//! - [`siblings`]: each suite over KB⁶ next to itself over KB⁵ and KB⁸
+//!   ([`SuiteExt::siblings`]) on the same prover, by the same two tables; the
+//!   siblings of `kb-p2` and `kb-rpo` from the prover's committed CSV, those
+//!   of `kb-rpo-p2` from a CSV of their own.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
 //! measured rows only, as the other reports
@@ -38,8 +42,8 @@ fn suite_ext(r: &Record) -> Option<SuiteExt> {
 }
 
 /// Whether `records` hold a row of a suite outside the four suites
-/// ([`SuiteExt::ALL`]): a CSV of the mixed suites. A CSV of the four suites
-/// is not, and its tables are printed as before.
+/// ([`SuiteExt::ALL`]): a CSV of the mixed suites, or of KB⁶. A CSV of the
+/// four suites is not, and its tables are printed as before.
 pub fn is_mixed(records: &[Record]) -> bool {
     records
         .iter()
@@ -71,13 +75,13 @@ pub fn of_suites(other: &[Record], records: &[Record]) -> Vec<Record> {
         .collect()
 }
 
-/// The key of `r`'s row with its suite replaced by `parent` (every other
-/// axis, the prover included, unchanged).
-pub fn parent_key(r: &Record, parent: SuiteExt) -> Option<String> {
+/// The key of `r`'s row with its suite and extension replaced by `other`
+/// (every other axis, the prover included, unchanged).
+pub fn key_with(r: &Record, other: SuiteExt) -> Option<String> {
     let spec = Spec::from_key(&r.get("key"))?;
     Some(
         Spec {
-            suite_ext: parent,
+            suite_ext: other,
             ..spec
         }
         .key(),
@@ -110,7 +114,8 @@ fn time_cell(r: Option<&Record>, c: &str) -> String {
     r.map_or("—".into(), |r| ms(r, c))
 }
 
-/// The cells of the mixed row and its parents' rows by `f`, joined by ` / `.
+/// The cells of a row and the two it is compared with by `f`, joined by
+/// ` / `.
 fn joined(three: &[Option<&Record>; 3], f: impl Fn(Option<&Record>) -> String) -> String {
     three.iter().map(|x| f(*x)).collect::<Vec<_>>().join(" / ")
 }
@@ -159,13 +164,32 @@ impl<'a> Side<'a> {
 /// not; the other sections are named, with the smallest proof of a suite in
 /// them where it is smaller than the one compared.
 pub fn within_budget(records: &[Record], committed: &[Record]) -> String {
+    let heads = [
+        "mixed suite",
+        "parent",
+        "mixed suite's proof",
+        "parent's proof",
+        "mixed / parent bytes",
+    ];
+    pairs_within_budget(records, committed, SuiteExt::parents, heads)
+}
+
+/// [`within_budget`] of each suite of `records` and the two `others_of` it,
+/// read from `others`; `heads` names the suite, the other, the proof of
+/// each and the ratio.
+fn pairs_within_budget(
+    records: &[Record],
+    others: &[Record],
+    others_of: fn(SuiteExt) -> Option<[SuiteExt; 2]>,
+    heads: [&str; 5],
+) -> String {
     let mut rows = Vec::new();
     for statement in STATEMENTS {
-        for mixed in suite_exts(records) {
+        for suite in suite_exts(records) {
             for regime in REGIMES {
-                for parent in mixed.parents().into_iter().flatten() {
+                for other in others_of(suite).into_iter().flatten() {
                     rows.push(pair_within_budget(
-                        [(records, mixed), (committed, parent)],
+                        [(records, suite), (others, other)],
                         statement,
                         regime,
                     ));
@@ -173,19 +197,20 @@ pub fn within_budget(records: &[Record], committed: &[Record]) -> String {
             }
         }
     }
+    let [suite, other, proof, other_proof, ratio] = heads;
     md(
         &[
             "statement",
-            "mixed suite",
+            suite,
             "regime",
-            "parent",
-            "mixed suite's proof",
+            other,
+            proof,
             "bytes",
             "ms, 4 / 16 / 1 thr",
-            "parent's proof",
+            other_proof,
             "bytes",
             "ms, 4 / 16 / 1 thr",
-            "mixed / parent bytes",
+            ratio,
             "sections compared",
             "sections left out",
         ],
@@ -194,8 +219,8 @@ pub fn within_budget(records: &[Record], committed: &[Record]) -> String {
     )
 }
 
-/// One row of [`within_budget`]: the mixed suite, then its parent, each with
-/// the CSV it is read from.
+/// One row of [`pairs_within_budget`]: a suite, then the one it is compared
+/// with, each with the CSV it is read from.
 fn pair_within_budget(
     suites: [(&[Record], SuiteExt); 2],
     statement: &str,
@@ -210,8 +235,8 @@ fn pair_within_budget(
     let best = sides
         .each_ref()
         .map(|side| side.smallest(|s| both.contains(s)));
-    let [mixed, parent] = suites.map(|(_, s)| format!("{} {}", s.suite(), ext_label(s.ext_name())));
-    let mut row = vec![statement.to_string(), mixed, regime.to_string(), parent];
+    let [suite, other] = suites.map(|(_, s)| s.label());
+    let mut row = vec![statement.to_string(), suite, regime.to_string(), other];
     for (side, r) in sides.iter().zip(best) {
         let [proof, mut shown, ms] = match r {
             Some(r) => [
@@ -239,9 +264,15 @@ fn pair_within_budget(
         v => v.join(", "),
     };
     row.push(listed(both.iter().cloned().collect()));
+    // The suites' names, with their extensions where the names are the same.
+    let same_suite = suites[0].1.suite() == suites[1].1.suite();
     let left_out = |i: usize| {
         let only: Vec<String> = sides[i].sections.difference(&both).cloned().collect();
-        format!("{}: {}", suites[i].1.suite(), listed(only))
+        let name = match suites[i].1 {
+            s if same_suite => s.label(),
+            s => s.suite().to_string(),
+        };
+        format!("{name}: {}", listed(only))
     };
     row.push(format!("{}; {}", left_out(0), left_out(1)));
     row
@@ -251,24 +282,43 @@ fn pair_within_budget(
 /// four- and 16-thread prove times and one-thread verification time next
 /// to those of the rows of `committed` (the same prover's CSV of the four
 /// suites) at the same parameters with the suite replaced by each parent
-/// ([`parent_key`]; `—` where the parent's run built no such row), and the
+/// ([`key_with`]; `—` where the parent's run built no such row), and the
 /// RPO parent's prove times over the mixed suite's.
 pub fn same_parameters(records: &[Record], committed: &[Record]) -> String {
-    let by_key: BTreeMap<String, &Record> = committed.iter().map(|r| (r.get("key"), r)).collect();
+    rows_at_same_parameters(
+        records,
+        committed,
+        SuiteExt::parents,
+        [
+            "bytes: mixed / RPO parent / Poseidon2 parent",
+            "4 thr ms: mixed / RPO / Poseidon2",
+            "16 thr ms: mixed / RPO / Poseidon2",
+            "verify 1 thr ms: mixed / RPO / Poseidon2",
+        ],
+        &[["RPO parent / mixed, 4 thr", "RPO parent / mixed, 16 thr"]],
+    )
+}
+
+/// [`same_parameters`] of each suite of `records` and the two `others_of`
+/// it, read from `others`. `heads` names the columns that show the three;
+/// `speeds` those of the prove times over the suite's, on four and on 16
+/// threads, of as many of the two others.
+fn rows_at_same_parameters(
+    records: &[Record],
+    others: &[Record],
+    others_of: fn(SuiteExt) -> Option<[SuiteExt; 2]>,
+    heads: [&str; 4],
+    speeds: &[[&str; 2]],
+) -> String {
+    let by_key: BTreeMap<String, &Record> = others.iter().map(|r| (r.get("key"), r)).collect();
     let mut rows = Vec::new();
     for r in records.iter().filter(|r| has_bytes(r)) {
-        let Some([rpo, p2]) = suite_ext(r).and_then(SuiteExt::parents) else {
+        let Some(two) = suite_ext(r).and_then(others_of) else {
             continue;
         };
-        let find = |p: SuiteExt| parent_key(r, p).and_then(|k| by_key.get(&k).copied());
-        let three: [Option<&Record>; 3] = [Some(r), find(rpo), find(p2)];
-        let speed = |c: &str| {
-            ratio(
-                three[1].and_then(|x| x.num(c)).unwrap_or(f64::NAN),
-                r.num(c).unwrap_or(f64::NAN),
-            )
-        };
-        rows.push(vec![
+        let two = two.map(|o| key_with(r, o).and_then(|k| by_key.get(&k).copied()));
+        let three = [Some(r), two[0], two[1]];
+        let mut row = vec![
             r.get("section"),
             r.get("statement"),
             format!("{} {}", r.get("suite"), ext_label(&r.get("ext"))),
@@ -278,27 +328,21 @@ pub fn same_parameters(records: &[Record], committed: &[Record]) -> String {
             joined(&three, |x| time_cell(x, "prove_ms_4t")),
             joined(&three, |x| time_cell(x, "prove_ms_pool")),
             joined(&three, |x| x.map_or("—".into(), verify)),
-            speed("prove_ms_4t"),
-            speed("prove_ms_pool"),
-        ]);
+        ];
+        for (other, _) in two.iter().zip(speeds) {
+            row.extend(["prove_ms_4t", "prove_ms_pool"].map(|c| {
+                ratio(
+                    other.and_then(|x| x.num(c)).unwrap_or(f64::NAN),
+                    r.num(c).unwrap_or(f64::NAN),
+                )
+            }));
+        }
+        rows.push(row);
     }
-    md(
-        &[
-            "section",
-            "statement",
-            "suite",
-            "regime",
-            "parameters",
-            "bytes: mixed / RPO parent / Poseidon2 parent",
-            "4 thr ms: mixed / RPO / Poseidon2",
-            "16 thr ms: mixed / RPO / Poseidon2",
-            "verify 1 thr ms: mixed / RPO / Poseidon2",
-            "RPO parent / mixed, 4 thr",
-            "RPO parent / mixed, 16 thr",
-        ],
-        &[5, 6, 7, 8, 9, 10],
-        &rows,
-    )
+    let mut head = vec!["section", "statement", "suite", "regime", "parameters"];
+    head.extend(heads);
+    head.extend(speeds.iter().flatten());
+    md(&head, &(5..head.len()).collect::<Vec<_>>(), &rows)
 }
 
 /// The title of the parents section.
@@ -323,5 +367,87 @@ pub fn parents(records: &[Record], committed: &Csv) -> String {
     s += &within_budget(records, &committed.records);
     let _ = writeln!(s, "\n### Same parameters\n");
     s += &same_parameters(records, &committed.records);
+    s
+}
+
+/// The title of the siblings section.
+const SIBLINGS_TITLE: &str = "## KB⁶ next to KB⁵ and KB⁸\n";
+
+/// The siblings section of a CSV that holds rows over KB⁶
+/// ([`SuiteExt::SEXTIC`]): each of its KB⁶ suites next to the same suite over
+/// KB⁵ and over KB⁸ ([`SuiteExt::siblings`]) on the same prover, by the tables
+/// of [`within_budget`] and [`same_parameters`]. The siblings' rows are those
+/// of `committed`, the prover's CSV of the four suites, and of `mixed`, its
+/// CSV of `kb-rpo-p2`, if any; a suite with no sibling's row in them is named
+/// as missing and is in no table.
+pub fn siblings(records: &[Record], committed: &Csv, mixed: Option<&Csv>) -> String {
+    let read: Vec<&Csv> = [committed].into_iter().chain(mixed).collect();
+    let others: Vec<Record> = read.iter().flat_map(|csv| csv.records.clone()).collect();
+    let held = suite_exts(&others);
+    let (found, missing): (Vec<SuiteExt>, Vec<SuiteExt>) = suite_exts(records)
+        .into_iter()
+        .filter(|s| s.siblings().is_some())
+        .partition(|s| s.siblings().iter().flatten().any(|o| held.contains(o)));
+    let files: Vec<String> = read.iter().map(|csv| format!("`{}`", csv.file)).collect();
+    let files = files.join(" and ");
+    let mut s = String::new();
+    let _ = writeln!(s, "{SIBLINGS_TITLE}");
+    let _ = writeln!(
+        s,
+        "Each suite over KB⁶ next to the same suite over KB⁵ and over KB⁸ on the same prover, whose rows are read from {files}, of other runs.\n"
+    );
+    if !missing.is_empty() {
+        let names: Vec<String> = missing
+            .iter()
+            .map(|s| format!("`{}` over KB⁵ and KB⁸", s.suite()))
+            .collect();
+        let _ = writeln!(
+            s,
+            "Missing: {}, of which {files} {} no row: not compared. `--siblings <stem>` names the prover's CSV of `kb-rpo-p2` over them.\n",
+            names.join(", "),
+            if read.len() == 1 { "holds" } else { "hold" }
+        );
+    }
+    if found.is_empty() {
+        return s;
+    }
+    let records: Vec<Record> = records
+        .iter()
+        .filter(|r| suite_ext(r).is_some_and(|s| found.contains(&s)))
+        .cloned()
+        .collect();
+    let _ = writeln!(s, "### Smallest within the wallet budget\n");
+    let _ = writeln!(
+        s,
+        "Each pair is compared over the sections in which both extensions hold rows of that statement, suite and regime; the sections only one of them holds are left out. “Not paired” is an extension's smallest proof within the budget in the sections left out, shown where it is smaller than the one compared; it enters no ratio. The prover searches every extension by the same rules, but its sweeps follow the extension's own rows: the shape sweep sits {SHAPE_SWEEP_BLOWUP}, so the two of a pair may have been swept at different blowups.\n"
+    );
+    let heads = [
+        "over KB⁶",
+        "sibling",
+        "KB⁶'s proof",
+        "sibling's proof",
+        "KB⁶ / sibling bytes",
+    ];
+    s += &pairs_within_budget(&records, &others, SuiteExt::siblings, heads);
+    let _ = writeln!(s, "\n### Same parameters\n");
+    let _ = writeln!(
+        s,
+        "The rows of the same section, statement, suite, regime, blowup, shape and proof-of-work budgets. The calculator gives each extension its own queries and grinding; the parameters shown are KB⁶'s.\n"
+    );
+    s += &rows_at_same_parameters(
+        &records,
+        &others,
+        SuiteExt::siblings,
+        [
+            "bytes: KB⁶ / KB⁵ / KB⁸",
+            "4 thr ms: KB⁶ / KB⁵ / KB⁸",
+            "16 thr ms: KB⁶ / KB⁵ / KB⁸",
+            "verify 1 thr ms: KB⁶ / KB⁵ / KB⁸",
+        ],
+        &[
+            ["KB⁵ / KB⁶, 4 thr", "KB⁵ / KB⁶, 16 thr"],
+            ["KB⁸ / KB⁶, 4 thr", "KB⁸ / KB⁶, 16 thr"],
+        ],
+    );
     s
 }

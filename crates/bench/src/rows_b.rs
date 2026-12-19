@@ -47,7 +47,7 @@ use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::ZkParams;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::iopp::whir::{self, WhirParams};
@@ -142,6 +142,9 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
         SuiteExt::GlRpoP2Gl5 => shape_instance::<GlRpoP2, Gl5>(statement),
         SuiteExt::KbRpoP2Kb5 => shape_instance::<KbRpoP2, Kb5>(statement),
         SuiteExt::KbRpoP2Kb8 => shape_instance::<KbRpoP2, Kb8>(statement),
+        SuiteExt::KbP2Kb6 => shape_instance::<KbP2, Kb6>(statement),
+        SuiteExt::KbRpoKb6 => shape_instance::<KbRpo, Kb6>(statement),
+        SuiteExt::KbRpoP2Kb6 => shape_instance::<KbRpoP2, Kb6>(statement),
     }
 }
 
@@ -150,10 +153,11 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
 pub struct BInstances(BTreeMap<(SuiteExt, CircuitKind), Instance>);
 
 impl BInstances {
-    /// Reads every shape once.
+    /// Reads every shape once, those of the statement suites
+    /// (`SuiteExt::statement`).
     pub fn build() -> Self {
         let mut map = BTreeMap::new();
-        for suite_ext in SuiteExt::ALL {
+        for suite_ext in SuiteExt::known().filter(|s| s.statement() == *s) {
             for statement in [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore] {
                 map.insert(
                     (suite_ext, statement.circuit()),
@@ -1032,7 +1036,7 @@ pub fn shape_cells_of<R: MatrixRow>(
 ) -> Vec<BFriCell<R>> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::every() {
+        for suite_ext in SuiteExt::known() {
             for regime in Regime::ALL {
                 let Some(best) = smallest_by(main, |s| {
                     s.statement == statement && s.suite_ext == suite_ext && s.regime == Some(regime)

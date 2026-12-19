@@ -14,6 +14,7 @@ pub fn ext_label(ext: &str) -> &'static str {
         "GL3" => "GL³",
         "GL5" => "GL⁵",
         "KB5" => "KB⁵",
+        "KB6" => "KB⁶",
         "KB8" => "KB⁸",
         _ => "?",
     }

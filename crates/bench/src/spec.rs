@@ -68,6 +68,20 @@ impl Prover {
         matches!(self, Self::BFri | Self::BStir | Self::BWhir)
     }
 
+    /// `Ok` if the prover takes `suite_ext`: KB⁶ ([`SuiteExt::SEXTIC`]) is
+    /// prover B's alone (spec §12.2), every other one is every prover's.
+    ///
+    /// # Errors
+    ///
+    /// Prover A or A2 with KB⁶: the refusal, in words.
+    pub fn check_takes(self, suite_ext: SuiteExt) -> Result<(), String> {
+        if self.is_b() || !SuiteExt::SEXTIC.contains(&suite_ext) {
+            return Ok(());
+        }
+        let name = if self == Self::A { "A" } else { "A2" };
+        Err(format!("prover {name} does not take KB⁶"))
+    }
+
     /// Whether it is a prover-B candidate with a first fold of its own and
     /// out-of-domain samples per round (STIR, WHIR): its keys end with the
     /// first fold, its records carry `log_first_folding`, `ood_samples`,
@@ -178,7 +192,8 @@ impl Statement {
 
 /// A suite with the challenge extension it is proven over: the six suites
 /// of spec §1, GL³ and GL⁵ on Goldilocks, KB⁵ and KB⁸ on KoalaBear (security
-/// review §4.2: the extensions Plonky3 provides that can reach 128 bits).
+/// review §4.2: the extensions Plonky3 provides that can reach 128 bits),
+/// and, for prover B only, KB⁶ on KoalaBear (spec §12.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SuiteExt {
     /// gl-p2 over GL³.
@@ -205,6 +220,12 @@ pub enum SuiteExt {
     KbRpoP2Kb5,
     /// kb-rpo-p2 over KB⁸.
     KbRpoP2Kb8,
+    /// kb-p2 over KB⁶ (prover B only).
+    KbP2Kb6,
+    /// kb-rpo over KB⁶ (prover B only).
+    KbRpoKb6,
+    /// kb-rpo-p2 over KB⁶ (prover B only).
+    KbRpoP2Kb6,
 }
 
 impl SuiteExt {
@@ -232,9 +253,22 @@ impl SuiteExt {
         Self::KbRpoP2Kb8,
     ];
 
-    /// Every suite and extension: [`Self::ALL`], then [`Self::MIXED`].
+    /// The three KoalaBear suites over KB⁶, in table order: prover B's alone
+    /// ([`Prover::check_takes`]), in neither [`Self::ALL`], [`Self::MIXED`]
+    /// nor [`Self::every`]. A matrix run builds their rows when `--suites`
+    /// names `kb6` ([`Self::select`]).
+    pub const SEXTIC: [Self; 3] = [Self::KbP2Kb6, Self::KbRpoKb6, Self::KbRpoP2Kb6];
+
+    /// Every suite and extension that every prover takes: [`Self::ALL`],
+    /// then [`Self::MIXED`].
     pub fn every() -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().chain(Self::MIXED)
+    }
+
+    /// Every suite and extension a row can be of, in table order:
+    /// [`Self::every`], then [`Self::SEXTIC`].
+    pub fn known() -> impl Iterator<Item = Self> {
+        Self::every().chain(Self::SEXTIC)
     }
 
     /// The suite names, in table order (each once).
@@ -249,9 +283,10 @@ impl SuiteExt {
     }
 
     /// The suites and extensions `--suites <list>` selects: those of the
-    /// named suites (both extensions of each), or every one for `all`, in
-    /// table order whatever the order of the list. Without `--suites` a
-    /// matrix run builds [`Self::ALL`].
+    /// named suites (both extensions of each), or [`Self::every`] for `all`;
+    /// for `kb6`, [`Self::SEXTIC`], which no other name selects. In table
+    /// order whatever the order of the list. Without `--suites` a matrix run
+    /// builds [`Self::ALL`].
     ///
     /// # Errors
     ///
@@ -260,17 +295,23 @@ impl SuiteExt {
     pub fn select(list: &str) -> Result<Vec<Self>, String> {
         let names: Vec<&str> = list.split(',').map(str::trim).collect();
         let valid = Self::suite_names();
-        if let Some(bad) = names.iter().find(|n| **n != "all" && !valid.contains(n)) {
+        if let Some(bad) = names
+            .iter()
+            .find(|n| !["all", "kb6"].contains(n) && !valid.contains(n))
+        {
             return Err(format!(
-                "--suites: unknown suite {bad:?} (valid: {},all)",
+                "--suites: unknown suite {bad:?} (valid: {},all,kb6)",
                 valid.join(",")
             ));
         }
-        if names.contains(&"all") {
-            return Ok(Self::every().collect());
-        }
-        Ok(Self::every()
-            .filter(|s| names.contains(&s.suite()))
+        Ok(Self::known()
+            .filter(|s| {
+                if Self::SEXTIC.contains(s) {
+                    names.contains(&"kb6")
+                } else {
+                    names.contains(&"all") || names.contains(&s.suite())
+                }
+            })
             .collect())
     }
 
@@ -292,11 +333,20 @@ impl SuiteExt {
         match self {
             Self::GlP2Gl3 | Self::GlP2Gl5 => "gl-p2",
             Self::GlRpoGl3 | Self::GlRpoGl5 => "gl-rpo",
-            Self::KbP2Kb5 | Self::KbP2Kb8 => "kb-p2",
-            Self::KbRpoKb5 | Self::KbRpoKb8 => "kb-rpo",
+            Self::KbP2Kb5 | Self::KbP2Kb6 | Self::KbP2Kb8 => "kb-p2",
+            Self::KbRpoKb5 | Self::KbRpoKb6 | Self::KbRpoKb8 => "kb-rpo",
             Self::GlRpoP2Gl3 | Self::GlRpoP2Gl5 => "gl-rpo-p2",
-            Self::KbRpoP2Kb5 | Self::KbRpoP2Kb8 => "kb-rpo-p2",
+            Self::KbRpoP2Kb5 | Self::KbRpoP2Kb6 | Self::KbRpoP2Kb8 => "kb-rpo-p2",
         }
+    }
+
+    /// The suite with its extension as the tables print them (`kb-p2 KB⁵`).
+    pub fn label(self) -> String {
+        format!(
+            "{} {}",
+            self.suite(),
+            crate::report::ext_label(self.ext_name())
+        )
     }
 
     /// The suite of its statements over the same extension: itself, but
@@ -308,6 +358,7 @@ impl SuiteExt {
             Self::GlRpoP2Gl5 => Self::GlRpoGl5,
             Self::KbRpoP2Kb5 => Self::KbRpoKb5,
             Self::KbRpoP2Kb8 => Self::KbRpoKb8,
+            Self::KbRpoP2Kb6 => Self::KbRpoKb6,
             Self::GlP2Gl3 => Self::GlP2Gl3,
             Self::GlP2Gl5 => Self::GlP2Gl5,
             Self::GlRpoGl3 => Self::GlRpoGl3,
@@ -316,6 +367,8 @@ impl SuiteExt {
             Self::KbP2Kb8 => Self::KbP2Kb8,
             Self::KbRpoKb5 => Self::KbRpoKb5,
             Self::KbRpoKb8 => Self::KbRpoKb8,
+            Self::KbP2Kb6 => Self::KbP2Kb6,
+            Self::KbRpoKb6 => Self::KbRpoKb6,
         }
     }
 
@@ -323,7 +376,8 @@ impl SuiteExt {
     /// (the RPO suite of its field, [`Self::statement`]) and the Poseidon2
     /// suite of its field, whose permutation hashes its proofs (`gl-rpo-p2`:
     /// `gl-rpo` and `gl-p2`; `kb-rpo-p2`: `kb-rpo` and `kb-p2`). `None` for
-    /// the four suites of [`Self::ALL`].
+    /// the four suites of [`Self::ALL`], and over KB⁶, whose rows stand next
+    /// to the same suite's over the other extensions ([`Self::siblings`]).
     pub const fn parents(self) -> Option<[Self; 2]> {
         match self {
             Self::GlRpoP2Gl3 => Some([Self::GlRpoGl3, Self::GlP2Gl3]),
@@ -337,7 +391,32 @@ impl SuiteExt {
             | Self::KbP2Kb5
             | Self::KbP2Kb8
             | Self::KbRpoKb5
-            | Self::KbRpoKb8 => None,
+            | Self::KbRpoKb8
+            | Self::KbP2Kb6
+            | Self::KbRpoKb6
+            | Self::KbRpoP2Kb6 => None,
+        }
+    }
+
+    /// The same suite over KB⁵ and over KB⁸, for a suite over KB⁶
+    /// ([`Self::SEXTIC`]); `None` for the others.
+    pub const fn siblings(self) -> Option<[Self; 2]> {
+        match self {
+            Self::KbP2Kb6 => Some([Self::KbP2Kb5, Self::KbP2Kb8]),
+            Self::KbRpoKb6 => Some([Self::KbRpoKb5, Self::KbRpoKb8]),
+            Self::KbRpoP2Kb6 => Some([Self::KbRpoP2Kb5, Self::KbRpoP2Kb8]),
+            Self::GlP2Gl3
+            | Self::GlP2Gl5
+            | Self::GlRpoGl3
+            | Self::GlRpoGl5
+            | Self::KbP2Kb5
+            | Self::KbP2Kb8
+            | Self::KbRpoKb5
+            | Self::KbRpoKb8
+            | Self::GlRpoP2Gl3
+            | Self::GlRpoP2Gl5
+            | Self::KbRpoP2Kb5
+            | Self::KbRpoP2Kb8 => None,
         }
     }
 
@@ -347,23 +426,25 @@ impl SuiteExt {
             Self::GlP2Gl3 | Self::GlRpoGl3 | Self::GlRpoP2Gl3 => Extension::GL3,
             Self::GlP2Gl5 | Self::GlRpoGl5 | Self::GlRpoP2Gl5 => Extension::GL5,
             Self::KbP2Kb5 | Self::KbRpoKb5 | Self::KbRpoP2Kb5 => Extension::KB5,
+            Self::KbP2Kb6 | Self::KbRpoKb6 | Self::KbRpoP2Kb6 => Extension::KB6,
             Self::KbP2Kb8 | Self::KbRpoKb8 | Self::KbRpoP2Kb8 => Extension::KB8,
         }
     }
 
     /// The extension's name in the tables.
     pub const fn ext_name(self) -> &'static str {
-        match self.ext() {
-            Extension::GL3 => "GL3",
-            Extension::GL5 => "GL5",
-            Extension::KB5 => "KB5",
-            _ => "KB8",
+        match self {
+            Self::GlP2Gl3 | Self::GlRpoGl3 | Self::GlRpoP2Gl3 => "GL3",
+            Self::GlP2Gl5 | Self::GlRpoGl5 | Self::GlRpoP2Gl5 => "GL5",
+            Self::KbP2Kb5 | Self::KbRpoKb5 | Self::KbRpoP2Kb5 => "KB5",
+            Self::KbP2Kb6 | Self::KbRpoKb6 | Self::KbRpoP2Kb6 => "KB6",
+            Self::KbP2Kb8 | Self::KbRpoKb8 | Self::KbRpoP2Kb8 => "KB8",
         }
     }
 
-    /// The suite and extension named `suite`, `ext` (every suite).
+    /// The suite and extension named `suite`, `ext` ([`Self::known`]).
     pub fn from_names(suite: &str, ext: &str) -> Option<Self> {
-        Self::every().find(|s| s.suite() == suite && s.ext_name() == ext)
+        Self::known().find(|s| s.suite() == suite && s.ext_name() == ext)
     }
 
     /// The proof-hash configuration prover A runs for the suite (spec §1.5),

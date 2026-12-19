@@ -51,7 +51,8 @@ pub const CALIBRATION_ROWS: usize = 24;
 
 /// The A2 shape of `statement`'s circuit in `suite_ext`'s suite
 /// (`A2Shape::from_circuit`; its proof hash is the suite's, a mixed suite's
-/// own).
+/// own). It depends on the suite alone; the calculator refuses KB⁶
+/// (`Refusal::Extension`).
 pub fn shape_of(suite_ext: SuiteExt, statement: Statement) -> A2Shape {
     fn of<S: AirSuite>(kind: CircuitKind) -> A2Shape {
         A2Shape::from_circuit(&circuit_of::<S>(kind))
@@ -60,10 +61,10 @@ pub fn shape_of(suite_ext: SuiteExt, statement: Statement) -> A2Shape {
     match suite_ext {
         SuiteExt::GlP2Gl3 | SuiteExt::GlP2Gl5 => of::<GlP2>(kind),
         SuiteExt::GlRpoGl3 | SuiteExt::GlRpoGl5 => of::<GlRpo>(kind),
-        SuiteExt::KbP2Kb5 | SuiteExt::KbP2Kb8 => of::<KbP2>(kind),
-        SuiteExt::KbRpoKb5 | SuiteExt::KbRpoKb8 => of::<KbRpo>(kind),
+        SuiteExt::KbP2Kb5 | SuiteExt::KbP2Kb6 | SuiteExt::KbP2Kb8 => of::<KbP2>(kind),
+        SuiteExt::KbRpoKb5 | SuiteExt::KbRpoKb6 | SuiteExt::KbRpoKb8 => of::<KbRpo>(kind),
         SuiteExt::GlRpoP2Gl3 | SuiteExt::GlRpoP2Gl5 => of::<GlRpoP2>(kind),
-        SuiteExt::KbRpoP2Kb5 | SuiteExt::KbRpoP2Kb8 => of::<KbRpoP2>(kind),
+        SuiteExt::KbRpoP2Kb5 | SuiteExt::KbRpoP2Kb6 | SuiteExt::KbRpoP2Kb8 => of::<KbRpoP2>(kind),
     }
 }
 

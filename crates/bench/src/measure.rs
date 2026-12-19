@@ -440,7 +440,8 @@ pub fn measure(row: &Row, reps: usize, bulk: BulkRng) -> Result<Measured, String
     measure_params(&row.spec, params, reps, bulk)
 }
 
-/// [`measure()`] of `spec`'s statement and suite with `params`.
+/// [`measure()`] of `spec`'s statement and suite with `params`; `Err` for
+/// KB⁶, which prover A does not take.
 pub fn measure_params(
     spec: &Spec,
     params: ZkParams,
@@ -461,5 +462,8 @@ pub fn measure_params(
         SuiteExt::GlRpoP2Gl5 => gl_rpo_p2_gl5(st, params, reps, bulk),
         SuiteExt::KbRpoP2Kb5 => kb_rpo_p2_kb5(st, params, reps, bulk),
         SuiteExt::KbRpoP2Kb8 => kb_rpo_p2_kb8(st, params, reps, bulk),
+        SuiteExt::KbP2Kb6 | SuiteExt::KbRpoKb6 | SuiteExt::KbRpoP2Kb6 => {
+            Err("prover A does not take KB⁶".into())
+        }
     }
 }

@@ -16,6 +16,10 @@
 //! - `--markdown` on a CSV of the mixed suites restricts every comparator
 //!   to its suites, reads them from the other provers' CSVs (`--peers`), and
 //!   adds each mixed suite next to its parents from the committed CSV.
+//! - KB⁶ is prover B's alone and chosen by `--suites kb6` only: no other
+//!   selection holds it, provers A and A2 refuse it, its rows need a CSV of
+//!   their own, whose `--markdown` shows no figure of prover A and adds each
+//!   suite next to itself over KB⁵ and KB⁸.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -116,7 +120,7 @@ fn select_names_suites_in_table_order() {
         let e = SuiteExt::select(bad).expect_err(bad);
         assert!(
             e.starts_with("--suites: unknown suite")
-                && e.ends_with("(valid: gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,all)"),
+                && e.ends_with("(valid: gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,all,kb6)"),
             "{bad:?}: {e}"
         );
     }
@@ -378,7 +382,7 @@ fn suites_errors_exit_before_sizing() {
         let (stdout, stderr) = text(&out);
         assert!(
             stderr.contains("--suites: unknown suite")
-                && stderr.contains("valid: gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,all"),
+                && stderr.contains("valid: gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,all,kb6"),
             "{stderr}"
         );
         assert!(stdout.is_empty());
@@ -579,29 +583,40 @@ fn wallet_pass_takes_the_selected_suites() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The rows of the RPO suites of `records` renamed to their mixed suites
-/// (suite and key; every other column kept): a CSV of the mixed suites whose
-/// rows are their RPO parents' at the same parameters.
-fn renamed_mixed(records: &[Record]) -> Vec<Record> {
+/// The rows of `records` whose suite and extension `to` maps, renamed to
+/// what it gives (suite, extension and key; every other column kept).
+fn renamed(records: &[Record], to: impl Fn(SuiteExt) -> Option<SuiteExt>) -> Vec<Record> {
     records
         .iter()
         .filter_map(|r| {
-            let se = SuiteExt::from_names(&r.get("suite"), &r.get("ext"))?;
-            let m = SuiteExt::MIXED.into_iter().find(|m| m.statement() == se)?;
+            let suite_ext = to(SuiteExt::from_names(&r.get("suite"), &r.get("ext"))?)?;
             let mut r = r.clone();
-            r.set("suite", m.suite());
+            r.set("suite", suite_ext.suite());
+            r.set("ext", suite_ext.ext_name());
             let spec = Spec::from_key(&r.get("key")).expect("a row key");
-            r.set(
-                "key",
-                Spec {
-                    suite_ext: m,
-                    ..spec
-                }
-                .key(),
-            );
+            r.set("key", Spec { suite_ext, ..spec }.key());
             Some(r)
         })
         .collect()
+}
+
+/// The rows of the RPO suites of `records` renamed to their mixed suites: a
+/// CSV of the mixed suites whose rows are their RPO parents' at the same
+/// parameters.
+fn renamed_mixed(records: &[Record]) -> Vec<Record> {
+    renamed(records, |se| {
+        SuiteExt::MIXED.into_iter().find(|m| m.statement() == se)
+    })
+}
+
+/// The KB⁸ rows of `records` renamed to KB⁶: a CSV of KB⁶ whose rows are
+/// their KB⁸ siblings' at the same parameters.
+fn renamed_kb6(records: &[Record]) -> Vec<Record> {
+    renamed(records, |se| {
+        SuiteExt::SEXTIC
+            .into_iter()
+            .find(|s| s.siblings().is_some_and(|[_, kb8]| kb8 == se))
+    })
 }
 
 /// The data rows of a Markdown table: its cells, trimmed.
@@ -951,14 +966,14 @@ fn mixed_headers_name_the_csvs_read() {
     };
     let of_stir = source(&report_stir::markdown_with(
         &stir.records,
-        &a,
+        Some(&a),
         &fri,
         Some(&again(&fri)),
         None,
     ));
     let of_whir = source(&report_whir::markdown_with(
         &whir,
-        &a,
+        Some(&a),
         &fri,
         &stir,
         None,
@@ -987,7 +1002,8 @@ fn mixed_headers_name_the_csvs_read() {
         file: format!("{}.csv", prover.csv_stem()),
         records: Vec::new(),
     };
-    let doc = report_stir::markdown_with(&[], &four(Prover::A), &four(Prover::BFri), None, None);
+    let doc =
+        report_stir::markdown_with(&[], Some(&four(Prover::A)), &four(Prover::BFri), None, None);
     assert_eq!(
         source(&doc),
         "- **Sources.** Prover A's figures are those of its committed CSV (`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`), each from its own run on the same machine and setting, not from this run."
@@ -1161,5 +1177,613 @@ fn mixed_markdown_reads_its_peers() {
     let (stdout, stderr) = text(&out);
     assert!(stderr.contains("holds no mixed suite's row"), "{stderr}");
     assert!(stdout.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `kb6` selects the three KoalaBear suites over KB⁶, alone or joined with
+/// suite names, after the other suites; no other selection holds it: `all`
+/// keeps its 12, a suite name its two extensions.
+#[test]
+fn kb6_is_selected_by_name_only() {
+    use SuiteExt::{
+        KbP2Kb5, KbP2Kb6, KbP2Kb8, KbRpoKb5, KbRpoKb6, KbRpoKb8, KbRpoP2Kb5, KbRpoP2Kb6, KbRpoP2Kb8,
+    };
+    let sextic = [KbP2Kb6, KbRpoKb6, KbRpoP2Kb6];
+    assert_eq!(SuiteExt::SEXTIC, sextic);
+    assert_eq!(SuiteExt::select("kb6"), Ok(sextic.to_vec()));
+    let joined = Ok(vec![KbP2Kb5, KbP2Kb8, KbP2Kb6, KbRpoKb6, KbRpoP2Kb6]);
+    assert_eq!(SuiteExt::select("kb-p2,kb6"), joined);
+    assert_eq!(SuiteExt::select("kb6, kb-p2"), joined);
+    let all = SuiteExt::select("all").expect("a selection");
+    assert_eq!(all.len(), 12);
+    assert_eq!(
+        SuiteExt::select("all,kb6"),
+        Ok([&all[..], &sextic].concat())
+    );
+    for name in SuiteExt::suite_names().into_iter().chain(["all"]) {
+        let selected = SuiteExt::select(name).expect(name);
+        assert!(!selected.iter().any(|s| sextic.contains(s)), "{name}");
+    }
+    let siblings = [
+        [KbP2Kb5, KbP2Kb8],
+        [KbRpoKb5, KbRpoKb8],
+        [KbRpoP2Kb5, KbRpoP2Kb8],
+    ];
+    for (s, siblings) in sextic.into_iter().zip(siblings) {
+        assert!(!SuiteExt::every().any(|other| other == s));
+        assert_eq!(s.ext(), pq_security::Extension::KB6);
+        assert_eq!(s.ext_name(), "KB6");
+        assert_eq!(SuiteExt::from_names(s.suite(), "KB6"), Some(s));
+        assert_eq!(s.siblings(), Some(siblings));
+        assert!(siblings.iter().all(|x| x.suite() == s.suite()));
+        assert_eq!(s.parents(), None);
+        assert_eq!(s.statement().ext(), s.ext());
+        assert_eq!(s.statement().suite(), siblings[0].statement().suite());
+    }
+    assert_eq!(SuiteExt::from_names("gl-p2", "KB6"), None);
+    assert_eq!(SuiteExt::model_check(&sextic), [KbP2Kb6]);
+    // Every extension has a name and a label of its own.
+    let names: BTreeSet<&str> = SuiteExt::every()
+        .chain(sextic)
+        .map(|s| s.ext_name())
+        .collect();
+    assert_eq!(names, BTreeSet::from(["GL3", "GL5", "KB5", "KB6", "KB8"]));
+    for s in SuiteExt::every().chain(sextic) {
+        let ext = s.ext();
+        let field = match ext.field {
+            pq_security::BaseField::Goldilocks => "GL",
+            pq_security::BaseField::KoalaBear => "KB",
+        };
+        assert_eq!(s.ext_name(), format!("{field}{}", ext.degree));
+    }
+    let labels: BTreeSet<&str> = names.into_iter().map(pq_bench::report::ext_label).collect();
+    assert_eq!(labels, BTreeSet::from(["GL³", "GL⁵", "KB⁵", "KB⁶", "KB⁸"]));
+    for s in SuiteExt::every() {
+        assert_eq!(s.siblings(), None);
+        for prover in Prover::ALL {
+            assert_eq!(prover.check_takes(s), Ok(()));
+        }
+    }
+    for s in sextic {
+        for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+            assert_eq!(prover.check_takes(s), Ok(()));
+        }
+    }
+}
+
+/// Provers A and A2 refuse KB⁶ in the library too: neither sizes a row of
+/// it, and prover A's measurement proves none.
+#[test]
+fn provers_a_and_a2_do_not_take_kb6() {
+    for s in SuiteExt::SEXTIC {
+        assert_eq!(
+            Prover::A.check_takes(s),
+            Err("prover A does not take KB⁶".into())
+        );
+        assert_eq!(
+            Prover::A2.check_takes(s),
+            Err("prover A2 does not take KB⁶".into())
+        );
+    }
+    let suite = SuiteExt::KbRpoKb6;
+    let spec = rows::main_specs(&[suite], QUERY_POW, MAX_GRINDING)[0];
+    let row = rows::evaluate(&spec, &rows::instance_of(suite, spec.statement));
+    assert_eq!(
+        row.status,
+        pq_bench::Status::Infeasible("prover A does not take KB⁶".into())
+    );
+    let e = pq_bench::measure::measure_params(
+        &spec,
+        pq_prover::ZkParams::baseline(6),
+        1,
+        pq_prover::BulkRng::ChaCha12,
+    )
+    .expect_err("a refusal");
+    assert_eq!(e, "prover A does not take KB⁶");
+    let spec = pq_bench::rows_a2::main_specs(&[suite], QUERY_POW, MAX_GRINDING)[0];
+    let shape = pq_bench::rows_a2::shape_of(suite, spec.statement);
+    let row = pq_bench::rows_a2::evaluate(&spec, &shape);
+    assert!(
+        matches!(&row.status, pq_bench::Status::Infeasible(_)) && row.params.is_none(),
+        "{:?}",
+        row.status
+    );
+}
+
+/// KB⁶'s main matrix for each candidate: 90 rows (two statements, three
+/// suites, three regimes, five blowups), every key read back to its row; and
+/// a shape sweep has a cell for a KB⁶ row.
+#[test]
+fn prover_b_rows_on_kb6() {
+    let instances = BInstances::build();
+    for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let main = rows_b::main_specs(prover, &SuiteExt::SEXTIC, QUERY_POW, MAX_GRINDING);
+        assert_eq!(main.len(), 90);
+        for s in &main {
+            assert!(s.key().contains("|KB6|"), "{}", s.key());
+            assert_eq!(Spec::from_key(&s.key()), Some(*s));
+        }
+        // One cell of the main matrix, on two shapes.
+        let one: Vec<Spec> = main
+            .into_iter()
+            .filter(|s| {
+                s.statement == Statement::Pol
+                    && s.suite_ext == SuiteExt::KbRpoKb6
+                    && s.regime == Some(Regime::Conjectured)
+            })
+            .collect();
+        let one = rows_b::evaluate_all(&instances, &one);
+        let (section, shapes) = match prover {
+            Prover::BStir => (Section::StirShape, pq_bench::rows_stir::stir_shapes()),
+            Prover::BWhir => (Section::WhirShape, pq_bench::rows_whir::whir_shapes()),
+            _ => (Section::FriShape, rows_b::fri_shapes()),
+        };
+        let cells = rows_b::shape_cells(&instances, &one, section, &shapes[..2]);
+        assert_eq!(cells.len(), 1, "{prover:?}");
+        assert_eq!(cells[0].base.suite_ext, SuiteExt::KbRpoKb6);
+    }
+}
+
+/// `--suites kb6` with a CSV of its own builds KB⁶'s rows alone, for each
+/// candidate, every one new; a dry run writes nothing.
+#[test]
+fn kb6_dry_runs_build_its_rows() {
+    let out = scratch("kb6-dry");
+    for (prover, sections, total) in [
+        (Prover::BFri, "main,poq,baseline", 114),
+        (Prover::BStir, "main,poq,baseline,model-check", 118),
+        (Prover::BWhir, "main,poq,baseline,model-check", 118),
+    ] {
+        let o = matrix(&["--prover", prover.name(), "--sections", sections])
+            .args(["--suites", "kb6", "--csv", "kb6", "--dry-run", "--out"])
+            .arg(&out)
+            .output()
+            .expect("run the matrix binary");
+        assert!(o.status.success(), "{o:?}");
+        let (stdout, stderr) = text(&o);
+        let phases = phase_rows(&stdout);
+        let tag = |s: &str| pq_bench::progress::phase_label(prover, s);
+        for (s, n) in [("main", 90), ("poq", 9), ("baseline", 15)] {
+            assert!(phases.contains(&(tag(s), n)), "{phases:?}");
+        }
+        assert_eq!(phases.iter().map(|(_, n)| n).sum::<usize>(), total);
+        let keys = listed_keys(&stderr);
+        assert_eq!(keys.len(), total, "every row is new");
+        for key in &keys {
+            let spec = Spec::from_key(key).expect("a key");
+            assert!(SuiteExt::SEXTIC.contains(&spec.suite_ext), "{key}");
+            assert_eq!(spec.prover, prover, "{key}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(&out).expect("the directory").count(), 0);
+    std::fs::remove_dir_all(&out).ok();
+}
+
+/// Runs the binary with `args`: it must exit with status 2, print nothing on
+/// stdout and say `error`.
+fn assert_refused(args: &[&str], error: &str) {
+    let out = matrix(args).output().expect("run the matrix binary");
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+    assert!(stderr.contains(error), "{args:?}: {stderr}");
+    assert!(stdout.is_empty(), "{args:?}");
+}
+
+/// KB⁶ with prover A or A2, selected or named by a key, exits with status 2,
+/// whatever the CSV; so does a KB⁶ selection or key on a committed CSV, or
+/// a selection without `--csv`.
+#[test]
+fn kb6_errors_exit_before_sizing() {
+    let key = |specs: Vec<Spec>| -> String {
+        let spec = specs.into_iter().find(|s| s.statement == Statement::Pol);
+        spec.expect("a PoL spec").key()
+    };
+    let kb6 = &SuiteExt::SEXTIC;
+    let a_key = key(rows::main_specs(kb6, QUERY_POW, MAX_GRINDING));
+    let a2_key = key(pq_bench::rows_a2::main_specs(kb6, QUERY_POW, MAX_GRINDING));
+    let b_key = |p: Prover| key(rows_b::main_specs(p, kb6, QUERY_POW, MAX_GRINDING));
+    let fri_key = b_key(Prover::BFri);
+    for (prover, own, error) in [
+        ("a", &a_key, "prover A does not take KB⁶"),
+        ("a2", &a2_key, "prover A2 does not take KB⁶"),
+    ] {
+        for mode in ["--pool-only", "--markdown", "--wallet"] {
+            let args = ["--prover", prover, "--suites", "kb6", mode, "--dry-run"];
+            assert_refused(&args, error);
+            assert_refused(&[&args[..], &["--csv", "kb6-own"]].concat(), error);
+            let joined = [
+                "--prover",
+                prover,
+                "--suites",
+                "kb-p2,kb6",
+                mode,
+                "--dry-run",
+            ];
+            assert_refused(&joined, error);
+        }
+        for key in [own, &fri_key] {
+            let args = ["--prover", prover, "--keys", key, "--dry-run"];
+            assert_refused(&args, error);
+            assert_refused(&[&args[..], &["--csv", "kb6-own"]].concat(), error);
+        }
+        // A key of prover A or A2 under prover B.
+        let args = ["--prover", "b-fri", "--keys", own, "--dry-run"];
+        assert_refused(&args, error);
+    }
+    for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let error = "needs --csv <stem> of its own";
+        for mode in ["--pool-only", "--markdown", "--wallet"] {
+            for suites in ["kb6", "kb-p2,kb6"] {
+                let args = [
+                    "--prover",
+                    prover.name(),
+                    "--suites",
+                    suites,
+                    mode,
+                    "--dry-run",
+                ];
+                assert_refused(&args, error);
+                assert_refused(&args, "--suites: kb-p2 KB⁶ needs");
+                for stem in [prover.csv_stem(), Prover::A.csv_stem()] {
+                    assert_refused(&[&args[..], &["--csv", stem]].concat(), error);
+                }
+            }
+        }
+        let key = b_key(prover);
+        let args = ["--prover", prover.name(), "--keys", &key, "--dry-run"];
+        let committed = ["--csv", prover.csv_stem()];
+        assert_refused(&[&args[..], &committed].concat(), error);
+        assert_refused(&[&args[..], &committed].concat(), "is a row of kb-p2 KB⁶");
+    }
+}
+
+/// `profile_b` runs KB⁵ and GL³ only: `--suites kb6` exits with status 2.
+#[test]
+#[cfg(feature = "profile-b")]
+fn profile_does_not_take_kb6() {
+    for suites in ["kb6", "kb-p2,kb6"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_profile_b"))
+            .args(["--iopp", "stir", "--suites", suites, "--dry-run"])
+            .args(["--csv", "target/pq-bench/kb6-profile.csv"])
+            .output()
+            .expect("run the profile binary");
+        let (stdout, stderr) = text(&out);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("KB⁶ is not profiled"), "{stderr}");
+        assert!(stdout.is_empty());
+    }
+}
+
+/// A record of B-FRI on `suite_ext` at blowup 8 in `section`, ZKTransfer
+/// proven-JB, of `bytes` bytes within the wallet budget (infeasible without).
+fn kb6_row(suite_ext: SuiteExt, section: Section, bytes: Option<&str>) -> Record {
+    let spec = Spec {
+        section,
+        ..rows_b::main_spec(
+            Prover::BFri,
+            Statement::ZkTransfer,
+            suite_ext,
+            Regime::ProvenJb,
+            3,
+        )
+    };
+    let mut r = Record::default();
+    for (column, value) in [
+        ("key", spec.key()),
+        ("section", section.name().into()),
+        ("statement", spec.statement.name().into()),
+        ("suite", suite_ext.suite().into()),
+        ("ext", suite_ext.ext_name().into()),
+        ("regime", "proven-JB".into()),
+        ("log_blowup", "3".into()),
+        ("log_final", "0".into()),
+        ("params", format!("{} params", suite_ext.ext_name())),
+    ] {
+        r.set(column, value);
+    }
+    match bytes {
+        None => r.set("status", "infeasible"),
+        Some(bytes) => {
+            for (column, value) in [
+                ("status", "feasible"),
+                ("bytes_mean", bytes),
+                ("within_budget", "true"),
+                ("prove_ms_4t", if bytes == "200000" { "300" } else { "100" }),
+                ("prove_ms_pool", "50"),
+                ("prove_ms_1t", "400"),
+                ("verify_ms_1t", "2.5"),
+            ] {
+                r.set(column, value);
+            }
+        }
+    }
+    r
+}
+
+/// KB⁶ next to KB⁵ and KB⁸: the smallest proofs within the budget are
+/// compared over the sections both hold, the others named and in no ratio;
+/// rows at the same parameters show the sibling's bytes, its status where it
+/// has none, a dash where it has no row; a suite whose siblings are in no
+/// CSV is named as missing and not compared.
+#[test]
+fn kb6_is_compared_with_its_siblings() {
+    use SuiteExt::{KbP2Kb6, KbRpoKb5, KbRpoKb6, KbRpoKb8, KbRpoP2Kb5, KbRpoP2Kb6, KbRpoP2Kb8};
+    use pq_bench::report_mixed::siblings;
+    let kb6 = [
+        kb6_row(KbRpoKb6, Section::Main, Some("100000")),
+        // A section neither sibling holds: smaller, but not paired.
+        kb6_row(KbRpoKb6, Section::FriExtended, Some("50000")),
+        kb6_row(KbRpoP2Kb6, Section::Main, Some("90000")),
+    ];
+    let four = Csv {
+        file: "four.csv".into(),
+        records: vec![
+            kb6_row(KbRpoKb5, Section::Main, Some("200000")),
+            // Smaller, in a section KB⁶ does not hold.
+            kb6_row(KbRpoKb5, Section::FriShape, Some("30000")),
+            kb6_row(KbRpoKb8, Section::Main, None),
+        ],
+    };
+    let tables = |s: &str| -> [Vec<Vec<String>>; 2] {
+        let (budget, same) = s.split_once("### Same parameters").expect("two tables");
+        [budget, same].map(|part| {
+            let lines: Vec<&str> = part.lines().filter(|l| l.starts_with('|')).collect();
+            md_rows(&lines.join("\n"))
+        })
+    };
+    let alone = siblings(&kb6, &four, None);
+    assert!(alone.starts_with("## KB⁶ next to KB⁵ and KB⁸\n"), "{alone}");
+    assert!(alone.contains("`four.csv`"), "{alone}");
+    assert!(
+        alone.contains("Missing: `kb-rpo-p2` over KB⁵ and KB⁸") && alone.contains("--siblings"),
+        "{alone}"
+    );
+    let [budget, same] = tables(&alone);
+    // kb-rpo alone: two statements, three regimes, two siblings.
+    assert_eq!(budget.len(), 12);
+    assert!(budget.iter().all(|r| r[1] == "kb-rpo KB⁶"));
+    let cell = |sibling: &str| -> &Vec<String> {
+        let mut rows = budget
+            .iter()
+            .filter(|r| r[0] == "ZKTransfer" && r[2] == "proven-JB" && r[3] == sibling);
+        rows.next().expect("a row")
+    };
+    let kb5 = cell("kb-rpo KB⁵");
+    assert_eq!(kb5[4], "main, KB6 params");
+    assert_eq!(kb5[5], "**100 000** (not paired: 50 000, fri-extended)");
+    assert_eq!(kb5[7], "main, KB5 params");
+    assert_eq!(kb5[8], "**200 000** (not paired: 30 000, fri-shape)");
+    assert_eq!(kb5[10], "0.50");
+    assert_eq!(kb5[11], "main");
+    assert_eq!(kb5[12], "kb-rpo KB⁶: fri-extended; kb-rpo KB⁵: fri-shape");
+    // KB⁸ holds the section but no proof: no ratio.
+    let kb8 = cell("kb-rpo KB⁸");
+    assert_eq!([&kb8[7], &kb8[8], &kb8[10]], ["none", "—", "—"]);
+    // Every other cell holds nothing.
+    let empty = budget.iter().filter(|r| r[5] == "—" && r[10] == "—");
+    assert_eq!(empty.count(), 10);
+    assert_eq!(same.len(), 2);
+    assert_eq!(same[0][2], "kb-rpo KB⁶");
+    assert_eq!(same[0][5], "100 000 / 200 000 / infeasible");
+    assert_eq!(same[0][6], "100 / 300 / —");
+    assert_eq!(same[0][9..], ["3.00", "1.00", "—", "—"]);
+    assert_eq!(same[1][5], "50 000 / — / —");
+    // With the CSV of kb-rpo-p2 over KB⁵ and KB⁸, its rows are compared too.
+    let own = Csv {
+        file: "own.csv".into(),
+        records: vec![
+            kb6_row(KbRpoP2Kb5, Section::Main, Some("180000")),
+            kb6_row(KbRpoP2Kb8, Section::Main, Some("120000")),
+        ],
+    };
+    let with = siblings(&kb6, &four, Some(&own));
+    assert!(with.contains("`four.csv`") && with.contains("`own.csv`"));
+    assert!(!with.contains("Missing"), "{with}");
+    let [budget, same] = tables(&with);
+    assert_eq!(budget.len(), 24);
+    let ratios: Vec<&str> = budget
+        .iter()
+        .filter(|r| r[1] == "kb-rpo-p2 KB⁶" && r[10] != "—")
+        .map(|r| r[10].as_str())
+        .collect();
+    assert_eq!(ratios, ["0.50", "0.75"]);
+    assert_eq!(same.len(), 3);
+    assert_eq!(same[2][5], "90 000 / 180 000 / 120 000");
+    // kb-p2 in no CSV at all: named, and no table.
+    let none = siblings(
+        &[kb6_row(KbP2Kb6, Section::Main, Some("100000"))],
+        &four,
+        None,
+    );
+    assert!(none.contains("Missing: `kb-p2` over KB⁵ and KB⁸"), "{none}");
+    assert!(!none.contains("\n|"), "{none}");
+}
+
+/// On a CSV of KB⁶ prover A has no figure: in each candidate's tables its
+/// columns and the ratios over it read "—", and the header says why;
+/// the other candidates' columns are filled.
+#[test]
+fn kb6_tables_have_no_prover_a_figures() {
+    use pq_bench::{report_b, report_stir, report_whir};
+    let kb6 = |prover: Prover| Csv {
+        file: format!("kb6-{}.csv", prover.name()),
+        records: renamed_kb6(&committed(prover.csv_stem())),
+    };
+    let (fri, stir, whir) = (kb6(Prover::BFri), kb6(Prover::BStir), kb6(Prover::BWhir));
+    let docs = [
+        report_b::markdown(&fri.records, &[]),
+        report_stir::markdown_with(&stir.records, None, &fri, None, None),
+        report_whir::markdown_with(&whir.records, None, &fri, &stir, None, None, None),
+    ];
+    for (doc, others) in docs.iter().zip([0, 1, 2]) {
+        assert!(!doc.contains("NaN") && !doc.contains("inf "), "{doc}");
+        let (headline, rest) = doc
+            .split_once("### Per suite and extension\n\n")
+            .expect("the headline");
+        let per_cell = rest.split("\n\n").next().expect("the table");
+        let mut tables = vec![per_cell.to_string()];
+        tables.extend(headline.split("**Smallest").skip(1).map(|t| {
+            let lines: Vec<&str> = t.lines().filter(|l| l.starts_with('|')).collect();
+            lines.join("\n")
+        }));
+        assert_eq!(tables.len(), 4);
+        for table in &tables {
+            let head: Vec<&str> = table.lines().next().expect("a head").split('|').collect();
+            let head: Vec<&str> = head[1..head.len() - 1].iter().map(|h| h.trim()).collect();
+            // Prover A's columns: those that name it, and, in the headline, the
+            // bytes and times after its configuration.
+            let mut of_a: BTreeSet<usize> = (0..head.len())
+                .filter(|&i| head[i].contains("/ A") || head[i].starts_with("A "))
+                .collect();
+            if let Some(i) = head.iter().position(|h| *h == "prover A") {
+                of_a.extend([i, i + 1, i + 2]);
+            }
+            assert!(of_a.len() >= 4, "{head:?}");
+            let rows = md_rows(table);
+            assert!(!rows.is_empty());
+            for row in &rows {
+                for &i in &of_a {
+                    assert_eq!(row[i], "—", "{}: {row:?}", head[i]);
+                }
+            }
+            // The ratios over the other candidates are there.
+            for other in ["/ FRI", "/ STIR"] {
+                for (i, _) in head.iter().enumerate().filter(|(_, h)| h.contains(other)) {
+                    assert!(rows.iter().any(|r| r[i] != "—"), "{}", head[i]);
+                }
+            }
+        }
+        let sources = doc.lines().find(|l| l.starts_with("- **Sources.**"));
+        assert_eq!(sources.is_some(), others > 0);
+        if let Some(line) = sources {
+            assert!(
+                line.starts_with("- **Sources.** Prover A does not take KB⁶: its columns read “—”. B-FRI's figures are those of its CSV of the same suites (`kb6-b-fri.csv`)"),
+                "{line}"
+            );
+            assert_eq!(line.contains("`kb6-b-stir.csv`"), others == 2, "{line}");
+            assert!(!line.contains("prover-a"), "{line}");
+        }
+    }
+}
+
+/// The binary's `--markdown` on a CSV of KB⁶: B-FRI's needs no peer,
+/// B-STIR's and B-WHIR's the other candidates' and never prover A's;
+/// `--siblings` gives kb-rpo-p2's siblings and is refused where it is not
+/// used; provers A and A2 refuse the CSV.
+#[test]
+fn kb6_markdown_reads_its_peers_and_siblings() {
+    let dir = scratch("kb6-markdown");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let write = |stem: &str, records: &[Record]| {
+        table::write(&dir.join(format!("{stem}.csv")), records).expect("write the CSV");
+    };
+    // The four suites' rows and the mixed suites', both renamed to KB⁶.
+    let four = committed(Prover::BFri.csv_stem());
+    let mixed = renamed_mixed(&four);
+    write("mixed", &mixed);
+    write("four", &four);
+    write("kb6", &[renamed_kb6(&four), renamed_kb6(&mixed)].concat());
+    write("kb6-four", &renamed_kb6(&four));
+    let stir = committed(Prover::BStir.csv_stem());
+    write("kb6-stir", &renamed_kb6(&stir));
+    write("mixed-stir", &renamed_mixed(&stir));
+    let args = |prover: &'static str, csv: &'static str| {
+        [
+            "--prover",
+            prover,
+            "--markdown",
+            "--out",
+            dir_str,
+            "--csv",
+            csv,
+        ]
+    };
+    let run = |args: &[&str]| -> String {
+        let out = matrix(args).output().expect("run the matrix binary");
+        assert!(out.status.success(), "{out:?}");
+        text(&out).0
+    };
+    let title = "## KB⁶ next to KB⁵ and KB⁸";
+    let alone = run(&args("b-fri", "kb6"));
+    assert!(alone.starts_with("Prover A does not take KB⁶"), "{alone}");
+    assert!(alone.contains("## Headline: prover B against prover A"));
+    assert!(!alone.contains("## Against the parent suites"));
+    let (_, section) = alone.split_once(title).expect("the section");
+    assert!(section.contains("Missing: `kb-rpo-p2`"));
+    assert!(section.contains("2026-12-11-prover-b-fri.csv"));
+    let with = run(&[&args("b-fri", "kb6")[..], &["--siblings", "mixed"]].concat());
+    let (_, section) = with.split_once(title).expect("the section");
+    assert!(section.contains("`mixed.csv`") && !section.contains("Missing"));
+    // KB⁶'s rows are KB⁸'s renamed: the same bytes.
+    let budget = section
+        .split("### Same parameters")
+        .next()
+        .expect("a table");
+    let lines: Vec<&str> = budget.lines().filter(|l| l.starts_with('|')).collect();
+    let rows = md_rows(&lines.join("\n"));
+    assert_eq!(rows.len(), 2 * 3 * 3 * 2);
+    for suite in ["kb-p2", "kb-rpo", "kb-rpo-p2"] {
+        let kb8: Vec<&Vec<String>> = rows
+            .iter()
+            .filter(|r| r[3] == format!("{suite} KB⁸"))
+            .collect();
+        assert_eq!(kb8.len(), 6);
+        assert!(kb8.iter().all(|r| r[10] == "1.00" || r[10] == "—"));
+        assert!(kb8.iter().any(|r| r[10] == "1.00"), "{suite}");
+    }
+    let refused = |args: [&str; 7], extra: &[&str], error: &str| {
+        assert_refused(&[&args[..], extra].concat(), error);
+    };
+    let kb6 = args("b-fri", "kb6");
+    refused(kb6, &["--peers", "a=four"], "prover A does not take KB⁶");
+    refused(kb6, &["--peers", "a2=four"], "prover A2 does not take KB⁶");
+    refused(
+        kb6,
+        &["--siblings", "absent"],
+        "`absent.csv` does not exist",
+    );
+    for stem in ["four", "mixed-stir"] {
+        let error = "holds no row of b-fri on kb-rpo-p2 over KB⁵ or KB⁸";
+        refused(kb6, &["--siblings", stem], error);
+    }
+    for csv in ["kb6-four", "four", "mixed"] {
+        let error = "holds no row of kb-rpo-p2 over KB⁶";
+        refused(args("b-fri", csv), &["--siblings", "mixed"], error);
+    }
+    refused(args("a", "kb6"), &[], "prover A does not take KB⁶");
+    refused(args("a2", "kb6"), &[], "prover A2 does not take KB⁶");
+    let stir = args("b-stir", "kb6-stir");
+    refused(stir, &[], "holds rows of KB⁶: --peers needs b-fri=<stem>");
+    refused(stir, &["--peers", "a=four"], "prover A does not take KB⁶");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// B-WHIR's whole `--markdown` on a CSV of KB⁶, next to B-FRI's and B-STIR's,
+/// its first-fold table sized on KB⁶.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: sizes the first-fold table")]
+fn kb6_whir_markdown_reads_both_candidates() {
+    let dir = scratch("kb6-whir");
+    for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let records = renamed_kb6(&committed(prover.csv_stem()));
+        table::write(&dir.join(format!("{}.csv", prover.name())), &records).expect("write");
+    }
+    let out = matrix(&["--prover", "b-whir", "--markdown", "--csv", "b-whir"])
+        .args(["--peers", "b-fri=b-fri,b-stir=b-stir", "--out"])
+        .arg(&dir)
+        .output()
+        .expect("run the matrix binary");
+    assert!(out.status.success(), "{out:?}");
+    let (stdout, _) = text(&out);
+    assert!(stdout.starts_with("Every comparator restricted to this CSV's suites and extensions (kb-p2 KB⁶, kb-rpo KB⁶), from b-fri: `b-fri.csv`, b-stir: `b-stir.csv`."));
+    let (_, first_fold) = stdout.split_once("### First fold\n\n").expect("the table");
+    let first_fold = first_fold.split("\n\n").next().expect("a table");
+    let rows = md_rows(first_fold);
+    // Two statements and two suites per regime in the shape sweep.
+    assert!(
+        rows.iter().any(|r| r[0] == "shape" && r[2] == "4"),
+        "{rows:?}"
+    );
+    assert!(stdout.contains("## KB⁶ next to KB⁵ and KB⁸"));
     std::fs::remove_dir_all(&dir).ok();
 }
