@@ -28,6 +28,8 @@
 //! - `stir_first_fold_enters_fold_term_and_leaves`: `ε_fold`, the input
 //!   leaf arity, `n_D` and the size model's input leaves follow
 //!   `log_first_folding`, not `log_folding`.
+//! - `stir_tunes_kb6_in_every_regime`: the parameter search finds a KB⁶
+//!   configuration, which the prover accepts, on kb-p2 and kb-rpo.
 //! - `stir_tuned_rows_reach_128`, `stir_tuner_takes_the_smallest_s`
 //!   (release): the parameter search on the main matrix.
 //! - `stir_size_model_within_1_5_percent` (release): the size model against
@@ -35,6 +37,7 @@
 //!   proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
+use p3_koala_bear::KoalaBear;
 use pq_air::AirSuite;
 use pq_circuit::mutations;
 use pq_circuit::statements::pol::pol_circuit;
@@ -1356,6 +1359,45 @@ fn stir_tuned_rows_reach_128() {
         }
     }
     assert!(feasible >= 150, "{feasible} feasible cells");
+}
+
+/// KB⁶ has a configuration with STIR in every regime on both KoalaBear
+/// suites, at blowup 16 (PoL): it composes to 128 bits and the prover
+/// accepts it.
+#[test]
+fn stir_tunes_kb6_in_every_regime() {
+    fn check<S>()
+    where
+        S: AirSuite<F = KoalaBear>,
+    {
+        let hash = HashConfig::of_suite::<S>();
+        let zk = ZkShape {
+            salt_elems: salt::<S>(),
+        };
+        let inst = instance::<S, Kb6>(StatementId::POL, pol_circuit::<S>());
+        for regime in Regime::ALL {
+            let at = format!("{} {regime:?}", S::NAME);
+            let target = main_target(regime, 4);
+            let (params, stir, report) =
+                match prover_b_stir::tune_stir(&inst, &target, Extension::KB6, &hash, &zk)
+                    .expect("tune")
+                {
+                    BTunedStir::Feasible {
+                        params,
+                        stir,
+                        report,
+                    } => (params, stir, report),
+                    BTunedStir::Infeasible { reason } => panic!("{at}: infeasible: {reason}"),
+                };
+            assert_eq!(report.regime, regime, "{at}");
+            assert!(report.passes_128 && report.zk.passes_128, "{at}");
+            let (verdict, _) =
+                prover_verdict::<S, Kb6>(StatementId::POL, pol_circuit::<S>(), &params, &stir);
+            assert_eq!(verdict, Verdict::Accepted, "{at}");
+        }
+    }
+    check::<KbP2>();
+    check::<KbRpo>();
 }
 
 /// The search takes the smallest `s`: 0 in proven-UDR and the conjectured
