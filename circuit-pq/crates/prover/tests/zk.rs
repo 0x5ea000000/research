@@ -11,8 +11,8 @@
 //!   `fill_bytes` writes words in little-endian order; `from_seed(s)` is the
 //!   hedge stream of `bytes_to_elems(s)` and `from_rng` seeds with 32 bytes.
 //! - The challenge predicates of the retry loop (every build): `α` in a
-//!   proper subfield (KB⁸ through its subfield `F_{p^4}`), `ζ` in the
-//!   trace domain `H′` or in the LDE coset.
+//!   proper subfield (KB⁸ through its subfield `F_{p^4}`), `ζ = 0`, `ζ` in
+//!   the trace domain `H′` or in the LDE coset.
 //! - Proofs (release builds only):
 //!   - `fresh_key_verifies_in_zk`: a verifier that rebuilds
 //!     the key from the circuit and the configuration accepts an honest ZK
@@ -27,16 +27,20 @@
 //!   - `same_entropy_same_proof`: identical inputs (statement, witness,
 //!     attempt and entropy) give the same proof bytes, and another attempt
 //!     counter another proof;
-//!   - `retry_on_forced_bad_alpha` / `retry_on_forced_bad_zeta`: a predicate that rejects the first `n` challenges makes the
-//!     prover retry `n` times with fresh randomness; the proof verifies and
-//!     its challenges are none of the rejected ones; `n ≥ 8` gives
-//!     `TooManyRetries` after 8 attempts, without a panic;
-//!   - `prover_panics`: Plonky3's LDE-coset panic is a
-//!     rejected attempt, retried; any other panic is returned at once as
-//!     `ZkProveError::Panic`, not retried;
+//!   - `retry_on_forced_bad_alpha` / `retry_on_forced_bad_zeta`: a predicate
+//!     that rejects the first `n` challenges makes the prover retry `n` times
+//!     with fresh randomness; the proof verifies and its challenges are none
+//!     of the rejected ones; `n ≥ 8` gives `TooManyRetries` after 8 attempts,
+//!     without a panic;
+//!   - `prover_panics`: Plonky3's panics on `ζ` in the LDE coset and at
+//!     `ζ = 0` are rejected attempts, retried; any other panic is returned at
+//!     once as `ZkProveError::Panic`, not retried;
 //!   - `zk_verify_with_non_zk_key_rejected`: a proof of the other mode's
 //!     degree (a ZK proof against a non-ZK verifier, or the reverse) is the
 //!     distinct `VerifyError::ZkMismatch`, never a panic.
+//! - `minimum_configuration_proves`: a statement wrapper with the named
+//!   minimum configuration.
+//! - `zero_point_panics_with_the_pinned_message`: Plonky3's panic at `ζ = 0`.
 //! - `logup_budget_at_zk_height`: every statement's
 //!   `Σ weight × height < p` at the ZK-randomized height `2h`; the margins
 //!   are printed.
@@ -67,8 +71,10 @@ use pq_primitives::{
     path_root, proof_rng_stream,
 };
 use pq_prover::retry::{
-    Challenges, LDE_COSET_PANIC, MAX_ATTEMPTS, prove_until_good, prove_until_good_with_hook, replay,
+    Challenges, LDE_COSET_PANIC, MAX_ATTEMPTS, ZERO_POINT_PANIC, prove_until_good,
+    prove_until_good_with_hook, replay,
 };
+use pq_prover::statements::ZkPol;
 use pq_prover::{
     Binding, BulkRng, GlZkConfig, KbZkConfig, ProofRng, StatementId, ZkConfig, ZkParams, ZkProof,
     ZkProveError, circuit_digest, os_entropy, salt_elems,
@@ -312,8 +318,8 @@ fn rng_bytes_seed_and_fork<S: Suite>() {
 // Challenge predicates
 
 /// `α ∈ F` (and, for KB⁸, `α ∈ F_{p^4}`) is in a proper subfield; a random
-/// `α` is not. `ζ` in `H′` or in the LDE coset is caught; a random `ζ` is
-/// not.
+/// `α` is not. `ζ = 0` and `ζ` in `H′` or in the LDE coset are caught; a
+/// random `ζ` is not.
 fn challenge_predicates<F, EF>()
 where
     F: TwoAdicField + PrimeField64,
@@ -361,6 +367,20 @@ where
     let lde = F::GENERATOR * F::two_adic_generator(log_lde).exp_u64(77);
     let c = at(rng.random(), EF::from(lde));
     assert!(c.zeta_in_lde_coset() && !c.zeta_in_trace_domain() && !c.is_good());
+    let c = at(rng.random(), EF::ZERO);
+    assert!(!c.zeta_in_lde_coset() && !c.zeta_in_trace_domain());
+    assert!(!c.alpha_in_proper_subfield() && !c.is_good());
+}
+
+/// Plonky3's opening panics at the point `0` with [`ZERO_POINT_PANIC`], the
+/// message the retry loop recognizes.
+#[test]
+fn zero_point_panics_with_the_pinned_message() {
+    let panic = std::panic::catch_unwind(|| {
+        p3_matrix::interpolation::compute_adjusted_weights(Kb5::ZERO, &[Kb5::ONE])
+    })
+    .expect_err("no weights at 0");
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&ZERO_POINT_PANIC));
 }
 
 // ---------------------------------------------------------------------------
@@ -769,11 +789,11 @@ macro_rules! zk_tests {
             }
 
             /// A panic of Plonky3's prover: the LDE-coset one ("Tried to
-            /// invert zero", as `&str` or `String`) is a rejected attempt,
-            /// retried with fresh randomness (`ZkProveError::Panic` once
-            /// every attempt hits it: a deterministic inversion of zero);
-            /// any other returns at once as `ZkProveError::Panic` with its
-            /// message, never retried.
+            /// invert zero", as `&str` or `String`) and the one at `ζ = 0`
+            /// are rejected attempts, retried with fresh randomness
+            /// (`ZkProveError::Panic` once every attempt hits it: a
+            /// deterministic inversion of zero); any other returns at once as
+            /// `ZkProveError::Panic` with its message, never retried.
             #[test]
             #[cfg_attr(debug_assertions, ignore = "proving: release builds only")]
             fn prover_panics() {
@@ -801,9 +821,12 @@ macro_rules! zk_tests {
                     if a == 1 {
                         panic!("{LDE_COSET_PANIC}");
                     }
+                    if a == 2 {
+                        std::panic::panic_any(ZERO_POINT_PANIC);
+                    }
                 })
-                .expect("retried past the LDE-coset panics");
-                assert_eq!(attempts, 3);
+                .expect("retried past the panics on ζ");
+                assert_eq!(attempts, 4);
                 zk.verify(&circuit, &publics, &[], &proof)
                     .expect("verifier");
 
@@ -819,6 +842,14 @@ macro_rules! zk_tests {
                     Err(ZkProveError::Panic(msg)) => {
                         assert!(msg.contains(LDE_COSET_PANIC), "{msg}")
                     }
+                    other => panic!("expected ZkProveError::Panic, got {:?}", other.err()),
+                }
+                let result = run(&mut |a| match a {
+                    0 => std::panic::panic_any(LDE_COSET_PANIC),
+                    _ => std::panic::panic_any(ZERO_POINT_PANIC),
+                });
+                match result {
+                    Err(ZkProveError::Panic(msg)) => assert_eq!(msg, ZERO_POINT_PANIC),
                     other => panic!("expected ZkProveError::Panic, got {:?}", other.err()),
                 }
 
@@ -1021,4 +1052,26 @@ fn logup_budget_at_zk_height() {
     logup_budget::<GlRpo>();
     logup_budget::<KbP2>();
     logup_budget::<KbRpo>();
+}
+
+/// The statement wrappers with the named minimum configuration
+/// (`ZkParams::minimum`, whose level `pq-security`'s tests check): a PoL
+/// proof under it verifies, and not under other parameters.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "proving: release builds only")]
+fn minimum_configuration_proves() {
+    type Pol = ZkPol<KbRpo, Kb5, 24, 9, 5>;
+    let case = read_vectors::<KbRpo>(&vectors_dir::<KbRpo>())
+        .expect("vectors")
+        .pol;
+    let pol = Pol::minimum().expect("setup");
+    let params = ZkParams::minimum::<KoalaBear>(5);
+    assert_eq!(*pol.prepared().config().params(), params);
+    assert_eq!((params.num_queries, params.log_blowup), (135, 3));
+    assert_eq!(ZkParams::minimum::<Goldilocks>(3).num_queries, 137);
+    let (proof, outputs) = pol.prove(&case.public, &case.witness).expect("prover");
+    pol.verify(&case.public, &outputs, &proof)
+        .expect("verifier");
+    let baseline = Pol::new(ZkParams::baseline(5)).expect("setup");
+    assert!(baseline.verify(&case.public, &outputs, &proof).is_err());
 }

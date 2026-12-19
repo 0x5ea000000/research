@@ -49,6 +49,7 @@
 //! would, and pin the exact `CheckError` (and row). Proving tests run in
 //! release builds only.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 use num_bigint::BigUint;
@@ -302,8 +303,9 @@ fn shape<S: AirSuite>() {
 
 fn poq_degree<S: AirSuite>() {
     let t = poq_circuit_wires::<S>();
-    // The AIR has degree 3 (kb-rpo: 4); without zero knowledge Plonky3 packs
-    // the LogUp columns within the quotient bucket, up to `2^2 + 1 = 5`.
+    // The AIR has degree 3 (the RPO suites 4); without zero knowledge Plonky3
+    // packs the LogUp columns within the quotient bucket, up to 3 (the RPO
+    // suites `2^2 + 1 = 5`).
     assert!(t.circuit.max_constraint_degree() <= 5);
     assert_eq!(t.circuit.check_next_row_reads(), Ok(()));
 }
@@ -361,6 +363,21 @@ fn k_part_byte_length_aliases<S: AirSuite>() {
         assert_eq!(short.len(), elems.len() - 1, "15 bytes (KoalaBear)");
         assert_eq!(short[..], elems[..elems.len() - 1]);
     }
+}
+
+/// `poq_witness` refuses an `index` of more than 20 bits (Q2), as another
+/// shape: on KoalaBear `p + i` would reach the circuit as `i`.
+fn witness_index_is_bounded<S: AirSuite>() {
+    let v = read_vectors::<S>(&vectors_dir::<S>()).expect("vectors");
+    let encodes = |index: u32| {
+        let mut witness = v.poq[0].witness.clone();
+        witness.index = index;
+        std::panic::catch_unwind(AssertUnwindSafe(|| poq_witness::<S>(&witness))).is_ok()
+    };
+    assert!(encodes((1 << 20) - 1));
+    assert!(!encodes(1 << 20));
+    // KoalaBear's `p + 5`.
+    assert!(!encodes(0x7F00_0001 + 5));
 }
 
 /// N6, public part: the honest proof fails `verify` with any one public
@@ -537,6 +554,11 @@ macro_rules! suite_tests {
             #[test]
             fn shape() {
                 super::shape::<S>();
+            }
+
+            #[test]
+            fn witness_index_is_bounded() {
+                super::witness_index_is_bounded::<S>();
             }
 
             #[test]

@@ -1,6 +1,7 @@
 //! Soundness, grinding, quantum and zero-knowledge calculator of prover A
 //! (Plonky3's batch STARK with the hiding FRI PCS, unpatched, in zero
-//! knowledge) and of prover B with FRI ([`prover_b`]).
+//! knowledge), of prover B with FRI ([`prover_b`]) and of prover A2
+//! ([`prover_a2`]).
 //!
 //! Every figure comes from the configuration and the instance shape: no bit
 //! count is entered by hand.
@@ -50,6 +51,10 @@
 //!   terms (ePrint 2024/390, Lemma 5.4) after the same STARK-level terms,
 //!   its search and, in [`prover_b_size`], its proof size; with WHIR
 //!   ([`prover_b_whir`]): WHIR's (ePrint 2024/1586, Theorem 5.2), likewise.
+//! - **Prover A2** ([`prover_a2`], [`prover_a2_size`]): the same terms on
+//!   A2's shape (spec §13: Plonky3's batching, one power per committed base
+//!   column and point), its refusals, its zero-knowledge terms with the
+//!   restarts in the abort term, its parameter search and its proof size.
 //!
 //! The calculator fails closed: a configuration below 128 bits is reported as
 //! failing whatever the margin (no bit count is rounded up), and an unknown
@@ -61,6 +66,8 @@ pub mod composition;
 pub mod hash;
 mod instance;
 pub mod pow;
+pub mod prover_a2;
+pub mod prover_a2_size;
 pub mod prover_b;
 pub mod prover_b_size;
 pub mod prover_b_stir;
@@ -393,7 +400,10 @@ impl FriShape {
     }
 
     /// Plonky3's preconditions on the shape for an instance whose committed
-    /// height is `2^log_trace`, and the field's proof-of-work cap.
+    /// height is `2^log_trace`, the LDE coset within the field's two-adicity
+    /// and the field's proof-of-work cap: what prover A refuses
+    /// (`pq_prover::ZkConfig::new`, `ZkConfig::check_circuit`), but for the
+    /// salt rule, which the report states ([`zk::ZkTerms::salts_ok`]).
     pub(crate) fn validate(&self, log_trace: usize, field: BaseField) -> Result<(), Error> {
         let fail = |why: String| Err(Error::InvalidShape(why));
         if self.log_blowup == 0 {
@@ -409,6 +419,15 @@ impl FriShape {
             return fail(format!(
                 "the committed height 2^{log_trace} must exceed the final polynomial 2^{}",
                 self.log_final_poly_len
+            ));
+        }
+        let (log_lde, two_adicity) = (
+            log_trace.saturating_add(self.log_blowup),
+            field.two_adicity(),
+        );
+        if log_lde > two_adicity {
+            return fail(format!(
+                "the LDE coset 2^{log_lde} exceeds the two-adicity 2^{two_adicity}"
             ));
         }
         if self.grinding.max() > field.max_pow_bits() {

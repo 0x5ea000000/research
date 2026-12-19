@@ -6,6 +6,7 @@ members = [
     "crates/circuit",
     "crates/primitives",
     "crates/prover",
+    "crates/prover-a2",
     "crates/prover-b",
     "crates/security",
     "crates/statements",
@@ -56,6 +57,7 @@ pq-air = { path = "crates/air" }
 pq-circuit = { path = "crates/circuit" }
 pq-primitives = { path = "crates/primitives" }
 pq-prover = { path = "crates/prover" }
+pq-prover-a2 = { path = "crates/prover-a2" }
 pq-prover-b = { path = "crates/prover-b" }
 pq-security = { path = "crates/security" }
 pq-statements = { path = "crates/statements" }

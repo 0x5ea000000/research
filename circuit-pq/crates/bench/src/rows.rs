@@ -57,13 +57,17 @@ pub const EXTENDED_LOG_ARITIES: [usize; 2] = [3, 4];
 /// (`Instance::from_circuit(circuit, true)`).
 pub struct Instances(BTreeMap<(&'static str, CircuitKind), Instance>);
 
-fn circuit_instance<S: AirSuite>(kind: CircuitKind) -> Instance {
-    let circuit: Circuit<S> = match kind {
+/// The circuit `kind` on suite `S`.
+pub(crate) fn circuit_of<S: AirSuite>(kind: CircuitKind) -> Circuit<S> {
+    match kind {
         CircuitKind::Transfer => transfer_circuit::<S>(),
         CircuitKind::Pol => pol_circuit::<S>(),
         CircuitKind::Poq => poq_circuit::<S>(),
-    };
-    Instance::from_circuit(&circuit, true)
+    }
+}
+
+fn circuit_instance<S: AirSuite>(kind: CircuitKind) -> Instance {
+    Instance::from_circuit(&circuit_of::<S>(kind), true)
 }
 
 /// The zero-knowledge instance of `statement`'s circuit in `suite_ext`'s
@@ -381,6 +385,14 @@ pub struct Figures {
     pub budget_ok: bool,
 }
 
+/// The report of `regime` among `reports` (`assess`'s, one per regime).
+pub(crate) fn report_of(reports: &[Report], regime: Regime) -> &Report {
+    reports
+        .iter()
+        .find(|r| r.regime == regime)
+        .expect("a report per regime")
+}
+
 impl Figures {
     /// The figures of `reports` (`assess`'s, in `Regime::ALL` order) for
     /// `fri`.
@@ -394,7 +406,7 @@ impl Figures {
             expected_hashes: fri.grinding.work(fold_rounds, has_lookups),
             bits: pick(|r| r.composed_bits),
             binding: core::array::from_fn(|i| reports[i].binding_term),
-            jb_m: reports[1].m,
+            jb_m: report_of(reports, Regime::ProvenJb).m,
             quantum: pick(|r| r.quantum_bits),
             zk_total: zk.total,
             salt_bits: zk.salt_bits,
@@ -524,6 +536,11 @@ pub fn poq_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
 /// The baseline rows: every statement, suite and extension of `suites` at
 /// `ZkParams::baseline` (the non-ZK baseline's FRI parameters, in zero knowledge).
 pub fn baseline_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
+    evaluate_all(instances, &baseline_specs(suites))
+}
+
+/// The specs of [`baseline_rows`].
+pub fn baseline_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
         for &suite_ext in suites {
@@ -546,7 +563,7 @@ pub fn baseline_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
             });
         }
     }
-    evaluate_all(instances, &specs)
+    specs
 }
 
 /// The grinding trade-off: for the smallest ZKTransfer and PoL row of `main`
@@ -597,6 +614,11 @@ pub const MODEL_CHECK_SHAPES: [(usize, usize, usize); 5] =
 /// a final polynomial of 32, so these shapes check `pq_security::size`
 /// where no top-ranked row does.
 pub fn model_check_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> {
+    evaluate_all(instances, &model_check_specs(suites))
+}
+
+/// The specs of [`model_check_rows`].
+pub fn model_check_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
     for suite_ext in SuiteExt::model_check(suites) {
         for (log_arity, log_final, cap) in MODEL_CHECK_SHAPES {
@@ -618,7 +640,7 @@ pub fn model_check_rows(instances: &Instances, suites: &[SuiteExt]) -> Vec<Row> 
             });
         }
     }
-    evaluate_all(instances, &specs)
+    specs
 }
 
 /// One cell of the FRI shape sweep: a statement, suite and extension and
@@ -631,6 +653,16 @@ pub struct FriCell {
     pub evaluated: usize,
     /// The feasible ones, by expected bytes.
     pub ranked: Vec<Row>,
+}
+
+/// The shapes of one FRI shape cell without the caps, `(log_arity,
+/// log_final)`: every arity of [`LOG_ARITIES`] × final length of
+/// [`LOG_FINALS`].
+pub fn fri_shapes() -> Vec<(usize, usize)> {
+    LOG_ARITIES
+        .into_iter()
+        .flat_map(|log_arity| LOG_FINALS.map(|log_final| (log_arity, log_final)))
+        .collect()
 }
 
 /// The FRI shape sweep: for every (ZKTransfer or PoL, suite and extension,
@@ -651,21 +683,19 @@ pub fn fri_cells(instances: &Instances, main: &[Row]) -> Vec<FriCell> {
                 let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
                 let mut ranked = Vec::new();
-                for log_arity in LOG_ARITIES {
-                    for log_final in LOG_FINALS {
-                        for cap in CAPS {
-                            let spec = Spec {
-                                section: Section::FriShape,
-                                log_arity,
-                                log_final,
-                                cap,
-                                ..best.spec
-                            };
-                            evaluated += 1;
-                            let row = evaluate(&spec, instance);
-                            if row.status == Status::Feasible {
-                                ranked.push(row);
-                            }
+                for (log_arity, log_final) in fri_shapes() {
+                    for cap in CAPS {
+                        let spec = Spec {
+                            section: Section::FriShape,
+                            log_arity,
+                            log_final,
+                            cap,
+                            ..best.spec
+                        };
+                        evaluated += 1;
+                        let row = evaluate(&spec, instance);
+                        if row.status == Status::Feasible {
+                            ranked.push(row);
                         }
                     }
                 }

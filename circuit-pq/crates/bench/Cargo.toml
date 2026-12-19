@@ -1,6 +1,6 @@
 [package]
 name = "pq-bench"
-description = "Benchmark matrices of prover A and of prover B with FRI in zero knowledge: every statement, suite, extension, regime and FRI shape sized to 128 classical bits by pq-security, then proven, verified and measured."
+description = "Benchmark matrices of provers A and A2 and of prover B in zero knowledge: every statement, suite, extension, regime and FRI shape sized to 128 classical bits by pq-security, then proven, verified and measured."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ pq-air.workspace = true
 pq-circuit.workspace = true
 pq-primitives.workspace = true
 pq-prover.workspace = true
+pq-prover-a2.workspace = true
 pq-prover-b.workspace = true
 pq-security.workspace = true
 pq-statements.workspace = true
@@ -26,7 +27,7 @@ serde_json.workspace = true
 default = ["parallel"]
 # Plonky3's multi-threaded prover and proof-of-work search (rayon): the matrix
 # measures one thread (`RAYON_NUM_THREADS=1`) and rayon's default pool.
-parallel = ["pq-circuit/parallel", "pq-prover/parallel", "pq-prover-b/parallel"]
+parallel = ["pq-circuit/parallel", "pq-prover/parallel", "pq-prover-a2/parallel", "pq-prover-b/parallel"]
 # Prover B's per-phase timers, for the `profile_b` binary.
 profile-b = ["pq-prover-b/profile"]
 
@@ -36,8 +37,10 @@ name = "profile_b"
 required-features = ["profile-b"]
 
 [dev-dependencies]
-# The A/B cross-check (`tests/cross.rs`): the circuit's mutation inventory and
-# Keccak test configuration, and B proving a given (mutated) trace.
+# The cross-check of the provers (`tests/cross.rs`): the circuit's mutation
+# inventory and Keccak test configuration, and A2 and B proving a given
+# (mutated) trace.
 pq-circuit = { workspace = true, features = ["test-config"] }
+pq-prover-a2 = { workspace = true, features = ["test-config"] }
 pq-prover-b = { workspace = true, features = ["test-config"] }
 rayon.workspace = true

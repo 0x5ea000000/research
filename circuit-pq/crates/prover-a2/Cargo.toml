@@ -1,0 +1,57 @@
+[package]
+name = "pq-prover-a2"
+description = "Prover A2 of the PQ Logos circuits: Plonky3's FRI polynomial commitment scheme and Merkle trees, unpatched, around prover B's masks, randomizer, quotient chunks and canonical encoding."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The Plonky3 crates A2 may use are fixed by `tests/deps.rs`; of
+# p3-batch-stark it calls `prover::quotient_values` and the `folder`
+# module only.
+[dependencies]
+p3-air.workspace = true
+p3-batch-stark.workspace = true
+p3-challenger.workspace = true
+p3-commit.workspace = true
+p3-dft.workspace = true
+p3-field.workspace = true
+p3-fri.workspace = true
+p3-lookup.workspace = true
+p3-matrix.workspace = true
+p3-maybe-rayon.workspace = true
+p3-merkle-tree.workspace = true
+p3-uni-stark.workspace = true
+pq-air.workspace = true
+pq-circuit.workspace = true
+pq-primitives.workspace = true
+# The proof hash's Plonky3 types, the transcript (the §1.5 duplex), the
+# generators, statement IDs and the O6 circuit digest.
+pq-prover.workspace = true
+# B's masks and quotient split (`zk::masks`), its extensions (`BExt`) and
+# its canonical element encoding (`encode`).
+pq-prover-b.workspace = true
+# The configuration's sizes and refusals (`prover_a2::dims_for`), shared
+# with the calculator so that both refuse the same configurations.
+pq-security.workspace = true
+# `SeedableRng::from_rng`: the key's public salts, as prover A's.
+rand.workspace = true
+
+[features]
+default = ["parallel"]
+# Multi-threaded constraint evaluation, FFTs and FRI (Plonky3's `parallel`
+# features), and parallel bulk randomness.
+parallel = ["p3-maybe-rayon/parallel", "pq-prover/parallel"]
+# Test-only entry points, hidden from the documentation: a configuration on a
+# shared circuit (`new_shared`), the prover of a given trace, unchecked
+# (`prove_trace`), the prover with forced restarts, the record of each
+# attempt's draws and committed rows, the cheating provers, and the verifier
+# at a forced out-of-domain point.
+test-config = []
+
+[dev-dependencies]
+pq-prover-a2 = { path = ".", features = ["test-config"] }
+# The statements' honest instances (`mutations`).
+pq-circuit = { workspace = true, features = ["test-config"] }
+p3-goldilocks.workspace = true
+p3-koala-bear.workspace = true

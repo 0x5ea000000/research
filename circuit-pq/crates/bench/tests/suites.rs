@@ -24,7 +24,7 @@ use std::process::{Command, Output};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW};
 use pq_bench::rows_b::{self, BInstances};
 use pq_bench::spec::Prover;
-use pq_bench::table::{self, Record};
+use pq_bench::table::{self, Csv, Record};
 use pq_bench::{Instances, Section, Spec, Statement, SuiteExt};
 use pq_security::Regime;
 
@@ -733,11 +733,11 @@ fn mixed_comparators_hold_the_csv_suites_only() {
 }
 
 /// The parents section: per row of a mixed CSV, the same prover's rows of
-/// its two parents at the same parameters, and per statement, regime and
-/// mixed suite the smallest proof of each within the budget. On a mixed CSV
-/// that is its RPO parent's rows renamed, the mixed and RPO cells agree
-/// everywhere, and the Poseidon2 parent's are the committed rows of the
-/// same key with the suite replaced.
+/// its two parents at the same parameters, and per statement, mixed suite and
+/// extension, regime and parent the smallest proof of each within the budget.
+/// On a mixed CSV that is its RPO parent's rows renamed, the mixed and RPO
+/// cells agree everywhere, and the Poseidon2 parent's are the committed rows
+/// of the same key with the suite replaced.
 #[test]
 fn parents_section_reads_the_parents_rows() {
     use pq_bench::report::group;
@@ -794,29 +794,275 @@ fn parents_section_reads_the_parents_rows() {
         }
     }
     assert!(p2_differs, "the Poseidon2 parent's rows are read");
-    // Within the budget: 2 statements × 2 mixed suites × 3 regimes.
+    // Within the budget: 2 statements × 4 mixed suites and extensions × 3
+    // regimes × 2 parents.
     let within = within_budget(&mixed, &a);
     let rows = md_rows(&within);
+    assert_eq!(rows.len(), 48);
+    let mut ratios = [0, 0];
+    for row in &rows {
+        let (suite, ext) = row[1].split_once(' ').expect("a suite and extension");
+        let (parent, parent_ext) = row[3].split_once(' ').expect("a suite and extension");
+        assert_eq!(ext, parent_ext, "{row:?}");
+        let rpo = suite.strip_suffix("-p2").expect("a mixed suite");
+        if parent == rpo {
+            assert!(row[10] == "1.00" || row[10] == "—", "{row:?}");
+            assert_eq!(row[12], format!("{suite}: none; {rpo}: none"));
+        } else {
+            assert_eq!(parent, rpo.replace("rpo", "p2"), "{row:?}");
+        }
+        ratios[usize::from(parent == rpo)] += usize::from(row[10] != "—");
+    }
+    assert!(ratios.iter().all(|n| *n > 0), "{within}");
+    // A CSV of one extension: its parents' rows of that extension only.
+    let kb8: Vec<Record> = mixed
+        .iter()
+        .filter(|r| r.get("ext") == "KB8")
+        .cloned()
+        .collect();
+    let rows = md_rows(&within_budget(&kb8, &a));
     assert_eq!(rows.len(), 12);
     for row in &rows {
-        assert!(
-            row[2].starts_with("gl-rpo-p2") || row[2].starts_with("kb-rpo-p2"),
-            "{row:?}"
-        );
-        assert!(
-            row[5].starts_with("gl-rpo") || row[5].starts_with("kb-rpo"),
-            "{row:?}"
-        );
-        assert!(
-            row[8].starts_with("gl-p2") || row[8].starts_with("kb-p2"),
-            "{row:?}"
-        );
-        assert!(row[11] == "1.00" || row[11] == "—", "{row:?}");
+        assert_eq!(row[1], "kb-rpo-p2 KB⁸");
+        assert!(["kb-rpo KB⁸", "kb-p2 KB⁸"].contains(&row[3].as_str()));
     }
-    assert!(rows.iter().any(|r| r[12] != "—"), "{within}");
-    let section = parents(&mixed, &a);
+    let csv = Csv {
+        file: "four.csv".into(),
+        records: a,
+    };
+    let section = parents(&mixed, &csv);
     assert!(section.starts_with("## Against the parent suites\n"));
     assert!(section.contains(&within) && section.contains(&same));
+    assert!(section.contains("`four.csv`"));
+}
+
+/// A parent is compared over the sections both suites hold rows of, for the
+/// same statement, regime and extension: the committed CSVs hold extended
+/// sweeps and grinding rows of the RPO suites only, so a Poseidon2 parent is
+/// never compared with a mixed suite's, which stands next to the ratio as not
+/// paired where it is smaller; and the same the other way round.
+#[test]
+fn parents_are_compared_over_the_sections_both_hold() {
+    use pq_bench::report::{ext_label, group};
+    use pq_bench::report_mixed::within_budget;
+    let extended = |section: &str| section.ends_with("-extended");
+    let check = |mixed: &[Record], four: &[Record]| -> usize {
+        // The sections of a cell and its smallest proof within the budget
+        // over those `keep` accepts.
+        let cell = |csv: &[Record], of: [&str; 4]| -> Vec<Record> {
+            csv.iter()
+                .filter(|r| {
+                    ["statement", "regime", "suite"].map(|c| r.get(c)) == [of[0], of[1], of[2]]
+                        && ext_label(&r.get("ext")) == of[3]
+                })
+                .cloned()
+                .collect()
+        };
+        let sections = |rows: &[Record]| -> BTreeSet<String> {
+            rows.iter().map(|r| r.get("section")).collect()
+        };
+        let best = |rows: &[Record], of: &BTreeSet<String>| -> Option<f64> {
+            rows.iter()
+                .filter(|r| r.get("within_budget") == "true" && r.get("status") == "feasible")
+                .filter(|r| of.contains(&r.get("section")))
+                .filter_map(|r| r.num("bytes_mean"))
+                .min_by(f64::total_cmp)
+        };
+        let mut not_paired = 0;
+        for row in md_rows(&within_budget(mixed, four)) {
+            let (suite, ext) = row[1].split_once(' ').expect("a suite");
+            let parent = row[3].split_once(' ').expect("a suite").0;
+            let sides = [(mixed, suite), (four, parent)]
+                .map(|(csv, suite)| cell(csv, [&row[0], &row[2], suite, ext]));
+            let held = sides.each_ref().map(|rows| sections(rows));
+            let both: BTreeSet<String> = held[0].intersection(&held[1]).cloned().collect();
+            let compared = sides.each_ref().map(|rows| best(rows, &both));
+            for (at, side) in [(4, 0), (7, 1)] {
+                let section = row[at].split(',').next().expect("a section");
+                assert!(section == "none" || both.contains(section), "{row:?}");
+                let only: BTreeSet<String> = held[side].difference(&both).cloned().collect();
+                let left_out =
+                    best(&sides[side], &only).filter(|x| compared[side].is_none_or(|b| *x < b));
+                let shown = compared[side].map_or("—".into(), |b| format!("**{}**", group(b)));
+                match left_out {
+                    Some(x) => {
+                        let note = format!("{shown} (not paired: {}, ", group(x));
+                        assert!(row[at + 1].starts_with(&note), "{note}: {row:?}");
+                        not_paired += 1;
+                    }
+                    None => assert_eq!(row[at + 1], shown, "{row:?}"),
+                }
+            }
+            let ratio = match compared {
+                [Some(m), Some(p)] => format!("{:.2}", m / p),
+                _ => "—".into(),
+            };
+            assert_eq!(row[10], ratio, "{row:?}");
+        }
+        not_paired
+    };
+    for prover in [Prover::A, Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let four = committed(prover.csv_stem());
+        let mixed = renamed_mixed(&four);
+        for p2 in ["gl-p2", "kb-p2"] {
+            assert!(
+                !four
+                    .iter()
+                    .any(|r| r.get("suite") == p2 && extended(&r.get("section")))
+            );
+        }
+        assert!(check(&mixed, &four) > 0, "{prover:?}");
+        // A mixed CSV without extended rows: the RPO parent's are left out.
+        let short: Vec<Record> = mixed
+            .iter()
+            .filter(|r| !extended(&r.get("section")))
+            .cloned()
+            .collect();
+        assert!(check(&short, &four) > 0, "{prover:?}");
+    }
+}
+
+/// The header of B-STIR's and B-WHIR's tables names the CSVs the comparators
+/// were read from: those of the mixed suites on a mixed CSV, the committed
+/// ones else; a re-measurement is said to be one of the same CSVs.
+#[test]
+fn mixed_headers_name_the_csvs_read() {
+    use pq_bench::{report_stir, report_whir};
+    let mixed = |prover: Prover, file: &str| Csv {
+        file: file.into(),
+        records: renamed_mixed(&committed(prover.csv_stem())),
+    };
+    let (a, fri, stir) = (
+        mixed(Prover::A, "mix-a.csv"),
+        mixed(Prover::BFri, "mix-fri.csv"),
+        mixed(Prover::BStir, "mix-stir.csv"),
+    );
+    let whir = renamed_mixed(&committed(Prover::BWhir.csv_stem()));
+    let again = |csv: &Csv| -> Vec<Record> {
+        let measured = csv
+            .records
+            .iter()
+            .find(|r| !r.get("prove_ms_pool").is_empty());
+        vec![measured.expect("a measured row").clone()]
+    };
+    let source = |doc: &str| -> String {
+        let line = doc.lines().find(|l| l.starts_with("- **Sources.**"));
+        line.expect("the sources").to_string()
+    };
+    let of_stir = source(&report_stir::markdown_with(
+        &stir.records,
+        &a,
+        &fri,
+        Some(&again(&fri)),
+        None,
+    ));
+    let of_whir = source(&report_whir::markdown_with(
+        &whir,
+        &a,
+        &fri,
+        &stir,
+        None,
+        Some(&again(&stir)),
+        None,
+    ));
+    assert!(
+        of_stir.starts_with(
+            "- **Sources.** Prover A's figures are those of its CSV of the same suites (`mix-a.csv`) and B-FRI's of its own (`mix-fri.csv`), each from its own run, not from this run. For 1 of B-FRI's rows, re-measured in this run ("
+        ),
+        "{of_stir}"
+    );
+    assert!(
+        of_whir.contains(
+            "(`mix-a.csv`), B-FRI's of its own (`mix-fri.csv`) and B-STIR's of its own (`mix-stir.csv`), each"
+        ),
+        "{of_whir}"
+    );
+    for line in [&of_stir, &of_whir] {
+        assert!(!line.contains("committed"), "{line}");
+        for prover in Prover::ALL {
+            assert!(!line.contains(prover.csv_stem()), "{line}");
+        }
+    }
+    let four = |prover: Prover| Csv {
+        file: format!("{}.csv", prover.csv_stem()),
+        records: Vec::new(),
+    };
+    let doc = report_stir::markdown_with(&[], &four(Prover::A), &four(Prover::BFri), None, None);
+    assert_eq!(
+        source(&doc),
+        "- **Sources.** Prover A's figures are those of its committed CSV (`2026-12-10-prover-a-fast.csv`) and B-FRI's of its own (`2026-12-11-prover-b-fri.csv`), each from its own run on the same machine and setting, not from this run."
+    );
+}
+
+/// B-STIR's and B-WHIR's `--markdown` on mixed CSVs: the header names the
+/// `--peers` CSVs; a re-measurement applies to its rows of the mixed suites
+/// only, and one without any exits with status 2 before anything is printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: sizes the first-fold tables")]
+fn mixed_rechecks_keep_to_the_csv_suites() {
+    let dir = scratch("rechecks");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let write = |stem: &str, records: &[Record]| -> String {
+        let path = dir.join(format!("{stem}.csv"));
+        table::write(&path, records).expect("write the CSV");
+        path.to_str().expect("a UTF-8 path").to_string()
+    };
+    let four = committed(Prover::BFri.csv_stem());
+    let mixed = renamed_mixed(&four);
+    write("mix-a", &renamed_mixed(&committed(Prover::A.csv_stem())));
+    write("mix-fri", &mixed);
+    for prover in [Prover::BStir, Prover::BWhir] {
+        write(prover.name(), &renamed_mixed(&committed(prover.csv_stem())));
+    }
+    let timed = |records: &[Record]| -> Record {
+        let r = records.iter().find(|r| !r.get("prove_ms_pool").is_empty());
+        r.expect("a measured row").clone()
+    };
+    let parent_only = write("parent-only", &[timed(&four)]);
+    let both = write("both", &[timed(&four), timed(&mixed)]);
+    for (prover, peers) in [
+        ("b-stir", "a=mix-a,b-fri=mix-fri"),
+        ("b-whir", "a=mix-a,b-fri=mix-fri,b-stir=b-stir"),
+    ] {
+        let run = |recheck: &str| {
+            let args = [
+                "--prover",
+                prover,
+                "--markdown",
+                "--csv",
+                prover,
+                "--out",
+                dir_str,
+                "--suites",
+                "kb-rpo-p2",
+                "--peers",
+                peers,
+                "--fri-recheck",
+                recheck,
+            ];
+            matrix(&args).output().expect("run the matrix binary")
+        };
+        let out = run(&parent_only);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let (stdout, stderr) = text(&out);
+        assert!(
+            stderr.contains("re-measures no row of b-fri's `mix-fri.csv`"),
+            "{stderr}"
+        );
+        assert!(stdout.is_empty());
+        let out = run(&both);
+        assert!(out.status.success(), "{out:?}");
+        let (stdout, _) = text(&out);
+        assert!(stdout.contains("For 1 of B-FRI's rows, re-measured in this run ("));
+        let line = stdout.lines().find(|l| l.starts_with("- **Sources.**"));
+        let line = line.expect("the sources");
+        assert!(
+            line.contains("`mix-a.csv`") && line.contains("`mix-fri.csv`"),
+            "{line}"
+        );
+        assert!(!line.contains("committed"), "{line}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The binary's `--markdown` on mixed CSVs: B-FRI's needs prover A's CSV of
@@ -866,7 +1112,7 @@ fn mixed_markdown_reads_its_peers() {
     assert!(parents.contains("### Same parameters"));
     for (extra, error) in [
         (&[][..], "--peers needs a=<stem>"),
-        (&["--peers", "a=absent"][..], "absent.csv does not exist"),
+        (&["--peers", "a=absent"][..], "`absent.csv` does not exist"),
         (
             &["--peers", "a=mixed-a,b-stir=mixed-a"][..],
             "b-stir is not a comparator",
@@ -888,6 +1134,25 @@ fn mixed_markdown_reads_its_peers() {
     let (stdout, _) = text(&out);
     assert!(stdout.starts_with("## Wallet budget"));
     assert!(stdout.contains("## Against the parent suites"));
+    // The re-pin's tables are of the four suites: `--before` is refused.
+    let out = matrix(&[
+        "--markdown",
+        "--csv",
+        "mixed-a",
+        "--out",
+        dir_str,
+        "--before",
+        "any",
+    ])
+    .output()
+    .expect("run the matrix binary");
+    assert_eq!(out.status.code(), Some(2));
+    let (stdout, stderr) = text(&out);
+    assert!(
+        stderr.contains("--before: mixed-a holds rows of a mixed suite"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty());
     // `--peers` on a CSV of the four suites (B-FRI's committed CSV).
     let out = matrix(&["--prover", "b-fri", "--markdown", "--peers", "a=mixed-a"])
         .output()

@@ -504,7 +504,7 @@ pub fn tune(spec: &Spec, instance: &Instance) -> Result<(BParams, IoppChoice), S
                 BTunedWhir::Infeasible { reason } => Err(reason),
             }
         }
-        Prover::A => Err("a prover-A spec is not prover B's".into()),
+        Prover::A | Prover::A2 => Err("not a prover-B spec".into()),
     }
 }
 
@@ -686,7 +686,7 @@ pub(crate) fn evaluate_tuned(
 ///
 /// # Panics
 ///
-/// If `prover` is A.
+/// If `prover` is not prover B.
 pub fn main_spec(
     prover: Prover,
     statement: Statement,
@@ -708,7 +708,7 @@ pub fn main_spec(
             rows_whir::WHIR_MAIN.1,
             true,
         ),
-        Prover::A => panic!("prover A's main matrix is crate::rows'"),
+        Prover::A | Prover::A2 => panic!("not a prover-B candidate"),
     };
     Spec {
         section: Section::Main,
@@ -779,14 +779,14 @@ pub fn main_rows(
 
 /// The feasible row of `rows` with the fewest expected bytes that `keep`
 /// accepts.
-pub fn smallest_by(rows: &[BRow], keep: impl Fn(&Spec) -> bool) -> Option<&BRow> {
+pub fn smallest_by<R: MatrixRow>(rows: &[R], keep: impl Fn(&Spec) -> bool) -> Option<&R> {
     rows.iter()
-        .filter(|r| r.status == Status::Feasible && keep(&r.spec))
+        .filter(|r| *r.status() == Status::Feasible && keep(r.spec()))
         .min_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()))
 }
 
 /// The smallest feasible row of `statement` in `regime`.
-pub fn smallest(rows: &[BRow], statement: Statement, regime: Regime) -> Option<&BRow> {
+pub fn smallest<R: MatrixRow>(rows: &[R], statement: Statement, regime: Regime) -> Option<&R> {
     smallest_by(rows, |s| {
         s.statement == statement && s.regime == Some(regime)
     })
@@ -796,25 +796,32 @@ pub fn smallest(rows: &[BRow], statement: Statement, regime: Regime) -> Option<&
 /// configuration on `suites` with the fewest expected PoQ bytes, in the
 /// three roles.
 pub fn poq_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]) -> Vec<BRow> {
+    poq_rows_of(&main_specs(prover, suites, QUERY_POW, MAX_GRINDING), |s| {
+        evaluate(s, instances.get(s.suite_ext, s.statement))
+    })
+}
+
+/// [`poq_rows`] from a main matrix's specs `main`, sized by `evaluate`.
+pub fn poq_rows_of<R: MatrixRow>(main: &[Spec], evaluate: impl Fn(&Spec) -> R) -> Vec<R> {
     let mut rows = Vec::new();
     for regime in Regime::ALL {
-        let candidates: Vec<BRow> = main_specs(prover, suites, QUERY_POW, MAX_GRINDING)
-            .into_iter()
+        let candidates: Vec<R> = main
+            .iter()
             .filter(|s| s.statement == Statement::Pol && s.regime == Some(regime))
-            .map(|s| Spec {
-                section: Section::Poq,
-                statement: Statement::PoqCore,
-                ..s
+            .map(|s| {
+                evaluate(&Spec {
+                    section: Section::Poq,
+                    statement: Statement::PoqCore,
+                    ..*s
+                })
             })
-            .map(|s| evaluate(&s, instances.get(s.suite_ext, s.statement)))
             .collect();
         if let Some(best) = smallest_by(&candidates, |_| true) {
             for statement in Statement::POQ {
-                let spec = Spec {
+                rows.push(evaluate(&Spec {
                     statement,
-                    ..best.spec
-                };
-                rows.push(evaluate(&spec, instances.get(spec.suite_ext, statement)));
+                    ..*best.spec()
+                }));
             }
         }
     }
@@ -837,7 +844,7 @@ pub fn poq_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]) -> 
 ///
 /// # Panics
 ///
-/// If `prover` is A.
+/// If `prover` is not prover B.
 pub fn baseline_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]) -> Vec<BRow> {
     let mut specs = Vec::new();
     for statement in Statement::ALL {
@@ -883,6 +890,11 @@ pub fn baseline_rows(instances: &BInstances, prover: Prover, suites: &[SuiteExt]
 /// [`GRINDING_BUDGETS`]; then the same for the smallest KB⁵ proven-JB PoL
 /// row unless it is already the smallest proven-JB PoL row.
 pub fn grinding_rows(instances: &BInstances, main: &[BRow]) -> Vec<BRow> {
+    evaluate_all(instances, &grinding_specs(main))
+}
+
+/// The specs of [`grinding_rows`] on the main rows `main`.
+pub fn grinding_specs<R: MatrixRow>(main: &[R]) -> Vec<Spec> {
     let mut bases = Vec::new();
     for regime in Regime::ALL {
         for statement in [Statement::ZkTransfer, Statement::Pol] {
@@ -893,7 +905,7 @@ pub fn grinding_rows(instances: &BInstances, main: &[BRow]) -> Vec<BRow> {
         s.statement == Statement::Pol
             && s.suite_ext.ext() == pq_security::Extension::KB5
             && s.regime == Some(Regime::ProvenJb)
-    }) && !bases.iter().any(|b| b.spec == kb5.spec)
+    }) && !bases.iter().any(|b| b.spec() == kb5.spec())
     {
         bases.push(kb5);
     }
@@ -905,31 +917,33 @@ pub fn grinding_rows(instances: &BInstances, main: &[BRow]) -> Vec<BRow> {
                     section: Section::Grinding,
                     query_pow,
                     max_grinding,
-                    ..best.spec
+                    ..*best.spec()
                 });
             }
         }
     }
-    evaluate_all(instances, &specs)
+    specs
 }
 
-/// One cell of a shape sweep (FRI's, or STIR's: [`crate::rows_stir`]).
+/// One cell of a shape sweep (B-FRI's, STIR's: [`crate::rows_stir`],
+/// WHIR's: [`crate::rows_whir`], or, of its own rows, prover A2's:
+/// [`crate::rows_a2`]).
 #[derive(Clone, Debug)]
-pub struct BFriCell {
+pub struct BFriCell<R = BRow> {
     /// The cell: its statement, suite and extension, regime (and, in the
     /// FRI shape sweep, the main row whose blowup it keeps).
     pub base: Spec,
     /// The shapes evaluated.
     pub evaluated: usize,
     /// The feasible ones, by expected bytes.
-    pub ranked: Vec<BRow>,
+    pub ranked: Vec<R>,
     /// The largest blowup evaluated (as `log2`).
     pub max_log_blowup: usize,
     /// The largest final length evaluated (as `log2`).
     pub max_log_final: usize,
     /// The extended sweep's frontier within prover A's search range
     /// ([`frontier`]); empty in the FRI shape sweep.
-    pub frontier: Vec<BRow>,
+    pub frontier: Vec<R>,
 }
 
 /// The largest blowup and final length (as `log2`) of the frontier: prover
@@ -942,12 +956,12 @@ pub const FRONTIER_LOG_MAX: usize = 7;
 /// in the ranking. Chosen by the size model alone, it places the proof size
 /// along the blowups of prover A's search range, where the prove time sets
 /// the wallet budget's edge.
-pub fn frontier(ranked: &[BRow]) -> Vec<BRow> {
+pub fn frontier<R: MatrixRow>(ranked: &[R]) -> Vec<R> {
     (1..=FRONTIER_LOG_MAX)
         .filter_map(|lb| {
             ranked
                 .iter()
-                .find(|r| r.spec.log_blowup == lb && r.spec.log_final <= FRONTIER_LOG_MAX)
+                .find(|r| r.spec().log_blowup == lb && r.spec().log_final <= FRONTIER_LOG_MAX)
                 .cloned()
         })
         .collect()
@@ -988,6 +1002,10 @@ pub fn fri_shapes() -> Vec<Shape> {
     out
 }
 
+/// Where every prover's shape sweep sits, in words: the rule of
+/// [`shape_cells_of`] and of prover A's `rows::fri_cells`.
+pub const SHAPE_SWEEP_BLOWUP: &str = "at the blowup of each cell's smallest main row";
+
 /// A shape sweep of section `section` over `shapes` × [`CAPS`]: for every
 /// (ZKTransfer or PoL, suite and extension, regime) with a feasible row in
 /// `main` (one candidate's main matrix; its suites, in table order), every
@@ -999,6 +1017,19 @@ pub fn shape_cells(
     section: Section,
     shapes: &[Shape],
 ) -> Vec<BFriCell> {
+    shape_cells_of(main, section, shapes, |spec, ranked| {
+        every_cap(spec, instances.get(spec.suite_ext, spec.statement), ranked)
+    })
+}
+
+/// [`shape_cells`] with `every_cap` sizing a shape at every cap: it pushes
+/// the feasible rows and returns the count evaluated.
+pub fn shape_cells_of<R: MatrixRow>(
+    main: &[R],
+    section: Section,
+    shapes: &[Shape],
+    every_cap: impl Fn(Spec, &mut Vec<R>) -> usize,
+) -> Vec<BFriCell<R>> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
         for suite_ext in SuiteExt::every() {
@@ -1008,7 +1039,7 @@ pub fn shape_cells(
                 }) else {
                     continue;
                 };
-                let instance = instances.get(suite_ext, statement);
+                let base = *best.spec();
                 let mut evaluated = 0;
                 let mut ranked = Vec::new();
                 for &(log_first_folding, log_arity, log_final, coset_leaves, batching) in shapes {
@@ -1019,16 +1050,16 @@ pub fn shape_cells(
                         log_final,
                         coset_leaves,
                         batching,
-                        ..best.spec
+                        ..base
                     };
-                    evaluated += every_cap(spec, instance, &mut ranked);
+                    evaluated += every_cap(spec, &mut ranked);
                 }
                 ranked.sort_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()));
                 cells.push(BFriCell {
-                    base: best.spec,
+                    base,
                     evaluated,
                     ranked,
-                    max_log_blowup: best.spec.log_blowup,
+                    max_log_blowup: base.log_blowup,
                     max_log_final: shapes.iter().map(|s| s.2).max().unwrap_or(0),
                     frontier: Vec::new(),
                 });
@@ -1046,20 +1077,29 @@ pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
     shape_cells(instances, main, Section::FriShape, &fri_shapes())
 }
 
+/// Where every prover's extended sweep runs, in words: the rule of
+/// [`extended_suites`] and of prover A's `rows::extended_suites`.
+pub const EXTENDED_SWEEP_SUITES: &str = "per statement and regime on the suite and extension with the fewest expected bytes and the best Goldilocks one";
+
 /// The suites and extensions of the extended sweep for `statement` in
 /// `regime`: the one with the fewest expected bytes over `rows`, and the
 /// best Goldilocks one if that is not already it.
-pub fn extended_suites(rows: &[&BRow], statement: Statement, regime: Regime) -> Vec<SuiteExt> {
+pub fn extended_suites<R: MatrixRow>(
+    rows: &[&R],
+    statement: Statement,
+    regime: Regime,
+) -> Vec<SuiteExt> {
     let best = |gl_only: bool| {
         rows.iter()
             .filter(|r| {
-                r.status == Status::Feasible
-                    && r.spec.statement == statement
-                    && r.spec.regime == Some(regime)
-                    && (!gl_only || r.spec.suite_ext.ext().field == BaseField::Goldilocks)
+                let s = r.spec();
+                *r.status() == Status::Feasible
+                    && s.statement == statement
+                    && s.regime == Some(regime)
+                    && (!gl_only || s.suite_ext.ext().field == BaseField::Goldilocks)
             })
             .min_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()))
-            .map(|r| r.spec.suite_ext)
+            .map(|r| r.spec().suite_ext)
     };
     let mut out: Vec<SuiteExt> = best(false).into_iter().collect();
     if let Some(gl) = best(true)
@@ -1088,7 +1128,28 @@ pub fn extended_cells(
     section: Section,
     folds: &[(usize, usize, bool)],
 ) -> Vec<BFriCell> {
-    let pool: Vec<&BRow> = main
+    extended_cells_of(
+        main,
+        cells,
+        section,
+        |statement, suite_ext, regime| main_spec(prover, statement, suite_ext, regime, 0),
+        folds,
+        |spec, ranked| every_cap(spec, instances.get(spec.suite_ext, spec.statement), ranked),
+    )
+}
+
+/// [`extended_cells`] with `main_spec` giving the main matrix's spec of a
+/// cell (its budgets, prover and batching) and `every_cap` sizing a shape at
+/// every cap, as [`shape_cells_of`]'s.
+pub fn extended_cells_of<R: MatrixRow>(
+    main: &[R],
+    cells: &[BFriCell<R>],
+    section: Section,
+    main_spec: impl Fn(Statement, SuiteExt, Regime) -> Spec,
+    folds: &[(usize, usize, bool)],
+    every_cap: impl Fn(Spec, &mut Vec<R>) -> usize,
+) -> Vec<BFriCell<R>> {
+    let pool: Vec<&R> = main
         .iter()
         .chain(cells.iter().flat_map(|c| &c.ranked))
         .collect();
@@ -1103,9 +1164,8 @@ pub fn extended_cells(
                     log_final: 0,
                     cap: 0,
                     log_first_folding: 0,
-                    ..main_spec(prover, statement, suite_ext, regime, 0)
+                    ..main_spec(statement, suite_ext, regime)
                 };
-                let instance = instances.get(suite_ext, statement);
                 let mut evaluated = 0;
                 let mut ranked = Vec::new();
                 let mut done = BTreeSet::new();
@@ -1126,12 +1186,12 @@ pub fn extended_cells(
                                     coset_leaves,
                                     ..base
                                 };
-                                evaluated += every_cap(spec, instance, &mut ranked);
+                                evaluated += every_cap(spec, &mut ranked);
                             }
                         }
                     }
                     ranked.sort_by(|a, b| a.model_bytes().total_cmp(&b.model_bytes()));
-                    match ranked.first().map(|r| r.spec) {
+                    match ranked.first().map(|r: &R| *r.spec()) {
                         Some(s) if s.log_blowup == max_lb && max_lb < EXTENDED_LOG_BLOWUP_LIMIT => {
                             max_lb += 1;
                         }
@@ -1162,24 +1222,30 @@ pub fn fri_extended_cells(
     main: &[BRow],
     cells: &[BFriCell],
 ) -> Vec<BFriCell> {
-    let mut folds = Vec::new();
-    for log_arity in LOG_ARITIES {
-        for coset_leaves in [false, true] {
-            folds.push((0, log_arity, coset_leaves));
-        }
-    }
     extended_cells(
         instances,
         main,
         cells,
         Prover::BFri,
         Section::FriExtended,
-        &folds,
+        &fri_folds(),
     )
 }
 
+/// The folds of FRI's extended sweep, `(log_first_folding, log_arity,
+/// coset_leaves)`.
+pub fn fri_folds() -> Vec<(usize, usize, bool)> {
+    let mut folds = Vec::new();
+    for log_arity in LOG_ARITIES {
+        for coset_leaves in [false, true] {
+            folds.push((0, log_arity, coset_leaves));
+        }
+    }
+    folds
+}
+
 /// `n` rows of `rows` spread evenly over them (all of them if fewer).
-fn spread<'r>(rows: &[&'r BRow], n: usize) -> Vec<&'r BRow> {
+fn spread<'r, R>(rows: &[&'r R], n: usize) -> Vec<&'r R> {
     if rows.len() <= n {
         return rows.to_vec();
     }
@@ -1196,44 +1262,44 @@ fn spread<'r>(rows: &[&'r BRow], n: usize) -> Vec<&'r BRow> {
 /// not yet picked (fewer where a section has fewer). Both statements, both
 /// fields and low and high blowups are among them
 /// (`rows_stir::calibration_keys`, `rows_whir::calibration_keys`).
-pub fn calibration_keys(rows: &[&BRow], picks: &[(Section, usize)]) -> Vec<String> {
-    let proven = |section: Section| -> Vec<&BRow> {
+pub fn calibration_keys<R: MatrixRow>(rows: &[&R], picks: &[(Section, usize)]) -> Vec<String> {
+    let proven = |section: Section| -> Vec<&R> {
         rows.iter()
             .copied()
-            .filter(|r| r.spec.section == section && r.status.is_proven())
+            .filter(|r| r.spec().section == section && r.status().is_proven())
             .collect()
     };
-    let mut out: Vec<&BRow> = Vec::new();
+    let mut out: Vec<&R> = Vec::new();
     let main = proven(Section::Main);
     for statement in [Statement::ZkTransfer, Statement::Pol] {
         for field in [
             pq_security::BaseField::Goldilocks,
             pq_security::BaseField::KoalaBear,
         ] {
-            let of: Vec<&BRow> = main
+            let of: Vec<&R> = main
                 .iter()
                 .copied()
                 .filter(|r| {
-                    r.status == Status::Feasible
-                        && r.spec.statement == statement
-                        && r.spec.suite_ext.ext().field == field
+                    *r.status() == Status::Feasible
+                        && r.spec().statement == statement
+                        && r.spec().suite_ext.ext().field == field
                 })
                 .collect();
-            let low = of.iter().min_by_key(|r| r.spec.log_blowup);
-            let high = of.iter().max_by_key(|r| r.spec.log_blowup);
+            let low = of.iter().min_by_key(|r| r.spec().log_blowup);
+            let high = of.iter().max_by_key(|r| r.spec().log_blowup);
             out.extend(low.into_iter().chain(high).copied());
         }
     }
     for &(section, n) in picks {
-        let picked: Vec<&BRow> = proven(section)
+        let picked: Vec<&R> = proven(section)
             .into_iter()
-            .filter(|r| !out.iter().any(|o| o.spec == r.spec))
+            .filter(|r| !out.iter().any(|o| o.spec() == r.spec()))
             .collect();
         out.extend(spread(&picked, n));
     }
     let mut keys: Vec<String> = Vec::new();
     for r in out {
-        let key = r.spec.key();
+        let key = r.spec().key();
         if !keys.contains(&key) {
             keys.push(key);
         }

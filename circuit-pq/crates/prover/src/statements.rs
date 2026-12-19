@@ -61,7 +61,7 @@ where
     ZkStarkConfig<S, EF, W, D, SALT>: CircuitConfig<S> + ReplayConfig<S, EF, W, D, SALT>,
 {
     /// `circuit` under the configuration of `statement` with `params`, its
-    /// key set up.
+    /// key set up ([`ZkConfig::setup_key`]'s errors).
     pub fn new(
         statement: StatementId,
         circuit: Circuit<S>,
@@ -171,9 +171,16 @@ macro_rules! zk_statement {
             ZkStarkConfig<S, EF, W, D, SALT>: CircuitConfig<S> + ReplayConfig<S, EF, W, D, SALT>,
         {
             /// The statement's circuit under its ID and `params`, its key
-            /// set up.
+            /// set up. The parameters are the caller's: only
+            /// [`Self::minimum`]'s are checked to reach 128 bits.
             pub fn new(params: ZkParams) -> Result<Self, ProveError> {
                 ZkPrepared::new($id, $circuit::<S>(), params).map(Self)
+            }
+
+            /// [`Self::new`] with the named minimum of the field and
+            /// extension ([`ZkParams::minimum`]).
+            pub fn minimum() -> Result<Self, ProveError> {
+                Self::new(ZkParams::minimum::<S::F>(EF::DIMENSION))
             }
 
             /// The prepared circuit.

@@ -2,11 +2,15 @@
 //! figures (soundness and zero knowledge), on the current circuits (the
 //! air-opt instances) and the air-opt CSV's configurations.
 
+use p3_field::extension::{CubicTrinomialExtensionField, QuinticTrinomialExtensionField};
+use p3_goldilocks::Goldilocks;
+use p3_koala_bear::KoalaBear;
 use pq_air::AirSuite;
 use pq_circuit::statements::pol::pol_circuit;
+use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
-use pq_prover::salt_elems;
+use pq_prover::{GlZkConfig, KbZkConfig, StatementId, ZkParams, salt_elems};
 use pq_security::composition::{COMPOSITION_LABEL, composed_bits, required_algebraic_bits};
 use pq_security::{
     BATCH_LABEL, BaseField, Columns, DEEP_LABEL, Error, Extension, FriShape, Grinding, HashConfig,
@@ -283,6 +287,9 @@ fn pow_cap() {
     assert_eq!(pow::max_pow_bits(BaseField::Goldilocks), 57);
     assert_eq!(BaseField::KoalaBear.max_pow_bits(), 24);
     assert_eq!(BaseField::Goldilocks.max_pow_bits(), 57);
+    // The provers' caps are the calculator's.
+    assert_eq!(pq_prover::max_pow_bits::<KoalaBear>(), 24);
+    assert_eq!(pq_prover::max_pow_bits::<Goldilocks>(), 57);
     let (inst, ext, hash) = (
         pol::<KbP2>(),
         Extension::KB5,
@@ -302,6 +309,143 @@ fn pow_cap() {
         g[site] = 24;
         assert!(assess(&inst, &air_opt(3, 80, g), ext, &hash, &zk).is_ok());
     }
+}
+
+// ---------------------------------------------------------------------------
+// Prover A's configuration checks and its named minimum.
+
+/// Prover A and the calculator give the same verdict on every shape around
+/// the limits: the blowup, the queries and the arity at zero, the final
+/// polynomial against the committed height, the LDE coset against the
+/// two-adicity, the salt rule (the calculator reports it, `salts_ok`) and
+/// the proof-of-work cap at each site.
+macro_rules! prover_a_agrees {
+    ($suite:ty, $config:ident, $ef:ty, $ext:expr) => {{
+        let ext: Extension = $ext;
+        let circuit = pol_circuit::<$suite>();
+        let inst = Instance::from_circuit(&circuit, true);
+        let (hash, zk) = (HashConfig::of_suite::<$suite>(), zk_shape::<$suite>(ext));
+        let verdicts = |p: ZkParams| {
+            let prover =
+                std::panic::catch_unwind(|| <$config<$suite, $ef>>::new(StatementId::POL, p))
+                    .is_ok_and(|config| config.check_circuit(&circuit).is_ok());
+            let calculator = assess(&inst, &FriShape::from(&p), ext, &hash, &zk)
+                .is_ok_and(|reports| reports[0].zk.salts_ok);
+            (prover, calculator)
+        };
+        let base = ZkParams::baseline(ext.degree);
+        let cap = ext.field.max_pow_bits();
+        let mut shapes = vec![ZkParams {
+            num_queries: 0,
+            ..base
+        }];
+        shapes.extend((0..=40).map(|log_blowup| ZkParams { log_blowup, ..base }));
+        shapes.extend((0..=3).map(|max_log_arity| ZkParams {
+            max_log_arity,
+            ..base
+        }));
+        for log_final_poly_len in 0..=inst.log_trace + 2 {
+            for log_blowup in [1, ext.field.two_adicity() - inst.log_trace] {
+                shapes.push(ZkParams {
+                    log_final_poly_len,
+                    log_blowup,
+                    ..base
+                });
+            }
+        }
+        for g in [cap, cap + 1] {
+            shapes.extend([
+                ZkParams {
+                    lookup_pow_bits: g,
+                    ..base
+                },
+                ZkParams {
+                    ood_pow_bits: g,
+                    ..base
+                },
+                ZkParams {
+                    batch_pow_bits: g,
+                    ..base
+                },
+                ZkParams {
+                    commit_pow_bits: g,
+                    ..base
+                },
+                ZkParams {
+                    query_pow_bits: g,
+                    ..base
+                },
+            ]);
+        }
+        let mut counts = [0; 2];
+        for p in shapes {
+            let (prover, calculator) = verdicts(p);
+            assert_eq!(prover, calculator, "{} {p:?}", <$suite>::NAME);
+            counts[usize::from(prover)] += 1;
+        }
+        assert!(counts.iter().all(|n| *n > 10), "{counts:?}");
+    }};
+}
+
+#[test]
+fn prover_a_refuses_as_the_calculator() {
+    prover_a_agrees!(
+        GlP2,
+        GlZkConfig,
+        CubicTrinomialExtensionField<Goldilocks>,
+        Extension::GL3
+    );
+    prover_a_agrees!(
+        KbRpo,
+        KbZkConfig,
+        QuinticTrinomialExtensionField<KoalaBear>,
+        Extension::KB5
+    );
+}
+
+/// `ZkParams::minimum` reaches 128 bits composed in the proven
+/// unique-decoding regime and passes the zero-knowledge accounting for every
+/// statement, suite and extension; with one query fewer it does not.
+#[test]
+fn named_minimum_reaches_128() {
+    fn check<S: AirSuite>(exts: [Extension; 2]) {
+        let hash = HashConfig::of_suite::<S>();
+        for (statement, circuit) in [
+            ("ZKTransfer", transfer_circuit::<S>()),
+            ("PoL", pol_circuit::<S>()),
+            ("PoQ", poq_circuit::<S>()),
+        ] {
+            let inst = Instance::from_circuit(&circuit, true);
+            for ext in exts {
+                let params = ZkParams::minimum::<S::F>(ext.degree);
+                let report = |fri: &FriShape| {
+                    let zk = ZkShape::of::<S>(&params);
+                    let reports = assess(&inst, fri, ext, &hash, &zk).expect("assess");
+                    assert_eq!(reports[0].regime, Regime::ProvenUdr);
+                    reports[0].clone()
+                };
+                let what = format!("{statement} {} {ext:?}", S::NAME);
+                let fri = FriShape::from(&params);
+                let r = report(&fri);
+                assert!(r.passes_128 && r.zk.passes_128, "{what}: {r:?}");
+                let fewer = FriShape {
+                    num_queries: fri.num_queries - 1,
+                    ..fri
+                };
+                assert!(!report(&fewer).passes_128, "{what}: not the least");
+            }
+        }
+    }
+    let (gl, kb) = (
+        [Extension::GL3, Extension::GL5],
+        [Extension::KB5, Extension::KB8],
+    );
+    check::<GlP2>(gl);
+    check::<GlRpo>(gl);
+    check::<GlRpoP2>(gl);
+    check::<KbP2>(kb);
+    check::<KbRpo>(kb);
+    check::<KbRpoP2>(kb);
 }
 
 // ---------------------------------------------------------------------------

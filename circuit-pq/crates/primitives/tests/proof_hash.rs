@@ -208,6 +208,25 @@ fn transcript_sample_bits<S: Suite>() {
     }
 }
 
+/// A bit sample (a query index, a proof of work) has at most 24 bits on
+/// KoalaBear (spec §1.5); on Goldilocks any `b` with `2^b < p` is allowed.
+#[test]
+fn koalabear_bit_samples_are_capped() {
+    fn refusal<S: Suite>(bits: usize) -> Option<String> {
+        std::panic::catch_unwind(|| ProofTranscript::<S>::new(&[]).sample_bits(bits))
+            .err()
+            .map(|e| *e.downcast::<String>().expect("a message"))
+    }
+    for refused in [refusal::<KbP2>, refusal::<KbRpo>, refusal::<KbRpoP2>] {
+        assert_eq!(refused(24), None);
+        for bits in [25, 30] {
+            let message = refused(bits).expect("more than 24 bits");
+            assert!(message.contains("on KoalaBear: at most 24"), "{message}");
+        }
+    }
+    assert_eq!(refusal::<GlP2>(57), None);
+}
+
 /// The proof hash of a mixed suite `M` is Poseidon2, the permutation of
 /// `P2` (`gl-p2`, `kb-p2`), with `M`'s own tags, which are its RPO parent
 /// `R`'s (derived with the statement permutation, spec §1.3, §1.5): its

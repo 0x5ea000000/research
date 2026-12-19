@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use pq_bench::rows::{self, GRINDING_BUDGETS, LOG_BLOWUPS, MAX_GRINDING, QUERY_POW};
 use pq_bench::spec::Prover;
-use pq_bench::table::{self, Record};
+use pq_bench::table::{self, Csv, Record};
 use pq_bench::{Instances, Row, Section, Spec, Statement, Status, SuiteExt, measure};
 use pq_prover::{BulkRng, ZkParams};
 use pq_prover_b::Batching;
@@ -609,6 +609,14 @@ fn sampled_rows_verify_with_a_fresh_key() {
         }
     }
     assert_eq!(proven, 24);
+}
+
+/// `prover`'s committed CSV by name, with the records `records`.
+fn committed_csv(prover: Prover, records: &[Record]) -> Csv {
+    Csv {
+        file: format!("{}.csv", prover.csv_stem()),
+        records: records.to_vec(),
+    }
 }
 
 /// The committed CSV (`docs/benchmarks/2026-12-09-prover-a-matrix.csv`).
@@ -1294,6 +1302,81 @@ fn repin_clears_changed_rows() {
         rows.iter().map(|r| r.spec.key()).collect::<Vec<_>>()
     );
     assert!(all.iter().all(|r| r.calculator() == table::CALCULATOR));
+}
+
+/// `--repin <csv>` by the binary: a dry run prints the counts and leaves the
+/// CSV as it was; the re-pin rewrites it with the rows the run builds (the
+/// unchanged one keeps its measurement, the two re-tuned ones lose it, the
+/// one the run no longer builds is dropped); a second re-pin changes
+/// nothing.
+#[test]
+fn repin_rewrites_the_csv() {
+    let instances = Instances::build();
+    let (rows, mut records) = synthetic_v1_csv(&instances);
+    // A key of other budgets, which no section builds.
+    let dropped = pq_bench::evaluate(
+        &Spec {
+            max_grinding: 8,
+            ..rows[0].spec
+        },
+        instances.get(rows[0].spec.suite_ext, rows[0].spec.statement),
+    );
+    records.push(table::record(&dropped, None, None));
+    let dir = std::env::temp_dir().join(format!("pq-bench-repin-run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("repinned.csv");
+    table::write(&path, &records).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    // The total's counts: rows before and after, unchanged, re-tuned to
+    // measure, re-tuned and not proven, dropped.
+    let repin = |dry_run: bool| -> Vec<String> {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_matrix"));
+        command.arg("--repin").arg(&path);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        command.args(["--sections", "main"]);
+        command.arg("--progress").arg(dir.join("progress.log"));
+        let out = command.output().expect("run the matrix binary");
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let total = stdout
+            .lines()
+            .find(|l| l.starts_with("| total |"))
+            .unwrap_or_else(|| panic!("{stdout}"));
+        total
+            .split('|')
+            .skip(2)
+            .take(6)
+            .map(|c| c.trim().to_string())
+            .collect()
+    };
+    assert_eq!(repin(true), ["4", "3", "1", "2", "0", "1"]);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a dry run writes nothing"
+    );
+    assert_eq!(repin(false), ["4", "3", "1", "2", "0", "1"]);
+    // The CSV is the plan's records, in every column.
+    let expected =
+        pq_bench::repin::repin(&records[..3], &instances).records(&records[..3], |_| true);
+    let assert_rewritten = || {
+        let after = table::read(&path).unwrap();
+        assert_eq!(after.len(), expected.len());
+        for (a, e) in after.iter().zip(&expected) {
+            for c in table::COLUMNS {
+                assert_eq!(a.get(c), e.get(c), "{}: column {c}", e.get("key"));
+            }
+        }
+        after
+    };
+    let after = assert_rewritten();
+    assert_eq!(after[0].get("bytes_mean"), "100000");
+    assert!(after[1..].iter().all(|r| r.get("bytes_mean").is_empty()));
+    assert_eq!(repin(false), ["3", "3", "3", "0", "0", "0"]);
+    assert_rewritten();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A copy whose source was cleared by the re-pin (or dropped) keeps its
@@ -2902,7 +2985,13 @@ fn stir_markdown_has_three_way_headlines() {
     again.set("prove_ms_1t", "456");
     again.set("prove_ms_4t", "789");
     again.set("within_budget", "true");
-    let doc = pq_bench::report_stir::markdown_with(&stir, &a, &fri, Some(&[again]), None);
+    let doc = pq_bench::report_stir::markdown_with(
+        &stir,
+        &committed_csv(Prover::A, &a),
+        &committed_csv(Prover::BFri, &fri),
+        Some(&[again]),
+        None,
+    );
     assert!(doc.contains("For 1 of B-FRI's rows, re-measured in this run (the row of "));
     assert!(doc.contains("every other B-FRI figure are its committed CSV's"));
     assert!(!doc.contains("### First fold"));
@@ -3113,7 +3202,13 @@ fn stir_first_fold_table_renders() {
     assert!(ratio(&udr[3]) > 1.0, "{table}");
     assert_eq!(udr[5], "none", "{table}");
     let stir = vec![synthetic("b-stir", "PoL", "conjectured", 60_000.0, 600.0)];
-    let doc = pq_bench::report_stir::markdown_with(&stir, &[], &[], None, Some((&cells, &[])));
+    let doc = pq_bench::report_stir::markdown_with(
+        &stir,
+        &committed_csv(Prover::A, &[]),
+        &committed_csv(Prover::BFri, &[]),
+        None,
+        Some((&cells, &[])),
+    );
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## STIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));
@@ -3894,9 +3989,9 @@ fn whir_markdown_has_four_way_headlines() {
     };
     let doc = pq_bench::report_whir::markdown_with(
         &whir,
-        &a,
-        &fri,
-        &stir,
+        &committed_csv(Prover::A, &a),
+        &committed_csv(Prover::BFri, &fri),
+        &committed_csv(Prover::BStir, &stir),
         Some(&[again(&fri[0])]),
         Some(&[again(&stir[1])]),
         None,
@@ -4093,8 +4188,9 @@ fn whir_first_fold_table_renders() {
         "{table}"
     );
     let whir = vec![synthetic("b-whir", "PoL", "conjectured", 48_000.0, 480.0)];
-    let doc =
-        pq_bench::report_whir::markdown_with(&whir, &[], &[], &[], None, None, Some((&cells, &[])));
+    let [a, fri, stir] = [Prover::A, Prover::BFri, Prover::BStir].map(|p| committed_csv(p, &[]));
+    let first_fold = Some((&cells[..], &[][..]));
+    let doc = pq_bench::report_whir::markdown_with(&whir, &a, &fri, &stir, None, None, first_fold);
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## WHIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));

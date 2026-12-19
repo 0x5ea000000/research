@@ -331,7 +331,7 @@ fn salt_rule_refused_at_kb_2_24() {
         salt_rule::<p3_koala_bear::KoalaBear>(5, (1 << 26) + 1),
         Err(ConfigError::Salt { salt_bits: 154, .. })
     ));
-    // Goldilocks: three elements (192 bits) pass, two (127 bits) never do.
+    // Goldilocks: three elements (191 bits, floored) pass, two (127 bits) never do.
     assert!(salt_rule::<p3_goldilocks::Goldilocks>(3, 1 << 30).is_ok());
     assert!(salt_rule::<p3_goldilocks::Goldilocks>(2, 1).is_err());
     // Beyond the two-adicity: refused, not a panic.

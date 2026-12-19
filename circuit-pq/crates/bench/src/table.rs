@@ -14,7 +14,7 @@ use pq_prover::BulkRng;
 use pq_security::{JbBound, Regime};
 
 use crate::measure::{Breakdown, MAIN, Measured, PERM, PREP, QUOTIENT, RANDOM};
-use crate::rows::Row;
+use crate::rows::{Row, report_of};
 use crate::spec::regime_name;
 
 /// The columns, in order.
@@ -432,14 +432,11 @@ pub fn record_of(v: &RowView<'_>, one: Option<&Measured>, pool: Option<&Measured
         // The target regime's levels, one pair of columns per row; none for
         // a baseline row, which claims no level.
         if let Some(regime) = s.regime {
-            let i = Regime::ALL
-                .iter()
-                .position(|r| *r == regime)
-                .expect("a regime of Regime::ALL");
-            r.set("algebraic_bits", f2(v.reports[i].algebraic_bits));
-            r.set("composed_bits", f2(v.reports[i].composed_bits));
+            let report = report_of(v.reports, regime);
+            r.set("algebraic_bits", f2(report.algebraic_bits));
+            r.set("composed_bits", f2(report.composed_bits));
         }
-        let jb = &v.reports[1];
+        let jb = report_of(v.reports, Regime::ProvenJb);
         r.set("jb_bound", jb.jb_bound.map_or("", jb_bound_name));
         r.set("bciks20_bits", jb.bciks20_bits.map_or(String::new(), f2));
         if s.prover == crate::spec::Prover::BWhir {
@@ -728,6 +725,33 @@ pub fn write(path: &Path, records: &[Record]) -> io::Result<()> {
         f.flush()?;
     }
     std::fs::rename(&tmp, path)
+}
+
+/// A CSV as read: the file's name and its records.
+#[derive(Clone, Debug)]
+pub struct Csv {
+    /// The file's name (`<stem>.csv`).
+    pub file: String,
+    /// Its records.
+    pub records: Vec<Record>,
+}
+
+impl Csv {
+    /// The CSV at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none: the file does not exist or cannot be read.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let file = path
+            .file_name()
+            .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        if !path.exists() {
+            return Err(format!("`{file}` does not exist"));
+        }
+        let records = read(path).map_err(|e| format!("`{file}` cannot be read: {e}"))?;
+        Ok(Self { file, records })
+    }
 }
 
 /// Appends `record` to the CSV at `path`, with the header if the file is new.

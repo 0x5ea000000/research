@@ -299,8 +299,9 @@ collisions on different inputs are generic collisions with the bounds above.
 
 ### 1.5 Domain separation from proof-system hashing
 
-The proof systems that prove these statements (§12 and prover A) hash with the suite's
-*proof permutation* (§1.1): Merkle commitments (leaves and 2-to-1 nodes), the
+The proof systems that prove these statements (prover A, prover B of §12 and prover A2
+of §13) hash with the suite's *proof permutation* (§1.1): Merkle commitments (leaves
+and 2-to-1 nodes), the
 Fiat–Shamir sponge and its proofs of work, and the prover's RNG hedge. In `gl-p2`,
 `gl-rpo`, `kb-p2` and `kb-rpo` it is the statement permutation `P`; in `gl-rpo-p2` and
 `kb-rpo-p2` it is the Poseidon2 permutation of `gl-p2` and `kb-p2`, not `P`. Below, `P`
@@ -383,15 +384,29 @@ and a zero rate, with an empty input queue and an empty output queue.
   `P` ideal, each base sample is uniform on `F_p` up to the generic terms of §1.2, so
   the extension sample is uniform on `F_{p^k}`).
 - *Sample `b` bits* (`2^b < p`): one base sample `s`, read as `[s] mod 2^b` (its low
-  `b` bits); each value has probability within `1/p` of `2^{−b}`. FRI query indices are
-  drawn this way.
+  `b` bits). FRI query indices are drawn this way. Where `2^b` divides `p − 1` (`b ≤ 32`
+  on Goldilocks, `b ≤ 24` on KoalaBear), the value 0 has probability
+  `2^{−b}·(1 + (2^b − 1)/p)` and every other value `2^{−b}·(1 − 1/p)`, so a set of values
+  of density `δ` has probability at most `δ·(1 + 1/(δp))`. The relative form is the one
+  that matters: the query term of the soundness bound is a power of such a probability,
+  the number of queries its exponent. For more bits a whole block of values is heavier,
+  by up to the factor `2^31/p` on KoalaBear (0.0113 bits per query). So on KoalaBear a
+  bit sample, a query index or a proof of work, has at most 24 bits (normative); on
+  Goldilocks a query index has at most 32, the field's two-adicity.
 - *Proof of work* of `g ≥ 1` bits (every grinding site of the proof: lookup,
   out-of-domain, batch, commit, query; §2.6 O6): the witness `w ∈ F_p` is observed,
   then `g` bits are sampled, and `w` is valid iff they are zero. The prover searches
   for `w` in any order; the verifier repeats the observe and the sample. With `g = 0`
   nothing is observed or sampled, and the witness, which Plonky3 still carries in the
   proof at every site, must be `0`: the prover sends `0` and the verifier rejects any
-  other value, so no proof element is left free.
+  other value, so no proof element is left free. *Cap (normative):* `g ≤ 24` on KoalaBear
+  and `g ≤ 57` on Goldilocks, the largest `g` with `λ_g = ⌊(p − 1)/2^g⌋ + 1 ≥ 89`; a
+  configuration with a larger `g` at any site is refused. The witness is one element, so
+  a transcript state has no valid witness with probability about `e^{−λ_g}`, at most
+  `2^-128` up to the cap (at 28 bits on KoalaBear it would be `3.4 · 10^-4`). That event
+  is a completeness term: the honest prover fails, and as it is independent of the witness
+  (in the random-oracle model) it costs no zero knowledge. The calculator credits a site
+  with `log2 p − log2 λ_g` bits, not `g`.
 
 *Note (non-normative).* Sampling and proof of work follow Plonky3's conventions
 (`challenger/src/duplex_challenger.rs:282-288` for the bit sample,
@@ -434,7 +449,7 @@ with, in this order:
    prefixes included;
 2. `a`: the attempt counter, one element: `0` for the first attempt of a proof, then
    `1, 2, …` for each retry of the replay-and-retry loop (`α` in a proper subfield,
-   `ζ` in the trace domain or the LDE coset);
+   `ζ = 0` or in the trace domain or the LDE coset, a zero LogUp denominator);
 3. the public values: the proof's public-value vector, as Plonky3 absorbs it (§2.6 O6,
    note item 8);
 4. the witness: the circuit's witness vector, in the circuit's fixed order. For ZKTransfer and PoL it holds the items of §6.2 and §7.2 in table order
@@ -593,7 +608,7 @@ keystream bytes), once per call:
 Prover A's zero knowledge is therefore statistical up to these generators' advantages:
 the written zero-knowledge proof owes one PRG term per ChaCha12 key of the hiding PCS
 and one term per bulk generator of a proof (counter mode's PRF advantage or ChaCha12's
-PRG advantage, above), on top of the statistical terms (D4, and the retry loop's two
+PRG advantage, above), on top of the statistical terms (D4, and the retry loop's
 events). A prover that draws the masks from its bulk streams directly (prover B, §12)
 has no hiding-PCS
 ChaCha12 term.
@@ -606,14 +621,62 @@ salted leaves of `s` salt bits, is at most `2^-128` at `Q_P = q = 1`, i.e.
 degrades by the factor `Q_P·q`, paid from the salt margin `s − log2 L − 128` that the
 calculator (`pq-security`) reports per configuration: 40.95 bits on Goldilocks and 3.95
 bits on KoalaBear at the largest `L` of the benchmark matrix. The events the retry loop
-excludes (`α` in a proper subfield of the extension, `ζ` in the trace domain or the LDE
-coset) are handled by rejection sampling: a released proof's `α`
-and `ζ` are random-oracle outputs conditioned on the good set, the distribution a
-simulator samples and programs, and the attempt count is not in the proof, so these
-events cost no statistical distance. The one residual is the abort after the retry
-loop's 8 attempts, `Pr[bad]^8` (at most `2^-991.6` on KoalaBear and `2^-1024` on
-Goldilocks), which the statistical total includes. ChaCha12 and the bulk generators are
-the computational terms above, outside the statistical total.
+excludes (`α` in a proper subfield of the extension; `ζ = 0`, at which Plonky3's opening
+divides by zero, or `ζ` in the trace domain or the LDE coset) are handled by rejection
+sampling: a released proof's `α` and `ζ` are random-oracle outputs conditioned on the
+good set, the distribution a simulator samples and programs, and the attempt count is not
+in the proof, so these events cost no statistical distance. The one residual is the
+abort after the retry loop's 8 attempts, `Pr[bad]^8` (at most `2^-991.6` on KoalaBear
+and `2^-1024` on Goldilocks), which the statistical total includes. ChaCha12 and the
+bulk generators are the computational terms above, outside the statistical total.
+
+One more event restarts prover A's attempt, and it depends on the witness: a zero LogUp
+denominator, when the lookup challenge `α_L` equals the combination of a tuple of the
+trace. Plonky3's batch inversion then panics with the message it also gives for `ζ` in
+the LDE coset, and the loop retries both. A released proof's `α_L` is thus conditioned on
+a witness-dependent set, at a statistical distance of at most `h·w/|EF|`, with `h` the
+trace height before the zero-knowledge doubling and `w` the LogUp count weight per row.
+A simulator, which has no trace, cannot sample from that set, so the term is in the
+statistical total (at least 132.68 bits on KoalaBear and 170.73 on Goldilocks for the
+statements of §6–§8).
+
+*The masking budget (informative).* Plonky3's hiding PCS masks quotient chunk `i` as
+`q_i + v_{H_i}·t_i`, with `v_{H_i}` the vanishing polynomial of the chunk's own domain
+`H_i`: the mask is zero on `H_i`, so a chunk is unmasked there. A query lands in some
+`H_i` with probability 1 at blowups 2 and 4, 1/2 at 8, 1/4 at 16 and 1/8 at 32, and then
+opens the raw quotient value at its point `x`, a function of the trace and LogUp columns
+at `x` and at `x·g`. Zero knowledge holds because those columns' own masks cover both:
+the budget of a trace or LogUp column counts the points `{x_i} ∪ {x_i·g}` of the `q_F`
+FRI queries and the conjugates of `ζ` and `ζ·g`, `2·q_F + 2k` values, which Plonky3's
+rule `h ≥ 2·(q_F + k·points)` implies. Its factor 2 is therefore needed: a budget of
+`q_F + k·points` would not cover `x·g`.
+
+**Configurations prover A refuses (normative).** Before any commitment:
+`log_blowup = 0`; no query; a folding arity of 1; fewer random codewords than the
+extension degree; a grinding site above the cap (*Proof of work*); a configuration value
+not below `p`; and, for the circuit's committed height `2h`, a final polynomial of `2h`
+coefficients or more, an LDE coset beyond the field's two-adicity (so a KoalaBear query
+index has at most 24 bits) and a salt length that fails the salt rule above (on
+KoalaBear, with the lookups of every statement, exactly the LDE cosets of `2^24`
+points). The checks that depend on the circuit are made when the key is set up
+(`setup_key`), and by a verifier that rebuilds the key (`verify`). A prover or a
+verifier that is given a key (`prove_with`, `verify_with`) does not repeat them: the key
+must come from that setup, under the same configuration. The calculator refuses the same
+shapes, or reports that they fail the salt rule.
+
+A configuration over the masking budget, `h < 2·(q_F + k·points)`, is refused too, but
+by Plonky3's hiding PCS and later. A commitment checks the budget for one opening point,
+the preprocessed columns' at the key's setup first; the opening and the verifier check
+it for the points of each matrix, two for the trace. So with
+`2·(q_F + k) ≤ h < 2·(q_F + 2k)` the key is set up and the trees are committed before
+the prover fails at the opening. No proof over the budget is returned or accepted. The
+calculator does not refuse such a configuration: it reports that the budget is exceeded
+and that the zero-knowledge check fails.
+
+The statements' verifiers have a named minimum configuration, `ZkParams::minimum` of
+`pq-prover`: `ρ = 1/8`, binary folding to a constant, 16 bits of query grinding, and 137
+queries on Goldilocks or 135 on KoalaBear, the fewest that reach 128 bits composed in
+the proven unique-decoding regime at that shape.
 
 Properties. The binding and the counter make the streams of two attempts, and of two
 proofs of different statements, configurations or byte inputs, distinct even when `e`
@@ -929,13 +992,32 @@ rejected (P4, P5, Q4). (N1e) `index = quota(role)`: rejected (Q2).
 
   with every carry range-checked to `c_k ∈ [−8, 7]` (`c_k + 8` to 4 bits) and the last
   carry `c_{K−1} = 0`. A column holds 4 input limbs, 8 output limbs and an excess limb,
-  so the honest carries lie in `[−8, 3]` for `k < L` and in `[−1, 0]` for `k ≥ L`. The
+  so the honest carries lie in `[−8, 3]` for `k < L` and are 0 for `k ≥ L`. The
   two sides of a column differ by less than `2^{b+4}` (`2^36` on Goldilocks, `2^20` on
   KoalaBear), below `p`, so each column holds over the integers, and their weighted sum
   is `Σ_i value_i = Σ_j value'_j + excess_value` exactly, with `excess_value ≥ 0`: this
   is C5 and the `excess_value` of §6.3. All slots enter the sums: an inactive slot's
   limbs are 0 (C1, C4).
 - No value and no sum is reconstructed as one field element.
+- *Other slot counts.* The statement of §6 has `(I, O) = (4, 8)` input and output slots.
+  The reference circuit is parameterized by `(I, O)`, `I, O ≥ 1`, to size other shapes,
+  with the same constraints per slot and, in C5:
+  - the carries in `[−O, −O + 2^w)`, `w = ⌈log2(I + O)⌉` (`[−8, 7]` at `(4, 8)`), a
+    superset of the honest `[−O, I − 1]`;
+  - the no-wrap condition `(3·(I + O) + 3) · 2^b < p`, checked when the circuit is built:
+    at the enforced carry bounds the two sides of a column differ by less than its left
+    side;
+  - `K = ⌈66/b⌉` limbs for `excess_value`, whatever `I`. They hold every excess while
+    `I · (2^64 − 1) < 2^{bK}`: `I ≤ 2^32` on Goldilocks, `I ≤ 2^16` on KoalaBear;
+  - the verifier refuses an `excess_value ≥ 2^{64 + ⌈log2 I⌉}`, which no `I` values sum
+    to (`2^66` at 4).
+
+  The nonce seed then hashes `I` nullifiers (§5.2). The verifier fixes the shape; it is
+  never read from the proof or the instance. Two shapes have the same statement ID: their
+  transcripts differ by the circuit digest, whose first item holds the number of public
+  values (O6), and their nonce seeds by the input length in the sponge capacity. A shape
+  other than `(4, 8)` is not a statement of this document; one that becomes a statement
+  takes a statement ID of its own.
 
 *Attack.* The three natural in-field forms are unsound. (1) C1 on the reconstructed
 value: on Goldilocks an inactive input with limbs `(1, 2^32 − 1)` passes `(1 − a_i) ·
@@ -1097,6 +1179,33 @@ AIR, for every derivation of §5.2:
 The capacity lanes (a), the initial rate (b) and, in a multi-block hash, the carried
 state (h) are free inputs in every suite as well, whatever the tail.
 
+*Cells that no constraint fixes.* "Never a witness value" is about the lanes above. The
+trace also has cells that the prover may set to anything, and each is harmless only
+because nothing reads it. A change to the AIR that starts to read one of them must
+constrain it.
+
+- In the AIR: the input of every padding permutation (its rounds are checked, its entry
+  is not; its absorb mask, digest output and port counts are 0); the Merkle `bit` column
+  outside the Jive rows and on the output row of a Jive permutation (a port reads it only
+  for a Merkle level, on another row); `w_k` in an unbound gate slot and on the rows past
+  the gate rows (its count and its coefficient are 0); `mult` on every row (the byte bus
+  balances only for the number of queries of each byte, up to the split between the rows
+  that repeat the table).
+- In the statements, as witness values: the data of inactive ZKTransfer slots (an input's
+  keys, nonce and path, an output's `pk'_j` and `stake_pk'_j`); the data of the PoQ roles
+  not selected (the core key and path, the PoW nonce, the note and its paths, `pol_sl`
+  within the window); the selector `s` of C2, at any value with
+  `Σ_e s_e · (N_{i,e} − N_{j,e}) ≠ 0`; the inverse of an equality gadget where the
+  difference is 0, and of the canonical-decomposition gadget where the low limb is 0.
+- Values that no constraint uses: the digest elements of a Merkle leaf, read only by the
+  link to the first level; the digest elements a derivation drops (those from `SE` on of
+  the nullifier key's digest, those from `k` on of a ticket); `msg` and `k_part_*`, bound
+  by the transcript (O6).
+
+None changes a public value or a constrained bit. The honest prover fills each with a
+fixed function of its inputs (0 for an inverse that does not exist, the first index that
+differs), and they are in the masked trace.
+
 *Attack.* A free lane is a free input of the hash. A free lane of the note nullifier (a
 tail lane on Goldilocks; the length or a tag lane in every suite) gives fresh nullifiers
 for a spent note, `p` per free lane, which pass the IMT non-membership and C2: unlimited
@@ -1241,7 +1350,9 @@ The preprocessed columns are not in it: their commitment is absorbed (note item 
 The constraint polynomials themselves (the gate, the bus interactions, the hash rounds)
 are fixed by the suite and by the version in the statement ID, both absorbed; a change
 to them, or to any item above, changes the statement ID's version. The digest of each
-statement and suite is pinned by a known-answer test.
+statement and suite is pinned by a known-answer test. Provers A and B absorb this
+digest as item 4 and bind the constraint polynomials only through the statement ID's
+version; prover A2's digest appends a fingerprint of them (§13.2).
 
 The prover and the verifier build the binding from the statement ID, the suite, the
 configuration, the AIR and the byte inputs (never from the proof) and absorb it into the
@@ -1255,7 +1366,8 @@ Keccak test configuration) stay unbound: they are the like-for-like benchmark ba
 pinned byte for byte, and are not a product path. A byte input reaches their proofs
 only as its public-value elements, which do not encode its length. Prover B (§12)
 absorbs the same items with a protocol string between items 2 and 3 and its own
-configuration list as item 3 (§12.2).
+configuration list as item 3 (§12.2); prover A2 (§13) likewise, with its own protocol
+string, configuration list and circuit digest (§13.2).
 
 *Note (non-normative): what Plonky3 absorbs next* (`p3-batch-stark` at the revision of
 §1.1). The prover (`batch-stark/src/prover.rs:269`) and the verifier
@@ -1308,7 +1420,7 @@ configurations share a transcript. Domain separation from statement hashing (§1
 property of the inputs of `P` and does not involve Keccak.
 
 The Fiat–Shamir-compiled proof system must be simulation-extractable, at least
-simulation-sound with `msg` part of the statement (prover A and prover B alike).
+simulation-sound with `msg` part of the statement (provers A, B and A2 alike).
 
 *Attack.* An output that is not absorbed before a challenge can be chosen after it (the
 "Frozen Heart" class): a prover fixes any nullifier, commitment or `excess_value`.
@@ -1659,7 +1771,9 @@ panics).
   to a compression collision); an index `≥ p` is not defined (the reference
   implementation panics), since `i` and `i + p` are the same field element.
 - **Nonce seed.** It hashes the input nullifiers as the statement outputs them, in
-  input order: zero for an inactive input (`mantle/transfer.circom:72`, `:105-107`).
+  input order: zero for an inactive input (`mantle/transfer.circom:72`, `:105-107`). With
+  `I` input slots (§2.6 O2, *Other slot counts*) it hashes `I·D + SE` elements, the
+  length in the capacity: `4D + SE` in ZKTransfer.
 - The nullifier IMT leaf is §3.3 (`mantle/pol_lib.circom:193-197`).
 
 ### 5.3 Ledger
@@ -1730,7 +1844,14 @@ In this order, as the circom `public` list (`:158`):
 4. `msg`: 32 bytes, the Mantle transaction hash.
 
 The flags are booleans; the circom checks `a(1 − a) = 0` (`:55`, `:123`), a circuit
-checks each flag to be a bit. `msg` is in no constraint: the circom binds it with the
+checks each flag to be a bit. The statement accepts any pattern of flags; upstream the
+active slots are a prefix: the nullifiers of the transaction's `inputs` fill the first
+input slots and the commitments of its `outputs` the first output slots
+(`bedrock-mantle.md` § "Zero Knowledge Transfer Proof (ZkTransfer)"). A ledger therefore
+derives the flags from the lengths of the two lists and never reads them from the
+transaction (normative for the ledger): the same spent notes in other slots give another
+seed and other output commitments, so flags taken from the transaction would give one
+transfer several encodings. `msg` is in no constraint: the circom binds it with the
 dummy `msg · msg` (`:36-39`); here the proof binds it through the Fiat–Shamir
 transcript, which absorbs every public input and output, the statement ID, the suite
 and the full configuration before the first challenge (§2.6 O6). The native checker
@@ -1758,7 +1879,10 @@ implementation panics on it.
 
 `nullifiers`: 4 digests `N_0 … N_3`; `commitments`: 8 digests `C_0 … C_7`;
 `excess_value`: an integer in `[0, 4 · (2^64 − 1)]` (`u128` in the reference
-implementation). Circom: `inputs`, `outputs`, `excess_value`.
+implementation). Circom: `inputs`, `outputs`, `excess_value`. Upstream types the field
+`TokenValue`, a 64-bit integer (`bedrock-mantle.md`). A ledger converts `excess_value`
+with a check and rejects a transfer whose excess is `≥ 2^64`; it never truncates it
+(normative for the ledger). An honest excess is below `2^64`, as the supply is (§2.4).
 
 ### 6.4 Derivations
 
@@ -2239,12 +2363,35 @@ PoQ instances draw in turn from one generator. The files are thus a function of 
 builders, the generator and its samplers: a change to any of them changes the vectors,
 which a test detects (below).
 
+**Supplementary vectors.** In files of their own next to these, from the same seed
+(`crates/statements/src/vectors/supplement.rs`, written by the same generator):
+
+- `transfer_inactive.json` (relation `transfer_inactive`): two honest ZKTransfers with 2
+  active inputs and 3 active outputs, with their outputs (`0^D` in an inactive slot). In
+  the first the active slots are a prefix; in the second they are not (`a = 0101`,
+  `b = 01001010`), which the statement accepts and no ledger makes (§6.1).
+- `pol_rejected.json`, `transfer_rejected.json` and `poq_rejected.json` (relations of the
+  same names): instances that the statement rejects, one for each violation of §7.5
+  (six), §6.5 (five) and §8.5 (six), in the order of the checks. Each is an honest
+  instance changed so that its first violated constraint is the one named: a root whose
+  last element only differs (`NotAged`, `NotLatest`, `NotRegistered`, `NotLeader`), a
+  lottery constant equal to `VRF_order` (`PublicOutOfRange`), the low leaf of a spent
+  note (`LowLeafNotBelow`, `NextLeafNotAbove`), `index = quota` (`IndexOverQuota`), an
+  input spent twice (`DuplicateNullifier(0, 1)`), and so on. A case has the key
+  `violation` instead of `outputs`: the violation's name, with its slots where it has
+  some, as the tables of §6.5, §7.5 and §8.5 write it.
+
+They test the statements. The negative tests of §2.6 are about traces and proofs, which
+these files do not hold.
+
 **Format.** Each file is a JSON object `{"suite", "relation", "seed", "cases"}`, with
 `suite` the name of the suite whose statements they are (§1.1; a mixed suite's parent),
-`relation` one of `pol`, `transfer`, `poq`, and `cases` a
-list of `{"public", "witness", "outputs"}` (one case for PoL and ZKTransfer, three for
-PoQ). The keys of the public inputs, witness and outputs are the field names of the
-reference types, which follow §6–§8; object keys are written sorted. Encodings:
+`relation` the file's name without `.json` and `cases` a list. In `pol.json`,
+`transfer.json` and `poq.json` a case is `{"public", "witness", "outputs"}` (one case
+for PoL and ZKTransfer, three for PoQ); the supplementary files hold the cases listed
+above, with `violation` in place of `outputs` in the rejected ones. The keys of the
+public inputs, witness and outputs are the field names of the reference types, which
+follow §6–§8; object keys are written sorted. Encodings:
 
 - A field element is the decimal string of its canonical integer `[x] ∈ [0, p)`
   (§2), written by the crate's own encoding, not by Plonky3's serde, which writes the
@@ -2257,22 +2404,27 @@ reference types, which follow §6–§8; object keys are written sorted. Encodin
 - A path is `{"nodes": [digests], "selectors": [booleans]}`; flags and selectors are
   JSON booleans; bytes (`msg`, `k_part_*`) are lowercase hex; the role is `"core"`,
   `"leader"` or `"pow"`.
+- A violation is a string, e.g. `"InputNotInTree(2)"`.
 - Outputs: PoL `{entropy_contribution, reward_commitment}`, ZKTransfer
   `{nullifiers, commitments, excess_value}`, PoQ the key nullifier (a digest).
 
-**Reading** (`read_vectors`) rejects, as invalid data: a file of another suite or
-relation; an unknown or missing key; a value that is not a canonical decimal string
-(or lowercase hex of the right length for bytes); an integer outside its type; a field
-element `≥ p`, which is not reduced (§2); another number of cases; PoQ roles out of
-order; seeds that differ between the three files. A witness of another shape (lengths)
-is read as is, and the checkers reject it (§5.1).
+**Reading** (`read_vectors` for `pol.json`, `transfer.json` and `poq.json`,
+`read_supplement` for the supplementary files) rejects, as invalid data: a file of
+another suite or relation; an unknown or missing key; a value that is not a canonical
+decimal string (or lowercase hex of the right length for bytes); an integer outside its
+type; a field element `≥ p`, which is not reduced (§2); another number of cases; seeds
+that differ between the files it reads; and, in `read_vectors`, PoQ roles out of order.
+A witness of another shape (lengths) is read as is, and the checkers reject it (§5.1).
+`read_supplement` reads a violation as any string: the checkers confirm it.
 
 **Checks** (`crates/statements/tests/vectors.rs`): every committed vector checks under
 its suite and reproduces its outputs; the `gl-p2` vectors checked as `gl-rpo` (same
 field, other permutation) fail every relation, and the reader of one suite refuses the
 files of another; an element `≥ p` (`p`, `p + 1`, `2^64 − 1`, `2^64`) is rejected
 while `p − 1` is read; the committed elements are the canonical integers; and
-regenerating with seed 1 reproduces the files byte for byte.
+regenerating with seed 1 reproduces the files byte for byte, the supplementary ones
+included. Every supplementary honest case checks and reproduces its outputs, and every
+rejected case is rejected with the violation it names.
 
 ## 10. Correspondence
 
@@ -3705,3 +3857,456 @@ The calculator computes these two terms as written, with `|F|` floored to a powe
 as every term (§12.8). It reports one fold term per iteration `i`, the largest of
 `ε^fold_{i,1}, …, ε^fold_{i,k_i}` (`d* = 1` at `i = 0`, `d = 3` after), since every
 `ε^fold_{i,s}` is credited the same commit grinding.
+
+## 13. Prover A2
+
+### 13.1 Scope
+
+Prover A2 proves the AIR of each statement, the `pq-circuit` AIR of prover A and prover
+B (§12.1), with Plonky3's polynomial commitment scheme as it stands at the revision of
+§1.1, unpatched: `TwoAdicFriPcs` (`fri/src/two_adic_pcs.rs`) commits the input trees
+(`commit`), opens them with its DEEP batch and FRI (`open`) and checks the opening proof
+(`verify`); the input trees are `MerkleTreeHidingMmcs` trees, FRI's layers an
+`ExtensionMmcs` over a `MerkleTreeHidingMmcs`; the constraints are evaluated by
+`p3_batch_stark::prover::quotient_values` (prover) and the folders of
+`p3_batch_stark::folder` (verifier); the LogUp argument is `p3_lookup::LogUpGadget`.
+Around these pieces A2 has its own prover and verifier: the masks, the randomizer, the
+quotient chunks, the transcript up to the opening, the restarts and the proof encoding.
+They follow prover B (§12.3–§12.6) wherever Plonky3's opening permits it, and this
+section states where they differ. The proof hash (leaf sponge and node compression), the
+transcript (the duplex), the salts, the RNG hedge and the bulk generators are those of
+§1.5; which generators an attempt forks is A2's own (§13.5).
+
+*Against prover A.* A2 runs neither `p3-batch-stark`'s prover and verifier nor Plonky3's
+hiding PCS (`HidingFriPcs`): it has no random codewords and no ChaCha12 inside a PCS.
+The trace, the LogUp trace and the quotient are masked after Haböck–Al Kindi (ePrint
+2024/1037, as in §12.6); the randomizer is `k` base columns of the quotient tree, not a
+tree of its own; the quotient is `d` masked chunks in one matrix, not Plonky3's chunks
+on their own domains; every tree holds one matrix, so each leaf carries one salt; the
+proof has a canonical encoding (§13.4).
+
+*Against prover B with FRI (§12.7).* A2 keeps Plonky3's DEEP batch and FRI: one power of
+the batching challenge per committed base column and opening point; every column of a
+matrix opened at every point of that matrix, so that an `EF` column is opened as its `k`
+base columns, each at `ζ` (and `ζ·g`), every main column at `ζ·g` as well as at `ζ`,
+and the randomizer's `k` base columns at `ζ` (B never opens its randomizer at `ζ`); the
+batching challenge drawn inside `open`; FRI's first layer
+committed in a tree of its own and `2^r − 1` sibling values sent per query and layer of
+arity `2^r`; committed rows in bit-reversed order. Its LogUp is Plonky3's (§13.6), its
+quotient masks are wider (§13.6), and its batching challenge restarts an attempt when it
+lies in a proper subfield (§13.5). The statement IDs are those of §2.6 O6: an A2 proof
+proves the same relation as an A or a B proof of the statement, and their transcripts
+part at the first element after item 2 (§13.2).
+
+### 13.2 Binding
+
+A2's transcript is the duplex of §1.5. Before any prover message it absorbs §2.6 O6
+items 1–5, in the layout of O6, with three changes:
+
+- **Protocol string.** Between items 2 and 3 it absorbs the ASCII byte string
+  `b = "logos-pq/prover-a2/v1"` (21 bytes) as `[|b|] ‖ bytes_to_elems(b)`. It is
+  `PROVER_A2_PROTOCOL` of `pq-primitives`.
+- **Configuration.** Item 3 is A2's list, an integer below `p` as one element each, in
+  this order, prefixed by its element count `12`:
+
+  `[k, log_blowup, num_queries, pow_lookup, pow_ood, pow_batch, pow_commit, pow_query,
+  log_arity, log_final_len, cap_height, salt_elems]`
+
+  - `k`: the extension degree; `log_blowup`: `log2` of the blowup; `num_queries`: FRI's
+    number of queries;
+  - `pow_lookup`, …, `pow_query`: the proof-of-work bits of each grinding site, in
+    transcript order (§13.6): lookup, out-of-domain, batch (Plonky3's
+    `batch_proof_of_work_bits`), commit (`commit_proof_of_work_bits`, every FRI round),
+    query (`query_proof_of_work_bits`);
+  - `log_arity`: Plonky3's `max_log_arity`; `log_final_len`: its `log_final_poly_len`;
+  - `cap_height`: the Merkle cap height `c` of every tree; `salt_elems`: `SALT_ELEMS`.
+
+  It is A's list (O6 item 3) without the number of random codewords. The mask degrees,
+  `T`, the quotient chunking, the domains, the LogUp packing and FRI's fold schedule are
+  functions of this list and of the AIR (§13.6), so the list carries no field for them.
+- **Circuit digest.** Item 4 is A2's circuit digest: the leaf sponge of §1.5 (capacity
+  `[len, tag(PROOF_LEAF_V1)]`) over O6's *circuit digest serialization*, items 1–6,
+  followed by
+
+  7. the *constraint fingerprint*, `k` elements (below).
+
+  The rest of the binding is O6's: item 5 the byte inputs at their fixed length,
+  rejected at another length before anything is absorbed.
+
+*The constraint fingerprint (normative).* Let `c_A` be O6's circuit digest of the
+statement and suite (prover A's and prover B's item 4, `D` elements; in this section `D`
+is always the digest length of §1.5, and the largest constraint degree is `D_C`, §13.6).
+The *fingerprint stream* is `b_0 ‖ b_1 ‖ …`, `b_i` the leaf sponge of §1.5 over the `D +
+1` elements `c_A ‖ [i]`, `D` elements per block. It yields, in this order, each base
+value one stream element and each `EF` value `k` successive elements in
+`BasedVectorSpace` order: the main row and the main next row (`w_main` `EF` values
+each), the preprocessed row and the preprocessed next row (`w_prep` `EF` values each; a
+next row is drawn whether or not the AIR reads it), the periodic values (`n_per` `EF`
+values), the public values (`n_pub` base values), the selectors `is_first_row`,
+`is_last_row` and `is_transition` (one `EF` value each), the LogUp challenges `α_L` and
+`β_L`, the LogUp row and the LogUp next row (`n_L + 1` `EF` values each, §13.3), and a
+folding challenge `γ` (`EF`); an AIR without preprocessed columns or bus interactions
+has no such values. The fingerprint is the `k` coordinates of the value of A2's
+constraints (§13.6, *Constraints and the quotient*: the AIR's, then the LogUp gadget's
+with the per-lookup challenges laid out from `α_L`, `β_L` and the terminal `0`) at these
+values, folded by `γ` exactly as A2's verifier folds them at `ζ` with `α_c` (§13.6).
+
+It is a polynomial in the values drawn. Another list of constraint polynomials (a
+constraint changed, removed, added or moved, or another LogUp packing) gives another
+fingerprint except with probability at most `δ/|EF|` over the stream (its blocks
+modelled as random-oracle outputs), `δ` the total degree of the difference. It depends
+on `k`, so A2's circuit digest is one per statement, suite and extension. A's and B's
+circuit digests have no such item (§2.6 O6).
+
+*Separation.* For one statement and suite, A, B and A2 absorb the same items 1 and 2.
+The element after item 2 is `13` in A (its item 3's element count), `|b| ∈ {24, 25}` in
+B (§12.2) and `21` in A2. The binding is absorbed before any sample, so the first duplex
+that absorbs this element has different inputs in A2 than in A or in B (the blocks
+before it are equal), and an A2 transcript equals neither an A nor a B transcript. The
+protocol string differs from every statement ID, suite name and protocol string of B.
+Two bindings of A2 for different statements or suites differ within items 1–2 (each
+length-prefixed); for different configurations, AIRs or byte inputs within items 3–5,
+every configuration value being below `p` (§13.6, *Refusals*). As in A and B, the prover
+and the verifier build the binding from the statement ID, the suite, the configuration,
+the AIR and the byte inputs, never from the proof.
+
+### 13.3 Commitments
+
+Notation of §12.6: `F`, `EF` of degree `k`, `H = ⟨g⟩` the trace domain of `|H|` rows,
+`T = 2·|H|`, `H′ = ⟨ω_T⟩ ⊇ H`, the LDE coset `K = s·⟨ω_K⟩` of `|K| = T·2^{log_blowup}`
+points with `s = F::GENERATOR`, and `Z_H = X^{|H|} − 1`. `w_main`, `w_prep`, `n_per`,
+`n_pub` are the AIR's widths and counts (O6's serialization, item 1); `n_L` is the
+number of packed lookups (§13.6, *LogUp*).
+
+Every committed matrix holds polynomials of degree `< T`, handed to
+`TwoAdicFriPcs::commit` as their evaluations on `H′` (the domain
+`natural_domain_for_degree(T)`); `commit` extends them to `K` and commits the rows in
+bit-reversed order: row `r` holds the values at `s·ω_K^{rev(r)}`, `rev` the reversal of
+`log2 |K|` bits. Each tree holds exactly one matrix, of height `|K|`, so every input
+tree has `|K|` leaves and one committed height, and an FRI query index names one leaf of
+each. An `EF` value in a row is its `k` coordinates in `BasedVectorSpace` order.
+
+- **Leaves.** Leaf `r` is the proof-leaf sponge of §1.5 over row `r` followed by its
+  `SALT_ELEMS` salt elements (`MerkleTreeHidingMmcs`); every tree is salted, the
+  preprocessed tree with public salts.
+- **Nodes and cap.** Nodes are the node compression of §1.5, two children each, as in
+  §12.3. The commitment is the cap of height `c' = min(c, log2 L)`, `L` the tree's
+  leaves: the `2^{c'}` nodes of level `log2 L − c'` in index order, which the transcript
+  observes as its digests in order.
+
+The input trees, in commitment order:
+
+1. **Preprocessed** (from the verifying key; absent if the AIR has none): the `w_prep`
+   preprocessed columns' polynomials (degree `< |H|`). Its salts are public: the stream
+   of the hedge generator seeded with the first 32 bytes of the `fill_bytes` of the
+   *public root*, the hedge stream of `[|id|] ‖ bytes_to_elems(id) ‖ [|suite|] ‖
+   bytes_to_elems(suite)` (the statement ID and the suite name as in O6 items 1–2), as
+   for prover A's verifying key (§1.5). A verifier rebuilds the key, its cap included,
+   from the statement, the suite and the configuration. These salts hide nothing (the
+   columns are public); one input commitment scheme serves every input tree, and
+   Plonky3's verifier reads them from the proof (§13.4).
+2. **Main**: `[ŵ_0, …, ŵ_{w_main−1}]`, the masked main trace, `w_main` columns.
+3. **LogUp** (with bus interactions): the masked LogUp trace's `n_L + 1` `EF` columns as
+   `k·(n_L + 1)` base columns: `EF` column `j` (`j = 0` the accumulator, `j = 1 + l` the
+   fraction column of packed lookup `l`, the gadget's order) has its coordinate `i` at
+   base column `j·k + i`.
+4. **Quotient**: `[q̂_0, …, q̂_{d−1} ‖ R_0, …, R_{k−1}]`, the `d` masked chunks (§13.6)
+   as `d·k` base columns, chunk `i`'s coordinate `j` at base column `i·k + j`, then the
+   randomizer's `k` base columns (§13.6) at `d·k, …, d·k + k − 1`: `(d + 1)·k` columns.
+
+The trees 2–4 and FRI's layer trees are private; their salts come from the attempt's
+generators (§13.5). FRI's layer trees are Plonky3's commit-phase trees (§13.6).
+
+### 13.4 Proof encoding
+
+A proof is a byte string: the prover's messages in the order below, encoded as in §12.4:
+base elements at a fixed width (8 bytes on Goldilocks, 4 on KoalaBear), little-endian,
+canonical (the decoder rejects `[x] ≥ p`); an `EF` element its `k` coordinates, a digest
+its `D` elements, a cap exactly `2^{c'}` digests with no length; a proof-of-work witness
+one base element, present at every grinding site in every proof and `0` at `0` bits
+(§1.5); a variable length an unsigned minimal LEB128 integer of at most 64 bits. Lengths
+that the statement and the configuration fix are not encoded: row widths, `SALT_ELEMS`,
+`num_queries`, the number of FRI rounds and their arities, the final polynomial's
+length, the number of witnesses.
+
+1. The main cap.
+2. The lookup witness.
+3. The LogUp cap (with bus interactions).
+4. The quotient cap.
+5. The out-of-domain witness.
+6. The opened values: for each opened matrix in the order of §13.6, step 10
+   (preprocessed, main, LogUp, quotient), for each of its points in order, one `EF`
+   value per base column, in column order.
+7. The batch witness.
+8. For each FRI round `i = 0, …, R − 1`: the cap of layer `i`, then its commit witness.
+9. The final polynomial: its `2^{log_final_len}` coefficients, ascending, each one `EF`
+   element.
+10. The query witness.
+11. The input openings, one per input tree in the order of item 6: for each query, in
+    draw order, the opened row (the tree's width in base elements) then its salt
+    (`SALT_ELEMS` elements); then the number of sibling digests and the digests, in
+    Plonky3's order for a pruned multi-opening (level 0 first, then up; within a level,
+    by parent index; this is the order of §12.3 for a binary tree).
+12. The layer openings, one per FRI round in round order: for each query, in draw order,
+    the `2^{r_i} − 1` sibling values of the queried leaf (`EF` elements, in Plonky3's
+    order) then the leaf's salt; then the number of sibling digests and the digests, as
+    in item 11.
+
+Items 7–12 are Plonky3's `FriProof` (`fri/src/proof.rs`), the multi-openings with their
+salts (`MerkleTreeHidingMmcs::MultiProof`) and pruned sibling lists; the encoding is a
+bijection onto those structures at the configuration's shape. A repeated query index
+repeats its row and salt (Plonky3's multi-opening is per query).
+
+**Rejections.** The decoder rejects trailing bytes, a non-minimal or over-long LEB128
+integer, a non-canonical element, and a sibling count above `num_queries·(log2 L − c')`
+for a tree of `L` leaves. A verifier decodes the whole proof before absorbing anything.
+After sampling the queries, Plonky3's multi-opening check rejects unless each sibling
+count equals the one the query indices select and every repeated query carries the same
+row and salt. Every proof therefore has one encoding, and a malformed proof is rejected
+before any transcript permutation.
+
+### 13.5 Randomness of an attempt
+
+The attempt root is the hedge stream of §1.5 over `binding ‖ [a] ‖ public values ‖
+witness ‖ bytes_to_elems(e)`, A2's `binding` being its items 1–5 exactly as its
+transcript absorbs them (§13.2, the protocol string included) and the public values
+those it absorbs (§13.6). The root serves only the forks below: A2 forks, in this order,
+six bulk generators (§1.5, *Bulk randomness*), each seeded with the next 32 bytes of the
+root's `fill_bytes`. This list replaces, for A2, §1.5's *Generators of an attempt*
+(prover A's).
+
+1. Main trace masks: coefficient by coefficient (`j = 0, …, h_w − 1`), each over the
+   main columns in order.
+2. LogUp trace masks: coefficient by coefficient, each over the base coordinates of the
+   LogUp columns (`EF` column `j`'s coordinate `i` at position `j·k + i`).
+3. Quotient masks: `t_0, …, t_{d−2}`, each coefficient by coefficient, each coefficient
+   its `k` coordinates.
+4. The randomizer: the values of `R_0, …, R_{k−1}` on `H′` in natural order, point by
+   point, each point the `k` columns in order (uniform values on `H′` are a uniform
+   polynomial of degree `< T`).
+5. The salts of the private input trees: the generator of the input
+   `MerkleTreeHidingMmcs`, which draws `SALT_ELEMS` successive elements per row of each
+   committed matrix, in committed (bit-reversed) row order, trees in commitment order
+   (main, LogUp, quotient).
+6. The salts of FRI's layer trees: the generator of the `MerkleTreeHidingMmcs` under
+   FRI's `ExtensionMmcs`, layer by layer in round order, leaf by leaf.
+
+Each generator serves its purpose only. No clone of either commitment scheme or of the
+PCS is made while proving (Plonky3's clone of a hiding scheme forks a child generator,
+`merkle-tree/src/hiding_mmcs.rs:99-106`). The choice between counter-mode Poseidon2 and
+ChaCha12 is a prover setting per suite, not bound, as in A and B. A2 therefore has six
+bulk generators per attempt, six computational terms of §1.5 per released proof, and no
+ChaCha12 inside a PCS. The preprocessed tree's public generator (§13.3) serves the key
+only and is never drawn from while proving or verifying.
+
+**Restarts (normative).** An attempt restarts (counter `a + 1`, fresh `e`, all six forks
+fresh) exactly when:
+
+1. a LogUp fingerprint is zero on a row of `H` (§13.6, step 5), checked before the
+   gadget builds the LogUp trace (it inverts the fingerprints);
+2. `ζ = 0` or `ζ ∈ H′ ∪ K` (step 9), checked before `open` (which inverts `ζ` and
+   `ζ − x` for every `x ∈ K`);
+3. the batching challenge `α` of `open` lies in a proper subfield of `EF` (step 11).
+
+So the prover never divides by zero and never catches a panic. It learns `α` by
+replaying `open`'s whole transcript, as a verifier would, on a copy of the duplex taken
+before the call: Plonky3's `PcsVerifierTranscript` over `PcsShape::from_claims` of step
+10's claims, then `claimed_openings`, `batch_phase` with the batch witness (which
+returns `α`), `delegate` of `verify_fri` on the FRI proof, and `finish`. The replay
+always runs to `finish`: Plonky3's transcript panics when dropped unfinished. After
+`MAX_ATTEMPTS = 8` rejected attempts the prover returns an error (`TooManyRetries`); it
+never releases a proof of a rejected attempt. Per attempt:
+
+- `ζ`: probability `(1 + T + |K|)/|EF|`, independent of the witness. `ζ ∈ H` would open
+  the unmasked trace, `ζ ∈ K` makes the DEEP quotient undefined at an evaluation point,
+  and Plonky3's `open` divides by `ζ` (`ζ·g ∈ H′ ∪ K` iff `ζ ∈ H′ ∪ K`, as `g ∈ H ⊂ H′ ⊂
+  ⟨ω_K⟩`). The simulator samples `ζ` from the good set, so the restart costs only the
+  abort term.
+- `α`: probability `Σ_q p^{k/q}/p^k` over the primes `q` dividing `k` (each maximal
+  proper subfield is fixed by the Frobenius `x ↦ x^{p^{k/q}}`), independent of the
+  witness. The randomizer enters the batch as `S_R = Σ_j α^{o_R + j}·R_j`, `o_R` the
+  index of `R_0`'s term (§13.6, *Zero knowledge*: `o_R = o_Q + d·k`), which is uniform
+  in `EF[X]_{<T}` iff `1, α, …, α^{k−1}` span `EF` over `F`, i.e. iff `α` lies in no
+  proper subfield. The simulator samples `α` from the good set: the restart costs only
+  the abort term.
+- A zero LogUp fingerprint: probability at most `|H|·I/|EF|`, `I` the tuples per row
+  over all packed lookups (for a fixed row and tuple, `α_L` uniform and independent of
+  `β_L` hits it with probability `1/|EF|`). It depends on the witness and is counted in
+  the statistical zero-knowledge total, as in B (§12.6, *Restarts*).
+- The abort: `Pr[bad]^8`, `Pr[bad]` the sum of the three, added to the statistical
+  total.
+
+### 13.6 Protocol and zero knowledge
+
+A2's protocol is a DEEP-ALI STARK made zero knowledge with HAK's four measures (§12.6:
+trace polynomials randomized over `F`, the masked canonical quotient decomposition, a
+randomizer in the DEEP batch, salted trees), on Plonky3's opening. The table of §12.6
+(*The construction, step by step against HAK*) applies with the changes below.
+
+#### Masks and the leakage budget (normative)
+
+`n_D = num_queries`: each query opens one leaf, one point of `K`, of every input tree;
+FRI's layer openings concern the DEEP polynomial alone.
+
+- **Trace masks** `ŵ = w + Z_H·r`, `r ←$ F[X]_{<h_w}`, `h_w = 2·(k + n_D)`, on every
+  main column and every base coordinate of every LogUp column. Each such column is
+  opened at `ζ` and `ζ·g` as one `EF` value each, which fixes it at the conjugates (at
+  most `k`) of each point (its coefficients lie in `F`): at most `2k` points; and at `x`
+  and `x·g` for every opened input point `x` (`2·n_D`), as in §12.6.
+- **Quotient masks** `t_i ←$ EF[X]_{<h_q}`, `h_q = k + n_D`. Plonky3 opens each of a
+  chunk's `k` base columns at `ζ`; their coefficients lie in `F`, so the `k` values fix
+  `q̂_i` at the conjugates (at most `k`) of `ζ`, and conversely. B opens `q̂_i(ζ)` alone
+  and needs `h_q = 1 + n_D` (§12.6); A2 covers the conjugates (at most `k`), plus each
+  input point.
+- **The randomizer** `R_0, …, R_{k−1} ←$ F[X]_{<T}`, the last `k` columns of the
+  quotient matrix. The proof reveals of each `R_j` its value at `ζ` (`k` base
+  functionals) and its values at the `n_D` input points; the budget gives `k + n_D < T`,
+  so these values are uniform.
+
+`2·(k + n_D) ≤ |H|` is refused otherwise (`LeakageBudget`); then `h_q < h_w ≤ |H|` and
+`T ≥ |H| + h_w`.
+
+#### LogUp (normative)
+
+The AIR's lookups, packed as prover A packs them for zero knowledge (Plonky3's
+`pack_same_bus_with_degree` with the degree budget of A's zero-knowledge configuration),
+argued by Plonky3's `LogUpGadget`. After the lookup grinding the transcript yields `α_L`
+then `β_L`, one `EF` sample each. As `p3-batch-stark` lays them out, packed lookup `l`
+reads the pair `(π_{b_l}, β_L)`, `π_b = α_L + (b + 1)·β_L^W` (`p3_lookup::Challenges`),
+`W` the width of the widest tuple of all packed lookups, at least 1, and `b_l` the bus
+index of lookup `l`, assigned in lookup order (a global bus its index at its name's
+first use, a local lookup a fresh index). A tuple `(e_0, …, e_{v−1})` of lookup `l` has
+the fingerprint `π_{b_l} − Σ_j e_j·β_L^{v−1−j}`.
+
+The LogUp trace has `n_L + 1` `EF` columns: the accumulator `φ`, then one fraction
+column `f_l` per packed lookup. Its constraints are the gadget's: for each lookup
+`U_l·f_l − V_l = 0` on every row (`V_l/U_l` the lookup's sum of multiplicities over
+fingerprints on the row); `φ(row 0) = 0`; on the transition `φ(next) − φ − Σ_l f_l = 0`;
+on the last row `τ − φ − Σ_l f_l = 0` with the terminal `τ` fixed to `0`. The terminal
+is neither sent nor absorbed: the last-row constraint closes the sum. The prover checks
+every fingerprint of every tuple on every row of `H`, whatever its multiplicity, before
+the gadget's `generate_permutation` builds the trace; a zero restarts the attempt
+(§13.5). The LogUp columns are opened at `ζ` and `ζ·g`, each as its `k` base columns. An
+AIR without bus interactions draws no LogUp challenge and commits no LogUp tree, but
+keeps the lookup grinding site and its witness.
+
+#### Constraints and the quotient (normative)
+
+The constraints are the AIR's, then the LogUp gadget's (above), in Plonky3's order
+(`get_constraint_layout`), combined by the powers of one challenge `α_c` exactly as
+Plonky3's folders combine them: the prover through `quotient_values`, the verifier
+through `VerifierConstraintFolderWithLookups`, with the selectors of `H`, the next row
+at `x·g`, the periodic columns, the public values, the per-lookup challenges and the
+terminal `0`. `D_C` is their largest degree (§12.6's `D`), counted as in §12.6 (a trace
+cell, a periodic column and each selector of degree 1, in units of `|H|`).
+
+`K_q = D_C·(|H| + h_w − 1) − |H| + 1`, `k̂ = T − h_q`, `d = ⌈K_q/k̂⌉`, the split `q =
+Σ_{i<d} X^{i·k̂}·q_i` and the masked chunks `q̂_i` are those of §12.6 with A2's `h_q`.
+The prover evaluates the masked polynomials on the quotient domain `s·⟨ω_Q⟩`, `Q =
+2^{max(⌈log2(K_q + |H|)⌉, log2 T)}`, runs `quotient_values` there, interpolates `q`, and
+returns `Unsatisfied` (no proof) if a coefficient of index `≥ K_q` is non-zero. The
+verifier computes `q(ζ) = Σ_{i<d} ζ^{i·k̂}·q̂_i(ζ)`, `q̂_i(ζ) = Σ_j e_j·v_{i,j}` from
+the opened values `v_{i,j}` of chunk `i`'s base columns (`e_j` the basis of
+`BasedVectorSpace`), and accepts the constraints iff their combination at `ζ` equals
+`Z_H(ζ)·q(ζ)`.
+
+#### Protocol order (normative)
+
+1. The binding (§13.2).
+2. **The main tree**: the masked main trace (§13.3), committed.
+3. Absorb the public values (in the AIR's order, one element each), then the
+   preprocessed cap (from the key; omitted if the AIR has no preprocessed column), then
+   the main cap.
+4. Lookup grinding (`pow_lookup`), then `α_L`, `β_L` (with bus interactions).
+5. The zero-fingerprint check (§13.5); the LogUp trace (`generate_permutation`), masked,
+   committed; absorb its cap.
+6. The constraint challenge `α_c`, one `EF` sample.
+7. **The quotient tree**: the masked quotient chunks and the randomizer's `k` columns
+   (§13.3), committed; absorb its cap.
+8. Out-of-domain grinding (`pow_ood`), then `ζ`.
+9. If `ζ = 0`, `ζ^T = 1` (`ζ ∈ H′`) or `(ζ/s)^{|K|} = 1` (`ζ ∈ K`), the prover restarts;
+   a verifier rejects.
+10. `TwoAdicFriPcs::open` on the input trees in this order, each with its points: the
+    preprocessed tree at `ζ`, and at `ζ·g` if the AIR reads a preprocessed column on the
+    next row; the main tree at `ζ` and `ζ·g`; the LogUp tree at `ζ` and `ζ·g`; the
+    quotient tree at `ζ`. `ζ·g` is the next point of `H` (`g` of order `|H|`). `open`
+    evaluates every column of each matrix at each of the matrix's points, then runs its
+    own transcript on the duplex, as Plonky3 runs it at the revision of §1.1: the seed
+    of its PCS transcript (`"p3-fri-pcs"`, whose pattern fingerprint covers the opening
+    shape), the opened values in tree, matrix, point and column order, batch grinding
+    (`pow_batch`), the batching challenge `α`, then FRI under its own seed (`"p3-fri"`):
+    for each round the layer's cap, commit grinding (`pow_commit`) and the folding
+    challenge; the final polynomial; query grinding (`pow_query`); `num_queries` query
+    indices of `log2 |K|` bits each (§1.5). The fold schedule is Plonky3's
+    `fold_schedule([log2 |K|], log_final_len + log_blowup, log_arity)`, i.e. §12.7's
+    with `log_degree = log2 T`. §2.6 O6's acceptance of Keccak-256 in Plonky3's seeds
+    covers these two seeds; A2 has no batch-STARK seed.
+11. The prover recovers `α` (§13.5) and restarts if it lies in a proper subfield.
+
+Before it releases a proof, the prover runs the verifier's constraint check at `ζ`
+(below) on its own opened values and returns an error, not a proof, if it fails. The
+check absorbs and samples nothing and is not a restart.
+
+The DEEP polynomial is Plonky3's reduced opening: `f = Σ_n α^n·(c_n(X) − c_n(z_n))/(X −
+z_n)`, `n` running over the (base column, point) pairs of step 10 in its order, `c_n`
+the column's polynomial and `z_n` the point; FRI tests `f` on `K` against degree `T`.
+Plonky3 counts one batched term per pair: `w_prep·n_P + 2·w_main + 2·k·(n_L + 1) + (d +
+1)·k` terms, `n_P ∈ {1, 2}` the preprocessed tree's points, at one committed height,
+which the soundness calculator (`pq-security`) takes as A2's shape.
+
+The verifier decodes the proof (§13.4), builds the binding, replays steps 3–8 with the
+proof's caps and witnesses (each witness checked as in §1.5), rejects at step 9, checks
+the constraints at `ζ` from the opened values (the main matrix as the main row, the
+LogUp values recombined as `Σ_i e_i·v_i` per `EF` column, the quotient from the quotient
+matrix's first `d·k` columns as above), then runs `TwoAdicFriPcs::verify` on the same
+duplex with the claims of step 10: every tree's cap, the domain `H′` of every matrix,
+and the proof's opened values. Any failed witness, check or rejection of `verify`
+rejects. The verifier does not test whether `α` lies in a proper subfield of `EF`: the
+prover's restart at step 11 serves zero knowledge, not soundness (§13.5), and the
+batching error counts `α` over all of `EF`, subfields included.
+
+#### Zero knowledge
+
+A2's masks and restarts are those above; its salted trees are §12.6's (D4, below). The
+masking of the trace and the quotient follows HAK (Lemmas 1 and 4, Theorem 7) with A2's
+budget. The randomizer differs from B's in form, not in role: B adds `R_EF` to the DEEP
+polynomial with coefficient 1 and never opens it at `ζ`; A2's randomizer is `k` base
+columns of the quotient matrix, weighted by powers of `α` and opened at `ζ`.
+
+Let `o_Q` be the index of the quotient matrix's first term in step 10 and `o_R = o_Q +
+d·k` that of `R_0`. The randomizer enters `f` as `(S_R(X) − S_R(ζ))/(X − ζ)`, `S_R = Σ_j
+α^{o_R+j}·R_j`. With `α` in no proper subfield, `(R_0, …, R_{k−1}) ↦ S_R` is an
+`F`-linear bijection onto `EF[X]_{<T}` (§13.5), so `S_R` is uniform. The proof reveals
+`R_j(ζ)` and `R_j(x)` for every input point `x`, i.e. `S_R` on the set `A` of the
+conjugates of `ζ` (at most `k`; the `R_j` have coefficients in `F`) and the input
+points, `|A| ≤ k + n_D < T`. Given these values, `S_R = S_0 + Z_A·U` with `U` uniform in
+`EF[X]_{<T−|A|}`, so the randomizer's term is a fixed polynomial plus `Z_A(X)/(X −
+ζ)·U(X)`, which ranges over every polynomial of degree `< T − 1` vanishing on `A \ {ζ}`.
+Hence, given every opened value, `f` is uniform among the polynomials of degree `< T −
+1` that take on `A \ {ζ}` the values the openings fix: at an input point the value the
+verifier computes from the input openings, at another conjugate `σ(ζ)` the value fixed
+by the openings at `ζ` and `ζ·g` (every committed column has coefficients in `F`, so
+`c(σ(ζ)) = σ(c(ζ))`, and `σ(ζ) ≠ ζ·g` as `g` has order `|H| > k`). This is HAK Lemma 2's
+situation: what FRI reveals (its layer openings, final polynomial and salted layer
+trees) is a function of `f`, the public challenges and fork 6's salts, simulated from a
+uniform such polynomial; the input points are those `n_D` counts. The written proof of
+A2's zero knowledge on this argument is owed, as B's is.
+
+*Accounting (D4).* The salt rule `⌊SALT_ELEMS·log2 p⌋ ≥ 128 + log2 L`, `L` every leaf of
+every private tree of one proof (the main, LogUp and quotient trees, `|K|` leaves each,
+and FRI's layer trees, `|K|/2^{r_0 + … + r_{i}}` leaves for layer `i`), as in §12.6. The
+statistical total holds the salt term, the LogUp zero-fingerprint term and the abort
+term of §13.5; the six bulk generators are the computational terms of §1.5.
+
+#### Refusals (normative)
+
+At configuration time, before any commitment, in this order: a value of the
+configuration list (§13.2) not below `p`; an extension other than GL³, GL⁵ (Goldilocks),
+KB⁵, KB⁸ (KoalaBear); `log_blowup = 0`; `num_queries = 0`; a grinding site whose bits
+`g` give `⌊(p − 1)/2^g⌋ + 1 < 89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6);
+`log_arity = 0` or `log_arity > log2 T`, and `log_final_len ≥ log2 T` (at least one
+fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear
+`log2 |K| > 24` (query indices, §1.5); the leakage budget; the salt rule; a `salt_elems`
+other than the suite's `SALT_ELEMS` (§1.5: 3 on Goldilocks, 5 on KoalaBear), even where
+the salt rule holds; the LogUp multiplicities `|H|·Σ_i w_i ≥ p` (§12.6). The calculator
+(`pq-security`) refuses exactly the configurations A2 refuses.

@@ -1,6 +1,6 @@
 [package]
 name = "pq-security"
-description = "Soundness, grinding, quantum, zero-knowledge and size calculator of provers A (Plonky3) and B (FRI, STIR): Plonky3's p3-security terms on the instance shape and configuration, the hash term derived from the proof-hash configuration."
+description = "Soundness, grinding, quantum, zero-knowledge and size calculator of provers A (Plonky3), A2 (Plonky3's FRI PCS, B's layout) and B (FRI, STIR, WHIR): Plonky3's p3-security terms on the instance shape and configuration, the hash term derived from the proof-hash configuration."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -36,6 +36,7 @@ parallel = ["p3-maybe-rayon/parallel", "dep:rayon"]
 [dev-dependencies]
 p3-goldilocks.workspace = true
 p3-koala-bear.workspace = true
+p3-matrix.workspace = true
 postcard.workspace = true
 rand = { workspace = true, features = ["std_rng"] }
 rayon.workspace = true

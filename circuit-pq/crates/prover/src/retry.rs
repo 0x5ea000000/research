@@ -1,5 +1,5 @@
-//! The honest prover's replay-and-retry loop: `α` in a proper subfield and
-//! `ζ` in the trace domain or the LDE coset are resampled.
+//! The honest prover's replay-and-retry loop: `α` in a proper subfield,
+//! `ζ = 0` and `ζ` in the trace domain or the LDE coset are resampled.
 //!
 //! Plonky3 draws the FRI batching challenge `α` and the out-of-domain point
 //! `ζ` inside its prover, with no check. After each attempt the prover
@@ -9,9 +9,14 @@
 //! configuration's own challenger) and recovers `α` and `ζ`. It starts a new
 //! attempt, with fresh randomness, while `α` lies in a proper subfield of
 //! the extension (the randomizer's base columns are then not uniform in
-//! the extension) or `ζ` in the trace domain `H′` or the LDE coset (an
-//! opening there reveals real rows or panics the prover); at
+//! the extension) or `ζ` is `0`, in the trace domain `H′` or in the LDE
+//! coset (an opening there reveals real rows or panics the prover); at
 //! most [`MAX_ATTEMPTS`] attempts. The verifier is unchanged.
+//!
+//! One more event restarts an attempt: a zero LogUp denominator, whose
+//! panic is the LDE coset's ([`LDE_COSET_PANIC`]). It depends on the
+//! witness, so the security calculator counts it in the statistical
+//! zero-knowledge total (spec §1.5, *Zero-knowledge accounting*).
 //!
 //! The replay's FRI check passes only with the `α` and `ζ` the proof was
 //! made with: a replay that drew other challenges would fail it. It does
@@ -96,9 +101,16 @@ impl<F: TwoAdicField + PrimeField64, EF: ExtensionField<F>> Challenges<F, EF> {
             == EF::from(self.lde_shift.exp_power_of_2(self.log_lde_domain))
     }
 
-    /// None of the three: the proof may be released.
+    /// `ζ = 0`: Plonky3's opening divides by `ζ`, so its prover panics
+    /// ([`ZERO_POINT_PANIC`]).
+    pub fn zeta_is_zero(&self) -> bool {
+        self.zeta.is_zero()
+    }
+
+    /// None of the four: the proof may be released.
     pub fn is_good(&self) -> bool {
         !self.alpha_in_proper_subfield()
+            && !self.zeta_is_zero()
             && !self.zeta_in_trace_domain()
             && !self.zeta_in_lde_coset()
     }
@@ -106,8 +118,16 @@ impl<F: TwoAdicField + PrimeField64, EF: ExtensionField<F>> Challenges<F, EF> {
 
 /// The message of Plonky3's prover panic when `ζ` lies in the LDE coset:
 /// `Field::inverse` of `ζ − x = 0` in `compute_inverse_denominators`
-/// (`fri/src/two_adic_pcs.rs`).
+/// (`fri/src/two_adic_pcs.rs`). The inversion of the LogUp denominators
+/// raises it too, when the lookup challenge equals the combination of one of
+/// the trace's tuples.
 pub const LDE_COSET_PANIC: &str = "Tried to invert zero";
+
+/// The message of Plonky3's prover panic when `ζ = 0`
+/// (`compute_adjusted_weights`, `matrix/src/interpolation.rs`, called by the
+/// opening of `fri/src/two_adic_pcs.rs`).
+pub const ZERO_POINT_PANIC: &str =
+    "the adjusted form divides by the evaluation point, so zero is not representable";
 
 /// The message of a panic payload (`&str` or `String`; another payload has
 /// none).
@@ -129,15 +149,17 @@ fn panic_message(payload: &(dyn Any + Send)) -> Option<&str> {
 /// replayed ([`replay`]) and returned if its challenges are good
 /// ([`Challenges::is_good`], always required) and `accept` takes them:
 /// `accept` can only add conditions, never release a proof with `α` in a
-/// proper subfield or `ζ` in the trace domain or the LDE coset.
-/// Plonky3's prover panic [`LDE_COSET_PANIC`] (`ζ` in the LDE coset) is
-/// caught and counts as a rejected attempt; any other panic is returned at
+/// proper subfield, `ζ = 0` or `ζ` in the trace domain or the LDE coset.
+/// Plonky3's prover panics [`LDE_COSET_PANIC`] (`ζ` in the LDE coset) and
+/// [`ZERO_POINT_PANIC`] (`ζ = 0`) are
+/// caught and count as a rejected attempt; any other panic is returned at
 /// once as [`ZkProveError::Panic`] with its message. After [`MAX_ATTEMPTS`]
 /// rejected attempts, [`ZkProveError::TooManyRetries`] — or
-/// [`ZkProveError::Panic`] with [`LDE_COSET_PANIC`] if every attempt hit
-/// that panic: the panic's payload does not say which inversion failed,
-/// and `ζ` in the coset on every attempt is negligible, so this is an
-/// inversion of zero elsewhere, deterministic (a prover bug), not bad luck.
+/// [`ZkProveError::Panic`] with the last message if every attempt hit
+/// one of those panics: the payload of [`LDE_COSET_PANIC`] does not say which
+/// inversion failed, and such a `ζ` on every attempt is negligible, so this
+/// is an inversion of zero elsewhere, deterministic (a prover bug), not bad
+/// luck.
 ///
 /// [`ZkConfig::prove_with`] passes operating-system entropy and
 /// [`Challenges::is_good`]; tests and the benchmark inject their own.
@@ -243,7 +265,8 @@ where
             .check(&trace, publics)
             .map_err(|e| ZkProveError::Prove(ProveError::Unsatisfied(e)))?;
     }
-    let mut coset_panics = 0;
+    let mut zeta_panics = 0;
+    let mut last_panic = String::new();
     for attempt in 0..MAX_ATTEMPTS {
         let e = entropy().map_err(ZkProveError::Entropy)?;
         let mut root =
@@ -260,8 +283,9 @@ where
             Ok(Ok(proof)) => proof,
             Ok(Err(e)) => return Err(ZkProveError::Prove(e)),
             Err(payload) => match panic_message(&*payload) {
-                Some(LDE_COSET_PANIC) => {
-                    coset_panics += 1;
+                Some(msg @ (LDE_COSET_PANIC | ZERO_POINT_PANIC)) => {
+                    zeta_panics += 1;
+                    last_panic = msg.to_string();
                     continue;
                 }
                 Some(msg) => return Err(ZkProveError::Panic(msg.to_string())),
@@ -281,8 +305,8 @@ where
             return Ok((proof, attempt + 1));
         }
     }
-    if coset_panics == MAX_ATTEMPTS {
-        return Err(ZkProveError::Panic(LDE_COSET_PANIC.into()));
+    if zeta_panics == MAX_ATTEMPTS {
+        return Err(ZkProveError::Panic(last_panic));
     }
     Err(ZkProveError::TooManyRetries {
         attempts: MAX_ATTEMPTS,

@@ -37,6 +37,11 @@ pub const PROVER_B_WHIR: &str = "logos-pq/prover-b/whir/v1";
 /// starts prover A's item 3.
 pub const PROVER_B_PROTOCOLS: [&str; 3] = [PROVER_B_FRI, PROVER_B_STIR, PROVER_B_WHIR];
 
+/// Prover A2's protocol string (spec §13.2), absorbed between items 2 and 3
+/// of the binding as `[|b|] ‖ bytes_to_elems(b)`, `|b| = 21`: the element
+/// after item 2 is `13` in prover A, `24` or `25` in prover B and `21` in A2.
+pub const PROVER_A2_PROTOCOL: &str = "logos-pq/prover-a2/v1";
+
 /// Elements of data per proof-sponge block: `R − 1 = W − D − 1` (7 on
 /// Goldilocks, 14 on KoalaBear).
 pub const fn proof_rate<S: Suite>() -> usize {
@@ -219,8 +224,18 @@ impl<S: Suite> ProofTranscript<S> {
         EF::from_basis_coefficients_fn(|_| self.sample())
     }
 
-    /// Samples `bits` bits (`2^bits < p`): the low bits of one base sample.
+    /// Samples `bits` bits: the low bits of one base sample.
+    ///
+    /// # Panics
+    ///
+    /// If `2^bits ≥ p`, and on KoalaBear if `bits > 24` (`p = 127·2^24 + 1`:
+    /// more low bits of a uniform element are not uniform up to `1/p`, spec
+    /// §1.5).
     pub fn sample_bits(&mut self, bits: usize) -> usize {
+        assert!(
+            S::F::ORDER_U64 > u32::MAX as u64 || bits <= 24,
+            "sample_bits: {bits} bits on KoalaBear: at most 24"
+        );
         assert!(bits < usize::BITS as usize && (1u64 << bits) < S::F::ORDER_U64);
         (self.sample().as_canonical_u64() & ((1u64 << bits) - 1)) as usize
     }

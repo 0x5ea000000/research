@@ -115,20 +115,26 @@ pub fn stir_extended_cells(
     main: &[BRow],
     cells: &[BFriCell],
 ) -> Vec<BFriCell> {
-    let mut folds = Vec::new();
-    for log_first_folding in STIR_LOG_FIRST_FOLDINGS {
-        for log_folding in STIR_LOG_FOLDINGS {
-            folds.push((log_first_folding, log_folding, true));
-        }
-    }
     rows_b::extended_cells(
         instances,
         main,
         cells,
         Prover::BStir,
         Section::StirExtended,
-        &folds,
+        &stir_folds(),
     )
+}
+
+/// The folds of STIR's extended sweep, `(log_first_folding, log_folding,
+/// coset_leaves)`.
+pub fn stir_folds() -> Vec<(usize, usize, bool)> {
+    let mut folds = Vec::new();
+    for log_first_folding in STIR_LOG_FIRST_FOLDINGS {
+        for log_folding in STIR_LOG_FOLDINGS {
+            folds.push((log_first_folding, log_folding, true));
+        }
+    }
+    folds
 }
 
 /// The first-fold sweep's cells, from the size model alone (nothing

@@ -14,6 +14,8 @@
 //! chains, digest order and distinctness) are in [`gadgets`].
 //! Normative description: `spec/pq-statements.md` §2.6.
 
+#![forbid(unsafe_code)]
+
 mod air;
 mod builder;
 #[cfg(feature = "costs")]
@@ -187,6 +189,13 @@ impl<S: AirSuite> Circuit<S> {
     /// `ProverData::from_airs_and_degrees` (which differs with `zk`).
     pub fn constraint_shape(&self, zk: bool) -> ConstraintShape {
         self.air.constraint_shape(usize::from(zk))
+    }
+
+    /// The lookups as [`Self::constraint_shape`] packs them for the same
+    /// `zk`: the packed LogUp columns whose constraints and degree it counts
+    /// (empty without bus interactions).
+    pub fn packed_lookups(&self, zk: bool) -> p3_lookup::Lookups<S::F> {
+        self.air.packed_lookups_for(usize::from(zk)).0
     }
 
     /// The row-0 tuples of the wire bus, each a public value or a constant

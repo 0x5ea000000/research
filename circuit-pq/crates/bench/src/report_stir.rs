@@ -1,10 +1,10 @@
 //! Prover B's STIR document tables (`matrix --prover b-stir --markdown`),
-//! from its CSV and the committed CSVs of prover A
-//! ([`crate::fast_report::CSV_STEM`]) and of prover B with FRI
-//! ([`crate::rows_b::CSV_STEM`]), read, never re-run; and the first-fold
-//! table ([`first_fold_table`]), the one table not read from a CSV: the size
-//! model's ranking of every shape of STIR's shape and extended cells
-//! (`rows_stir::first_fold_cells`), nothing proven.
+//! from its CSV and those of prover A and of prover B with FRI, read, never
+//! re-run: the committed ones ([`Prover::csv_stem`]), or, for a CSV of the
+//! mixed suites, those `--peers` names; the header names the files read; and
+//! the first-fold table ([`first_fold_table`]), the one table not read from a
+//! CSV: the size model's ranking of every shape of STIR's shape and extended
+//! cells (`rows_stir::first_fold_cells`), nothing proven.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as prover B's FRI document
@@ -23,8 +23,8 @@ use crate::report_b::{
 };
 use crate::rows_b::BFriCell;
 use crate::rows_stir::STIR_LOG_FIRST_FOLDINGS;
-use crate::spec::regime_name;
-use crate::table::{self, Record};
+use crate::spec::{Prover, regime_name};
+use crate::table::{self, Csv, Record};
 
 pub(crate) const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 pub(crate) const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
@@ -193,12 +193,88 @@ pub(crate) fn short(r: &Record) -> String {
     )
 }
 
+/// The header's lines on the machine and the wallet budget.
+pub(crate) fn machine_and_budget() -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
+    );
+    let _ = writeln!(
+        s,
+        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
+    );
+    s
+}
+
+/// `csv` with the prove times of `recheck`, a re-measurement of some of its
+/// rows, where given ([`apply_fri_recheck`]), and which rows those are.
+pub(crate) fn rechecked(csv: &Csv, recheck: Option<&[Record]>) -> (Csv, Rechecked) {
+    let Some(recheck) = recheck else {
+        return (csv.clone(), None);
+    };
+    let (records, keys) = apply_fri_recheck(&csv.records, recheck);
+    let which = recheck_words(&records, &keys);
+    let csv = Csv {
+        file: csv.file.clone(),
+        records,
+    };
+    (csv, Some((keys.len(), which)))
+}
+
+/// `prover`'s committed CSV with the records `records`.
+pub(crate) fn committed_csv(prover: Prover, records: &[Record]) -> Csv {
+    Csv {
+        file: format!("{}.csv", prover.csv_stem()),
+        records: records.to_vec(),
+    }
+}
+
+/// A prover's re-measurement in a document's header: how many of its rows
+/// have their prove times from it, and which, in words ([`recheck_words`]).
+pub(crate) type Rechecked = Option<(usize, String)>;
+
+/// The header's line on the files the figures of prover A (`a`) and of the
+/// `others` were read from: the committed CSVs, or the CSVs of the mixed
+/// suites `--peers` named; with the re-measurement of each of the `others`.
+pub(crate) fn sources(a: &Csv, others: &[(Prover, &Csv, &Rechecked)]) -> String {
+    let is_committed = |p: Prover, csv: &Csv| csv.file == format!("{}.csv", p.csv_stem());
+    let committed =
+        is_committed(Prover::A, a) && others.iter().all(|(p, csv, _)| is_committed(*p, csv));
+    let mut s = String::from("- **Sources.** Prover A's figures are those of ");
+    s += &if committed {
+        format!("its committed CSV (`{}`)", a.file)
+    } else {
+        format!("its CSV of the same suites (`{}`)", a.file)
+    };
+    for (i, (prover, csv, _)) in others.iter().enumerate() {
+        s += if i + 1 == others.len() { " and " } else { ", " };
+        let _ = write!(s, "{}'s of its own (`{}`)", prover.label(), csv.file);
+    }
+    s += ", each from its own run";
+    if committed {
+        s += " on the same machine and setting";
+    }
+    s += ", not from this run.";
+    for (prover, _, rechecked) in others {
+        if let Some((n, which)) = rechecked {
+            let name = prover.label();
+            let _ = write!(
+                s,
+                " For {n} of {name}'s rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other {name} figure are its {}CSV's.",
+                if committed { "committed " } else { "" }
+            );
+        }
+    }
+    s.push('\n');
+    s
+}
+
 /// The header: the zero-knowledge basis, the soundness accounting, the
 /// conjectured regime's derivation, the machine, the budget and the sources
-/// of A's and B-FRI's figures (`rechecked`: how many of B-FRI's rows have
-/// their prove times from a re-measurement, and which, in words:
-/// [`recheck_words`]).
-pub fn header(rechecked: Option<(usize, &str)>) -> String {
+/// of A's and B-FRI's figures ([`sources`]; `rechecked`: B-FRI's
+/// re-measurement).
+fn header(a: &Csv, fri: &Csv, rechecked: &Rechecked) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
@@ -212,26 +288,8 @@ pub fn header(rechecked: Option<(usize, &str)>) -> String {
         s,
         "- **Conjectured regime.** STIR's own conjectured setting rests on its Conjecture 5.6, a capacity-type list and proximity conjecture this calculator does not admit. The conjectured rows take instead a random-words analogue of Lemma 5.4, derived by us and not STIR's: the list size is 1, so the out-of-domain term vanishes; the fold and combination terms take the unique-decoding counts; and each query, shift or final, takes the random-words error ρ′ + ρ′·log2(e/ρ′)/log2|F| (Diamond and Gruen, ePrint 2025/2010, §1.5), ρ′ the rate of the code it queries (the previous fold's for a round's shift queries, the last fold's for the final queries). It is a heuristic, not a proof; no attack is known."
     );
-    let _ = writeln!(
-        s,
-        "- **Machine.** One i9-13980HX: 16 threads on its eight performance cores and their hyper-threads (CPUs 0–15, pinned), four threads on CPUs 0, 2, 4, 6 (four distinct physical performance cores), one thread pinned to the performance cores. Every proven row is measured with both bulk generators (counter-mode Poseidon2 and ChaCha12), the faster kept and both recorded."
-    );
-    let _ = writeln!(
-        s,
-        "- **Budget.** A proof fits a wallet if it proves in under 3 s (PoL) or 15 s (ZKTransfer) on four threads (CPUs 0, 2, 4, 6, `RAYON_NUM_THREADS=4`). PoQ has no budget and is reported only."
-    );
-    let _ = writeln!(
-        s,
-        "- **Sources.** Prover A's figures are those of its committed CSV (`{}.csv`) and B-FRI's of its own (`{}.csv`), each from its own run on the same machine and setting, not from this run.{}",
-        crate::fast_report::CSV_STEM,
-        crate::rows_b::CSV_STEM,
-        match rechecked {
-            Some((n, which)) => format!(
-                " For {n} of B-FRI's rows, re-measured in this run ({which}), its prove times (and, where it has four-thread times, its budget verdicts) are those of the re-measurement; its bytes and every other B-FRI figure are its committed CSV's."
-            ),
-            None => String::new(),
-        }
-    );
+    s += &machine_and_budget();
+    s += &sources(a, &[(Prover::BFri, fri, rechecked)]);
     s
 }
 
@@ -688,8 +746,15 @@ pub fn summary(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
             range(&ratios("prove_ms_1t")),
         );
     }
+    s += &infeasible_reasons(stir);
+    s
+}
+
+/// The infeasible rows' reasons, with their counts and sections.
+pub(crate) fn infeasible_reasons(records: &[Record]) -> String {
+    let mut s = String::new();
     let mut reasons: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
-    for r in stir.iter().filter(|r| r.get("status") == "infeasible") {
+    for r in records.iter().filter(|r| r.get("status") == "infeasible") {
         let e = reasons.entry(r.get("reason")).or_default();
         e.0 += 1;
         *e.1.entry(r.get("section")).or_default() += 1;
@@ -713,37 +778,37 @@ pub fn summary(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
 
 /// Every table of the STIR document, B-FRI's figures from its committed CSV.
 pub fn markdown(stir: &[Record], a: &[Record], fri: &[Record]) -> String {
-    markdown_with(stir, a, fri, None, None)
+    let (a, fri) = (
+        committed_csv(Prover::A, a),
+        committed_csv(Prover::BFri, fri),
+    );
+    markdown_with(stir, &a, &fri, None, None)
 }
 
-/// [`markdown`], B-FRI's prove times overridden by `fri_recheck` where given
+/// [`markdown`] next to the CSVs `a` and `fri` as read, which the header
+/// names, B-FRI's prove times overridden by `fri_recheck` where given
 /// ([`apply_fri_recheck`]), and the header says so; with `first_fold` (the
 /// shape and extended cells of `rows_stir::first_fold_cells`), the
 /// first-fold table ([`first_fold_table`]) after the STIR shape sweep.
 pub fn markdown_with(
     stir: &[Record],
-    a: &[Record],
-    fri: &[Record],
+    a: &Csv,
+    fri: &Csv,
     fri_recheck: Option<&[Record]>,
     first_fold: Option<(&[BFriCell], &[BFriCell])>,
 ) -> String {
-    let (fri, rechecked) = match fri_recheck {
-        Some(recheck) => {
-            let (f, keys) = apply_fri_recheck(fri, recheck);
-            let which = recheck_words(&f, &keys);
-            (f, Some((keys.len(), which)))
-        }
-        None => (fri.to_vec(), None),
-    };
+    let (fri, rechecked) = rechecked(fri, fri_recheck);
+    let header = header(a, &fri, &rechecked);
+    let [a, fri] = [a, &fri].map(|csv| &csv.records[..]);
     let mut s = String::new();
     let _ = writeln!(s, "## Basis\n");
-    s += &header(rechecked.as_ref().map(|(n, w)| (*n, w.as_str())));
+    s += &header;
     let _ = writeln!(s, "\n## Headline: B-STIR next to B-FRI and prover A\n");
-    s += &headline(stir, &fri, a);
+    s += &headline(stir, fri, a);
     let _ = writeln!(s, "### Per suite and extension\n");
-    s += &per_cell(stir, &fri, a);
+    s += &per_cell(stir, fri, a);
     let _ = writeln!(s, "\n## Summary\n");
-    s += &summary(stir, &fri, a);
+    s += &summary(stir, fri, a);
     let _ = writeln!(s, "\n## Where the bytes go\n");
     s += &where_bytes_go(stir);
     let _ = writeln!(s, "\n## Grinding trade-off\n");

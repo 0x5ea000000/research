@@ -22,14 +22,11 @@ use p3_field::extension::{
 };
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
-use pq_circuit::Circuit;
+use pq_air::AirSuite;
 use pq_circuit::statements::encoding::{
     pol_public_values, pol_witness, poq_public_values, poq_witness, transfer_public_values,
     transfer_witness,
 };
-use pq_circuit::statements::pol::pol_circuit;
-use pq_circuit::statements::poq::poq_circuit;
-use pq_circuit::statements::transfer::transfer_circuit;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::retry::{Challenges, prove_until_good};
 use pq_prover::{BulkRng, ZkConfig, ZkParams, os_entropy};
@@ -37,7 +34,7 @@ use pq_security::{Columns, Instance};
 use pq_statements::vectors::{SEED, generate};
 use serde::{Deserialize, Serialize};
 
-use crate::rows::Row;
+use crate::rows::{Row, circuit_of};
 use crate::spec::{CircuitKind, Spec, Statement, SuiteExt};
 
 /// Index of the main trace in [`Breakdown`]'s per-matrix arrays.
@@ -171,7 +168,7 @@ pub struct Measured {
     pub max_rss_kib: u64,
 }
 
-fn ms(t: Instant) -> f64 {
+pub(crate) fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
 
@@ -191,7 +188,7 @@ pub fn max_rss_kib() -> u64 {
     u64::try_from(usage.ru_maxrss).unwrap_or(0)
 }
 
-fn caught<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
+pub(crate) fn caught<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
         let msg = payload
             .downcast_ref::<&str>()
@@ -223,6 +220,41 @@ fn rounds(instance: &Instance, degree: usize, r: usize) -> Vec<(usize, Vec<usize
     rounds
 }
 
+/// The public values, the witness and the byte inputs of `statement`'s test
+/// vector (seed [`SEED`]).
+#[allow(clippy::type_complexity)]
+pub(crate) fn vector_io<S: AirSuite>(
+    statement: Statement,
+) -> Result<(Vec<S::F>, Vec<S::F>, Vec<Vec<u8>>), String> {
+    let v = generate::<S>(SEED);
+    Ok(match statement.circuit() {
+        CircuitKind::Transfer => {
+            let c = &v.transfer;
+            (
+                transfer_public_values::<S>(&c.public, &c.outputs).map_err(|e| format!("{e:?}"))?,
+                transfer_witness::<S>(&c.witness),
+                vec![c.public.msg.to_vec()],
+            )
+        }
+        CircuitKind::Pol => {
+            let c = &v.pol;
+            (
+                pol_public_values::<S>(&c.public, &c.outputs).map_err(|e| format!("{e:?}"))?,
+                pol_witness::<S>(&c.witness),
+                vec![c.public.msg.to_vec()],
+            )
+        }
+        CircuitKind::Poq => {
+            let c = &v.poq[statement.poq_index().expect("a PoQ role")];
+            (
+                poq_public_values::<S>(&c.public, &c.outputs).map_err(|e| format!("{e:?}"))?,
+                poq_witness::<S>(&c.witness),
+                vec![c.public.k_part_one.to_vec(), c.public.k_part_two.to_vec()],
+            )
+        }
+    })
+}
+
 macro_rules! measure_typed {
     ($name:ident, $suite:ty, $ef:ty, $w:literal, $d:literal, $salt:literal) => {
         fn $name(
@@ -234,40 +266,8 @@ macro_rules! measure_typed {
             type S = $suite;
             type F = <S as pq_primitives::Suite>::F;
             type Config = ZkConfig<S, $ef, $w, $d, $salt>;
-            let v = generate::<S>(SEED);
-            let (circuit, publics, witness, inputs): (Circuit<S>, Vec<F>, Vec<F>, Vec<Vec<u8>>) =
-                match statement.circuit() {
-                    CircuitKind::Transfer => {
-                        let c = &v.transfer;
-                        (
-                            transfer_circuit::<S>(),
-                            transfer_public_values::<S>(&c.public, &c.outputs)
-                                .map_err(|e| format!("{e:?}"))?,
-                            transfer_witness::<S>(&c.witness),
-                            vec![c.public.msg.to_vec()],
-                        )
-                    }
-                    CircuitKind::Pol => {
-                        let c = &v.pol;
-                        (
-                            pol_circuit::<S>(),
-                            pol_public_values::<S>(&c.public, &c.outputs)
-                                .map_err(|e| format!("{e:?}"))?,
-                            pol_witness::<S>(&c.witness),
-                            vec![c.public.msg.to_vec()],
-                        )
-                    }
-                    CircuitKind::Poq => {
-                        let c = &v.poq[statement.poq_index().expect("a PoQ role")];
-                        (
-                            poq_circuit::<S>(),
-                            poq_public_values::<S>(&c.public, &c.outputs)
-                                .map_err(|e| format!("{e:?}"))?,
-                            poq_witness::<S>(&c.witness),
-                            vec![c.public.k_part_one.to_vec(), c.public.k_part_two.to_vec()],
-                        )
-                    }
-                };
+            let circuit = circuit_of::<S>(statement.circuit());
+            let (publics, witness, inputs) = vector_io::<S>(statement)?;
             let byte_inputs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
             let instance = Instance::from_circuit(&circuit, true);
             let degree = Config::EXTENSION_DEGREE;
