@@ -224,8 +224,18 @@ impl<S: Suite> ProofTranscript<S> {
         EF::from_basis_coefficients_fn(|_| self.sample())
     }
 
-    /// Samples `bits` bits (`2^bits < p`): the low bits of one base sample.
+    /// Samples `bits` bits: the low bits of one base sample.
+    ///
+    /// # Panics
+    ///
+    /// If `2^bits ≥ p`, and on KoalaBear if `bits > 24` (`p = 127·2^24 + 1`:
+    /// more low bits of a uniform element are not uniform up to `1/p`, spec
+    /// §1.5).
     pub fn sample_bits(&mut self, bits: usize) -> usize {
+        assert!(
+            S::F::ORDER_U64 > u32::MAX as u64 || bits <= 24,
+            "sample_bits: {bits} bits on KoalaBear: at most 24"
+        );
         assert!(bits < usize::BITS as usize && (1u64 << bits) < S::F::ORDER_U64);
         (self.sample().as_canonical_u64() & ((1u64 << bits) - 1)) as usize
     }

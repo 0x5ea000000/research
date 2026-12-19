@@ -157,7 +157,7 @@ impl<S: Suite> Transcript<S> {
     ///
     /// # Panics
     ///
-    /// If `2^bits ≥ p`.
+    /// If `2^bits ≥ p`, and on KoalaBear if `bits > 24`.
     pub fn grind(&mut self, bits: usize) -> S::F {
         nested_phase!(Grinding);
         let witness = if bits == 0 {
