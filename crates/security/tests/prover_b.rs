@@ -24,7 +24,8 @@
 //! - `tune_fri_confirms`: a tuned configuration composes to 128 bits, one
 //!   query fewer does not.
 //! - `size_model_within_1_5_percent` (release): the size model against real
-//!   PoL proofs, 12 configurations, 8 proofs each.
+//!   PoL proofs on gl-p2 GL³, kb-p2 KB⁵ and kb-p2 KB⁶, 18 configurations, 8
+//!   proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
@@ -874,14 +875,17 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 96 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 144 times")]
 fn size_model_within_1_5_percent() {
     println!(
         "{:<8} {:>5} {:>4} {:>5} {:>10} {:>10} {:>8} {:>8} {:>7}",
         "suite", "arity", "cap", "coset", "model", "mean", "min", "max", "err %"
     );
     let mut worst = 0f64;
-    for (field, log_arity) in [0, 1].into_iter().flat_map(|f| [1, 3, 4].map(|a| (f, a))) {
+    for (field, log_arity) in [0, 1, 2]
+        .into_iter()
+        .flat_map(|f| [1, 3, 4].map(|a| (f, a)))
+    {
         for (cap, coset) in [(0, false), (2, true)] {
             let f = fri(log_arity, 2, coset);
             let (name, (model, mean, min, max)) = if field == 0 {
@@ -891,7 +895,11 @@ fn size_model_within_1_5_percent() {
             } else {
                 let mut b = params::<KbP2>(Batching::Independent, 2, 30);
                 b.cap_height = cap;
-                ("kb-p2", measure::<KbP2, Kb5>(&b, f))
+                if field == 1 {
+                    ("kb-p2 k5", measure::<KbP2, Kb5>(&b, f))
+                } else {
+                    ("kb-p2 k6", measure::<KbP2, Kb6>(&b, f))
+                }
             };
             let err = 100.0 * (model - mean) / mean;
             println!(

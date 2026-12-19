@@ -22,7 +22,7 @@
 //! - `whir_tuner_meets_128` (release): the parameter search on the main
 //!   matrix.
 //! - `whir_size_model_within_1_5_percent` (release): the size model against
-//!   real PoL proofs.
+//!   real PoL proofs on gl-p2 GL³, kb-p2 KB⁵ and kb-p2 KB⁶.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
@@ -1440,7 +1440,7 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 224 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 336 times")]
 fn whir_size_model_within_1_5_percent() {
     println!(
         "{:<8} {:>3} {:>3} {:>4} {:>3} {:>20} {:>10} {:>10} {:>8} {:>8} {:>7}",
@@ -1448,7 +1448,7 @@ fn whir_size_model_within_1_5_percent() {
     );
     // (field, k_0, k, cap, s).
     let mut configs = Vec::new();
-    for field in [0, 1] {
+    for field in [0, 1, 2] {
         for k in [2, 3, 4] {
             for (cap, s) in [(0, 1), (2, 2)] {
                 configs.push((field, k, k, cap, s));
@@ -1457,6 +1457,7 @@ fn whir_size_model_within_1_5_percent() {
     }
     configs.push((0, 1, 4, 0, 1));
     configs.push((1, 1, 4, 2, 2));
+    configs.push((2, 1, 4, 2, 2));
     let mut worst = 0f64;
     for (field, k0, k, cap, s) in configs {
         let ld = 14;
@@ -1472,7 +1473,11 @@ fn whir_size_model_within_1_5_percent() {
             ("gl-p2", measure::<GlP2, Gl3>(&b, &p))
         } else {
             b.salt_elems = salt::<KbP2>();
-            ("kb-p2", measure::<KbP2, Kb5>(&b, &p))
+            if field == 1 {
+                ("kb-p2 k5", measure::<KbP2, Kb5>(&b, &p))
+            } else {
+                ("kb-p2 k6", measure::<KbP2, Kb6>(&b, &p))
+            }
         };
         let err = 100.0 * (model - mean) / mean;
         println!(

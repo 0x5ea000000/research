@@ -33,8 +33,8 @@
 //! - `stir_tuned_rows_reach_128`, `stir_tuner_takes_the_smallest_s`
 //!   (release): the parameter search on the main matrix.
 //! - `stir_size_model_within_1_5_percent` (release): the size model against
-//!   real PoL proofs, 14 configurations (two with a first fold of 2), 16
-//!   proofs each.
+//!   real PoL proofs on gl-p2 GL³, kb-p2 KB⁵ and kb-p2 KB⁶, 21
+//!   configurations (three with a first fold of 2), 16 proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use p3_koala_bear::KoalaBear;
@@ -1505,16 +1505,16 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 224 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 336 times")]
 fn stir_size_model_within_1_5_percent() {
     println!(
         "{:<8} {:>3} {:>3} {:>4} {:>3} {:>16} {:>10} {:>10} {:>8} {:>8} {:>7}",
         "suite", "k_0", "k", "cap", "s", "t", "model", "mean", "min", "max", "err %"
     );
     // (field, log_first_folding, log_folding, cap, s): every fold equal,
-    // then two first folds of 2.
+    // then three first folds of 2.
     let mut configs = Vec::new();
-    for field in [0, 1] {
+    for field in [0, 1, 2] {
         for log_folding in [2, 3, 4] {
             for (cap, s) in [(0, 0), (2, 2)] {
                 configs.push((field, log_folding, log_folding, cap, s));
@@ -1523,6 +1523,7 @@ fn stir_size_model_within_1_5_percent() {
     }
     configs.push((0, 1, 4, 0, 0));
     configs.push((1, 1, 4, 2, 2));
+    configs.push((2, 1, 4, 2, 2));
     let mut worst = 0f64;
     for (field, first, log_folding, cap, s) in configs {
         let ld = 14;
@@ -1542,7 +1543,11 @@ fn stir_size_model_within_1_5_percent() {
             ("gl-p2", measure::<GlP2, Gl3>(&b, &p))
         } else {
             b.salt_elems = salt::<KbP2>();
-            ("kb-p2", measure::<KbP2, Kb5>(&b, &p))
+            if field == 1 {
+                ("kb-p2 k5", measure::<KbP2, Kb5>(&b, &p))
+            } else {
+                ("kb-p2 k6", measure::<KbP2, Kb6>(&b, &p))
+            }
         };
         let err = 100.0 * (model - mean) / mean;
         let t: Vec<usize> = core::iter::once(b.num_queries)

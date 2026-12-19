@@ -1,6 +1,7 @@
-//! The size of a proof against its model: the exact length of every part of
-//! the encoding (spec §12.4), from the proof's shape and the leaves its
-//! queries open.
+//! The size of a proof against `pq_security::prover_b_size`'s model: the
+//! exact length of every part of the encoding (spec §12.4), from the proof's
+//! shape and the leaves its queries open, and the model's bytes for that
+//! shape.
 
 use p3_field::{BasedVectorSpace, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
@@ -12,7 +13,7 @@ use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::{Fri, FriParams, FriProof, layers};
 use pq_prover_b::iopp::stir::{self, Stir, StirParams, StirProof};
 use pq_prover_b::iopp::whir::{self, Whir, WhirParams, WhirProof};
-use pq_prover_b::merkle::MultiOpening;
+use pq_prover_b::merkle::{MultiOpening, expected_siblings};
 use pq_prover_b::stark::{BParams, Prepared};
 use pq_security::prover_b::Instance;
 use pq_security::prover_b_size::{self, ProofSize};
@@ -87,14 +88,53 @@ pub fn model_len<S: Suite>(
         + sib * S::DIGEST_LEN * eb
 }
 
+/// What the model expects of multi-openings of uniform leaf indices, in
+/// bytes.
+#[derive(Default)]
+struct Expected {
+    /// The opened leaves' contents.
+    values: f64,
+    /// Their salts.
+    salts: f64,
+    /// The sibling digests.
+    merkle: f64,
+    /// The LEB128 counts.
+    lengths: f64,
+}
+
+impl Expected {
+    /// Adds an opening at `queries` indices of a tree of `2^log_leaves`
+    /// leaves of `leaf_len` elements plus `salt` salt elements, below a cap
+    /// of height `cap`: `L·(1 − (1 − 1/L)^q)` distinct leaves and
+    /// [`expected_siblings`] siblings.
+    fn add<S: Suite>(
+        &mut self,
+        queries: usize,
+        log_leaves: usize,
+        leaf_len: usize,
+        salt: usize,
+        cap: usize,
+    ) {
+        let eb = elem_bytes::<S::F>() as f64;
+        let l = (1u64 << log_leaves) as f64;
+        let leaves = l * (1.0 - (1.0 - 1.0 / l).powi(queries as i32));
+        let siblings = expected_siblings(log_leaves, cap.min(log_leaves), queries);
+        self.values += leaves * leaf_len as f64 * eb;
+        self.salts += leaves * salt as f64 * eb;
+        self.merkle += siblings * S::DIGEST_LEN as f64 * eb;
+        self.lengths +=
+            (leb_len(leaves.round() as usize) + leb_len(siblings.round() as usize)) as f64;
+    }
+}
+
 /// The leaves a proof's queries open in one of the IOPP's trees.
 pub struct Opened {
     /// `log2` of the tree's leaves.
     log_leaves: usize,
     /// The extension elements of a leaf.
     points: usize,
-    /// The opened leaves, sorted and deduplicated.
-    leaves: Vec<usize>,
+    /// Each query's leaf, in query order, repeats included.
+    indices: Vec<usize>,
 }
 
 /// A candidate as `pq_security::prover_b_size` sizes it.
@@ -114,8 +154,8 @@ where
     /// The proof's multi-openings, in order.
     fn openings(proof: &Self::Proof) -> &[MultiOpening<S>];
 
-    /// The leaves the query indices `draws` open: the input trees', then
-    /// each of the IOPP's trees'.
+    /// The leaf of each query among the indices `draws`: the input trees',
+    /// then each of the IOPP's trees'.
     fn opened(
         b: &BParams,
         p: &Self::Params,
@@ -149,14 +189,14 @@ where
         shape: &ProofShape,
         draws: &[(usize, usize)],
     ) -> (Vec<usize>, Vec<Opened>) {
-        let below = |log: usize| sorted(draws.iter().map(|&(_, j)| j & ((1 << log) - 1)).collect());
+        let below = |log: usize| draws.iter().map(|&(_, j)| j & ((1 << log) - 1)).collect();
         let trees = layers(shape.log_committed, shape.log_degree, p)
             .into_iter()
             .filter(|l| l.committed)
             .map(|l| Opened {
                 log_leaves: l.log_leaves(),
                 points: 1 << l.log_arity,
-                leaves: below(l.log_leaves()),
+                indices: below(l.log_leaves()),
             })
             .collect();
         let a = shape.input_leaf_arity.trailing_zeros() as usize;
@@ -171,16 +211,16 @@ fn round_trees(
     draws: &[Vec<(usize, usize)>],
     trees: impl Iterator<Item = (usize, usize)>,
 ) -> (Vec<usize>, Vec<Opened>) {
-    let set = |round: &[(usize, usize)]| sorted(round.iter().map(|&(_, j)| j).collect());
+    let leaves = |round: &[(usize, usize)]| round.iter().map(|&(_, j)| j).collect();
     let opened: Vec<Opened> = trees
         .zip(&draws[1..])
         .map(|((log_leaves, log_points), round)| Opened {
             log_leaves,
             points: 1 << log_points,
-            leaves: set(round),
+            indices: leaves(round),
         })
         .collect();
-    (set(&draws[0]), opened)
+    (leaves(&draws[0]), opened)
 }
 
 impl<S: AirSuite, EF: BExt<S::F>> Modelled<S, EF> for Stir
@@ -247,15 +287,26 @@ where
     }
 }
 
-/// `proof`, which must verify, has the size of the calculator's model, part
-/// by part:
+/// `proof`, which must verify, and the calculator's model of its size agree,
+/// part by part:
 ///
 /// - what the shape alone fixes (the caps, the proof of work, the openings
 ///   at `ζ` and `ζ·g`, the IOPP's caps and replies, the final polynomial)
-///   has the model's bytes exactly;
-/// - each multi-opening, whose size the model gives in expectation, has
-///   exactly the bytes of the model's leaf (its width and its salt) and of
-///   the siblings (§12.3) for the leaves the queries open.
+///   has the model's bytes exactly, compared as one sum;
+/// - each multi-opening of the proof has exactly the bytes of its leaf's
+///   width and salt and of the siblings (§12.3) for the leaves the queries
+///   open. The model gives no such figure for one proof, only expectations;
+/// - those expectations (the contents, the salts and the siblings of the
+///   input trees and of the IOPP's, and the LEB128 counts) are the ones
+///   [`Expected`] gives for the same trees, widths, salts and query counts,
+///   to a relative `1e-9`, which only allows for the rounding of `f64`
+///   sums.
+///
+/// Not checked here: the model's two counts (`merkle_digests`,
+/// `opened_leaves`), and that the expectations are the means of real proofs.
+/// [`Expected`] restates the model's count of distinct leaves and calls the
+/// same `expected_siblings` (tested in `tests/merkle.rs`); `pq-security`'s
+/// `*size_model_within_1_5_percent` tests compare the total with real proofs.
 pub fn assert_size_is_the_models<S, EF, I>(
     what: &str,
     prepared: &Prepared<S, EF, I>,
@@ -294,17 +345,23 @@ pub fn assert_size_is_the_models<S, EF, I>(
     assert_eq!(input_openings.len(), input_trees.len(), "{what}: inputs");
     let iopp_openings = I::openings(&parts.iopp);
     assert_eq!(iopp_openings.len(), trees.len(), "{what}: IOPP trees");
+    let opened = sorted(input.clone());
     let mut openings = 0;
+    let (mut by_input, mut by_iopp) = (Expected::default(), Expected::default());
     for (i, (o, t)) in input_openings.iter().zip(&input_trees).enumerate() {
-        let len = model_len::<S>(&input, log_input, a * t.width, t.salt_elems, b.cap_height);
+        let (leaf, salt) = (a * t.width, t.salt_elems);
+        let len = model_len::<S>(&opened, log_input, leaf, salt, b.cap_height);
         assert_eq!(encoded_len(o), len, "{what}: input tree {i}");
         openings += len;
+        by_input.add::<S>(input.len(), log_input, leaf, salt, b.cap_height);
     }
     for (i, (o, t)) in iopp_openings.iter().zip(&trees).enumerate() {
         let (leaf, salt) = (t.points * k, b.salt_elems);
-        let len = model_len::<S>(&t.leaves, t.log_leaves, leaf, salt, b.cap_height);
+        let leaves = sorted(t.indices.clone());
+        let len = model_len::<S>(&leaves, t.log_leaves, leaf, salt, b.cap_height);
         assert_eq!(encoded_len(o), len, "{what}: IOPP tree {i}");
         openings += len;
+        by_iopp.add::<S>(t.indices.len(), t.log_leaves, leaf, salt, b.cap_height);
     }
 
     let fixed =
@@ -314,4 +371,18 @@ pub fn assert_size_is_the_models<S, EF, I>(
         fixed,
         "{what}: the parts the shape fixes"
     );
+    for (part, modelled, expected) in [
+        ("input contents", model.input_values, by_input.values),
+        ("input salts", model.input_salts, by_input.salts),
+        ("input siblings", model.input_merkle, by_input.merkle),
+        ("IOPP contents", model.fri_values, by_iopp.values),
+        ("IOPP salts", model.fri_salts, by_iopp.salts),
+        ("IOPP siblings", model.fri_merkle, by_iopp.merkle),
+        ("lengths", model.lengths, by_input.lengths + by_iopp.lengths),
+    ] {
+        assert!(
+            (modelled - expected).abs() <= 1e-9 * expected,
+            "{what}: {part}: the model's {modelled:.3} bytes, {expected:.3} expected"
+        );
+    }
 }
