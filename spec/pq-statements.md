@@ -625,10 +625,10 @@ excludes (`α` in a proper subfield of the extension; `ζ = 0`, at which Plonky3
 divides by zero, or `ζ` in the trace domain or the LDE coset) are handled by rejection
 sampling: a released proof's `α` and `ζ` are random-oracle outputs conditioned on the
 good set, the distribution a simulator samples and programs, and the attempt count is not
-in the proof, so these events cost no statistical distance. The one residual is the abort after the retry
-loop's 8 attempts, `Pr[bad]^8` (at most `2^-991.6` on KoalaBear and `2^-1024` on
-Goldilocks), which the statistical total includes. ChaCha12 and the bulk generators are
-the computational terms above, outside the statistical total.
+in the proof, so these events cost no statistical distance. The one residual is the
+abort after the retry loop's 8 attempts, `Pr[bad]^8` (at most `2^-991.6` on KoalaBear
+and `2^-1024` on Goldilocks), which the statistical total includes. ChaCha12 and the
+bulk generators are the computational terms above, outside the statistical total.
 
 One more event restarts prover A's attempt, and it depends on the witness: a zero LogUp
 denominator, when the lookup challenge `α_L` equals the combination of a tuple of the
@@ -651,18 +651,32 @@ FRI queries and the conjugates of `ζ` and `ζ·g`, `2·q_F + 2k` values, which 
 rule `h ≥ 2·(q_F + k·points)` implies. Its factor 2 is therefore needed: a budget of
 `q_F + k·points` would not cover `x·g`.
 
-**Configurations prover A refuses (normative).** Before any commitment: `log_blowup = 0`;
-no query; a folding arity of 1; fewer random codewords than the extension degree; a
-grinding site above the cap (*Proof of work*); a configuration value not below `p`; and,
-for the circuit's committed height `2h`, a final polynomial of `2h` coefficients or more,
-an LDE coset beyond the field's two-adicity (so a KoalaBear query index has at most 24
-bits) and a salt length that fails the salt rule above (on KoalaBear, with the lookups of
-every statement, exactly the LDE cosets of `2^24` points). The calculator refuses the
-same shapes, or reports that they fail the salt rule. The statements' verifiers have a
-named minimum configuration, `ZkParams::minimum` of `pq-prover`: `ρ = 1/8`, binary
-folding to a constant, 16 bits of query grinding, and 137 queries on Goldilocks or 135 on
-KoalaBear, the fewest that reach 128 bits composed in the proven unique-decoding regime
-at that shape.
+**Configurations prover A refuses (normative).** Before any commitment:
+`log_blowup = 0`; no query; a folding arity of 1; fewer random codewords than the
+extension degree; a grinding site above the cap (*Proof of work*); a configuration value
+not below `p`; and, for the circuit's committed height `2h`, a final polynomial of `2h`
+coefficients or more, an LDE coset beyond the field's two-adicity (so a KoalaBear query
+index has at most 24 bits) and a salt length that fails the salt rule above (on
+KoalaBear, with the lookups of every statement, exactly the LDE cosets of `2^24`
+points). The checks that depend on the circuit are made when the key is set up
+(`setup_key`), and by a verifier that rebuilds the key (`verify`). A prover or a
+verifier that is given a key (`prove_with`, `verify_with`) does not repeat them: the key
+must come from that setup, under the same configuration. The calculator refuses the same
+shapes, or reports that they fail the salt rule.
+
+A configuration over the masking budget, `h < 2·(q_F + k·points)`, is refused too, but
+by Plonky3's hiding PCS and later. A commitment checks the budget for one opening point,
+the preprocessed columns' at the key's setup first; the opening and the verifier check
+it for the points of each matrix, two for the trace. So with
+`2·(q_F + k) ≤ h < 2·(q_F + 2k)` the key is set up and the trees are committed before
+the prover fails at the opening. No proof over the budget is returned or accepted. The
+calculator does not refuse such a configuration: it reports that the budget is exceeded
+and that the zero-knowledge check fails.
+
+The statements' verifiers have a named minimum configuration, `ZkParams::minimum` of
+`pq-prover`: `ρ = 1/8`, binary folding to a constant, 16 bits of query grinding, and 137
+queries on Goldilocks or 135 on KoalaBear, the fewest that reach 128 bits composed in
+the proven unique-decoding regime at that shape.
 
 Properties. The binding and the counter make the streams of two attempts, and of two
 proofs of different statements, configurations or byte inputs, distinct even when `e`
@@ -2372,10 +2386,12 @@ these files do not hold.
 
 **Format.** Each file is a JSON object `{"suite", "relation", "seed", "cases"}`, with
 `suite` the name of the suite whose statements they are (§1.1; a mixed suite's parent),
-`relation` one of `pol`, `transfer`, `poq`, and `cases` a
-list of `{"public", "witness", "outputs"}` (one case for PoL and ZKTransfer, three for
-PoQ). The keys of the public inputs, witness and outputs are the field names of the
-reference types, which follow §6–§8; object keys are written sorted. Encodings:
+`relation` the file's name without `.json` and `cases` a list. In `pol.json`,
+`transfer.json` and `poq.json` a case is `{"public", "witness", "outputs"}` (one case
+for PoL and ZKTransfer, three for PoQ); the supplementary files hold the cases listed
+above, with `violation` in place of `outputs` in the rejected ones. The keys of the
+public inputs, witness and outputs are the field names of the reference types, which
+follow §6–§8; object keys are written sorted. Encodings:
 
 - A field element is the decimal string of its canonical integer `[x] ∈ [0, p)`
   (§2), written by the crate's own encoding, not by Plonky3's serde, which writes the
@@ -2392,12 +2408,14 @@ reference types, which follow §6–§8; object keys are written sorted. Encodin
 - Outputs: PoL `{entropy_contribution, reward_commitment}`, ZKTransfer
   `{nullifiers, commitments, excess_value}`, PoQ the key nullifier (a digest).
 
-**Reading** (`read_vectors`) rejects, as invalid data: a file of another suite or
-relation; an unknown or missing key; a value that is not a canonical decimal string
-(or lowercase hex of the right length for bytes); an integer outside its type; a field
-element `≥ p`, which is not reduced (§2); another number of cases; PoQ roles out of
-order; seeds that differ between the three files. A witness of another shape (lengths)
-is read as is, and the checkers reject it (§5.1).
+**Reading** (`read_vectors` for `pol.json`, `transfer.json` and `poq.json`,
+`read_supplement` for the supplementary files) rejects, as invalid data: a file of
+another suite or relation; an unknown or missing key; a value that is not a canonical
+decimal string (or lowercase hex of the right length for bytes); an integer outside its
+type; a field element `≥ p`, which is not reduced (§2); another number of cases; seeds
+that differ between the files it reads; and, in `read_vectors`, PoQ roles out of order.
+A witness of another shape (lengths) is read as is, and the checkers reject it (§5.1).
+`read_supplement` reads a violation as any string: the checkers confirm it.
 
 **Checks** (`crates/statements/tests/vectors.rs`): every committed vector checks under
 its suite and reproduces its outputs; the `gl-p2` vectors checked as `gl-rpo` (same
@@ -4133,12 +4151,13 @@ FRI's layer openings concern the DEEP polynomial alone.
 - **Trace masks** `ŵ = w + Z_H·r`, `r ←$ F[X]_{<h_w}`, `h_w = 2·(k + n_D)`, on every
   main column and every base coordinate of every LogUp column. Each such column is
   opened at `ζ` and `ζ·g` as one `EF` value each, which fixes it at the conjugates (at
-  most `k`) of each point (its coefficients lie in `F`): at most `2k` points; and at `x` and
-  `x·g` for every opened input point `x` (`2·n_D`), as in §12.6.
+  most `k`) of each point (its coefficients lie in `F`): at most `2k` points; and at `x`
+  and `x·g` for every opened input point `x` (`2·n_D`), as in §12.6.
 - **Quotient masks** `t_i ←$ EF[X]_{<h_q}`, `h_q = k + n_D`. Plonky3 opens each of a
   chunk's `k` base columns at `ζ`; their coefficients lie in `F`, so the `k` values fix
   `q̂_i` at the conjugates (at most `k`) of `ζ`, and conversely. B opens `q̂_i(ζ)` alone
-  and needs `h_q = 1 + n_D` (§12.6); A2 covers the `k` points, plus each input point.
+  and needs `h_q = 1 + n_D` (§12.6); A2 covers the conjugates (at most `k`), plus each
+  input point.
 - **The randomizer** `R_0, …, R_{k−1} ←$ F[X]_{<T}`, the last `k` columns of the
   quotient matrix. The proof reveals of each `R_j` its value at `ζ` (`k` base
   functionals) and its values at the `n_D` input points; the budget gives `k + n_D < T`,
@@ -4286,8 +4305,8 @@ configuration list (§13.2) not below `p`; an extension other than GL³, GL⁵ (
 KB⁵, KB⁸ (KoalaBear); `log_blowup = 0`; `num_queries = 0`; a grinding site whose bits
 `g` give `⌊(p − 1)/2^g⌋ + 1 < 89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6);
 `log_arity = 0` or `log_arity > log2 T`, and `log_final_len ≥ log2 T` (at least one
-fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear `log2 |K|
-> 24` (query indices, §1.5); the leakage budget; the salt rule; a `salt_elems` other than
-the suite's `SALT_ELEMS` (§1.5: 3 on Goldilocks, 5 on KoalaBear), even where the salt
-rule holds; the LogUp multiplicities `|H|·Σ_i w_i ≥ p` (§12.6). The calculator
+fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear
+`log2 |K| > 24` (query indices, §1.5); the leakage budget; the salt rule; a `salt_elems`
+other than the suite's `SALT_ELEMS` (§1.5: 3 on Goldilocks, 5 on KoalaBear), even where
+the salt rule holds; the LogUp multiplicities `|H|·Σ_i w_i ≥ p` (§12.6). The calculator
 (`pq-security`) refuses exactly the configurations A2 refuses.
