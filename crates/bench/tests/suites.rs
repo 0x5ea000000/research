@@ -21,6 +21,8 @@
 //!   their own, whose `--markdown` shows no figure of prover A and adds each
 //!   suite next to itself over KB⁵ and KB⁸. Its extended sweep runs on each of
 //!   its three suites.
+//! - The wallet pass over a CSV that `--csv` names measures into a CSV of its
+//!   own; `--repin` refuses what it would drop.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -1575,12 +1577,13 @@ fn kb6_row(suite_ext: SuiteExt, section: Section, bytes: Option<&str>) -> Record
 /// KB⁶ next to KB⁵ and KB⁸: the smallest proofs within the budget are
 /// compared over the sections both hold, the others named and in no ratio;
 /// rows at the same parameters show the sibling's bytes, its status where it
-/// has none, a dash where it has no row; a suite whose siblings are in no
-/// CSV is named as missing and not compared.
+/// has none, a dash where it has no row; a sibling that is in no CSV is named
+/// as missing and not compared; of a key that several CSVs hold, the first's
+/// row is read, and the rows read and not used are counted per file.
 #[test]
 fn kb6_is_compared_with_its_siblings() {
     use SuiteExt::{KbP2Kb6, KbRpoKb5, KbRpoKb6, KbRpoKb8, KbRpoP2Kb5, KbRpoP2Kb6, KbRpoP2Kb8};
-    use pq_bench::report_mixed::siblings;
+    use pq_bench::report_mixed::{Source, siblings};
     let kb6 = [
         kb6_row(KbRpoKb6, Section::Main, Some("100000")),
         // A section neither sibling holds: smaller, but not paired.
@@ -1603,9 +1606,13 @@ fn kb6_is_compared_with_its_siblings() {
             md_rows(&lines.join("\n"))
         })
     };
-    let alone = siblings(&kb6, &four, None);
+    let source = |csv, what, named| Source { csv, what, named };
+    let of_four = source(&four, "the four suites", false);
+    let alone = siblings(&kb6, &[of_four]);
     assert!(alone.starts_with("## KB⁶ next to KB⁵ and KB⁸\n"), "{alone}");
-    assert!(alone.contains("`four.csv`"), "{alone}");
+    let line = "- `four.csv` (the four suites): 3 rows read.\n";
+    assert!(alone.contains(line), "{alone}");
+    assert!(alone.contains("a measured proof are not listed: 0 here."));
     assert!(
         alone.contains("Missing: `kb-rpo-p2` over KB⁵ and KB⁸") && alone.contains("--siblings"),
         "{alone}"
@@ -1648,8 +1655,10 @@ fn kb6_is_compared_with_its_siblings() {
             kb6_row(KbRpoP2Kb8, Section::Main, Some("120000")),
         ],
     };
-    let with = siblings(&kb6, &four, Some(&own));
-    assert!(with.contains("`four.csv`") && with.contains("`own.csv`"));
+    let with = siblings(&kb6, &[source(&own, "named", true), of_four]);
+    assert!(with.contains(
+        "- `own.csv` (named): 2 rows read.\n- `four.csv` (the four suites): 3 rows read.\n"
+    ));
     assert!(!with.contains("Missing"), "{with}");
     let [budget, same] = tables(&with);
     assert_eq!(budget.len(), 24);
@@ -1664,11 +1673,42 @@ fn kb6_is_compared_with_its_siblings() {
     // kb-p2 in no CSV at all: named, and no table.
     let none = siblings(
         &[kb6_row(KbP2Kb6, Section::Main, Some("100000"))],
-        &four,
-        None,
+        &[of_four],
     );
     assert!(none.contains("Missing: `kb-p2` over KB⁵ and KB⁸"), "{none}");
     assert!(!none.contains("\n|"), "{none}");
+    // One sibling of two: the other is missing, and in no pair.
+    let kb5 = Csv {
+        file: "kb5.csv".into(),
+        records: vec![
+            kb6_row(KbRpoP2Kb5, Section::Main, Some("180000")),
+            kb6_row(KbP2Kb6, Section::Main, Some("1")),
+        ],
+    };
+    let half = siblings(&kb6[2..], &[source(&kb5, "named", true), of_four]);
+    assert!(half.contains("Missing: `kb-rpo-p2` over KB⁸, of"), "{half}");
+    let line = "- `kb5.csv` (named): 1 rows read; 1 not used, of no such suite and extension.\n";
+    assert!(half.contains(line), "{half}");
+    let [budget, same] = tables(&half);
+    assert_eq!(budget.len(), 6);
+    assert!(budget.iter().all(|r| r[3] == "kb-rpo-p2 KB⁵"));
+    assert_eq!(same[0][5], "90 000 / 180 000 / —");
+    // The same key in two CSVs, and a KB⁶ row without a proof.
+    let again = Csv {
+        file: "again.csv".into(),
+        records: vec![kb6_row(KbRpoKb8, Section::Main, Some("400000"))],
+    };
+    let kb6 = [
+        kb6_row(KbRpoKb6, Section::Main, Some("100000")),
+        kb6_row(KbRpoKb6, Section::FriShape, None),
+    ];
+    let first = siblings(&kb6, &[source(&again, "named", true), of_four]);
+    let line = "- `four.csv` (the four suites): 2 rows read; 1 not used, their keys being in a CSV above.\n";
+    assert!(first.contains(line), "{first}");
+    assert!(first.contains("are not listed: 1 here."), "{first}");
+    let [_, same] = tables(&first);
+    assert_eq!(same.len(), 1);
+    assert_eq!(same[0][5], "100 000 / 200 000 / 400 000");
 }
 
 /// On a CSV of KB⁶ prover A has no figure: in each candidate's tables its
@@ -1783,6 +1823,7 @@ fn kb6_markdown_reads_its_peers_and_siblings() {
     let (_, section) = alone.split_once(title).expect("the section");
     assert!(section.contains("Missing: `kb-rpo-p2`"));
     assert!(section.contains("2026-12-11-prover-b-fri.csv"));
+    assert!(!section.contains("`kb6.csv`"));
     let with = run(&[&args("b-fri", "kb6")[..], &["--siblings", "mixed"]].concat());
     let (_, section) = with.split_once(title).expect("the section");
     assert!(section.contains("`mixed.csv`") && !section.contains("Missing"));
@@ -1814,12 +1855,12 @@ fn kb6_markdown_reads_its_peers_and_siblings() {
         &["--siblings", "absent"],
         "`absent.csv` does not exist",
     );
-    for stem in ["four", "mixed-stir"] {
-        let error = "holds no row of b-fri on kb-rpo-p2 over KB⁵ or KB⁸";
-        refused(kb6, &["--siblings", stem], error);
-    }
-    for csv in ["kb6-four", "four", "mixed"] {
-        let error = "holds no row of kb-rpo-p2 over KB⁶";
+    let error = "--siblings: `mixed-stir.csv` holds a row that is not b-fri's";
+    refused(kb6, &["--siblings", "mixed-stir"], error);
+    let error = "mixed.csv holds no row of kb-p2 KB⁵, kb-p2 KB⁸, kb-rpo KB⁵, kb-rpo KB⁸";
+    refused(args("b-fri", "kb6-four"), &["--siblings", "mixed"], error);
+    for csv in ["four", "mixed"] {
+        let error = "holds no row over KB⁶";
         refused(args("b-fri", csv), &["--siblings", "mixed"], error);
     }
     refused(args("a", "kb6"), &[], "prover A does not take KB⁶");
@@ -1827,6 +1868,176 @@ fn kb6_markdown_reads_its_peers_and_siblings() {
     let stir = args("b-stir", "kb6-stir");
     refused(stir, &[], "holds rows of KB⁶: --peers needs b-fri=<stem>");
     refused(stir, &["--peers", "a=four"], "prover A does not take KB⁶");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The rows of kb-p2, kb-rpo and kb-rpo-p2 over KB⁵ and KB⁸ that a CSV of KB⁶
+/// is compared with come from every CSV that has them: the CSV itself, the one
+/// `--siblings` names and the committed one, the first that holds a key. The
+/// section names the files and the rows of a named one that it does not use.
+#[test]
+fn kb6_siblings_come_from_every_csv() {
+    let dir = scratch("kb6-siblings");
+    let write = |stem: &str, sets: &[&[Record]]| {
+        table::write(&dir.join(format!("{stem}.csv")), &sets.concat()).expect("write the CSV");
+    };
+    let four = committed(Prover::BFri.csv_stem());
+    let mixed = renamed_mixed(&four);
+    // B-FRI's committed CSV has an extended sweep of kb-rpo over KB⁵ and none
+    // over KB⁸: the same rows as a later run over KB⁸ and KB⁶ would add them.
+    let extended = |to: SuiteExt, bytes: &str| -> Vec<Record> {
+        let mut rows = renamed(&four, |s| (s == SuiteExt::KbRpoKb5).then_some(to));
+        rows.retain(|r| r.get("section") == "fri-extended" && !r.get("bytes_mean").is_empty());
+        rows.truncate(1);
+        rows[0].set("bytes_mean", bytes);
+        rows
+    };
+    let kb8 = extended(SuiteExt::KbRpoKb8, "77777");
+    assert!(!four.iter().any(|r| r.get("key") == kb8[0].get("key")));
+    let kb6 = [
+        renamed_kb6(&four),
+        renamed_kb6(&mixed),
+        extended(SuiteExt::KbRpoKb6, "66666"),
+    ]
+    .concat();
+    let main = |bytes: &str| -> Vec<Record> {
+        let mut row = four
+            .iter()
+            .find(|r| {
+                ["section", "suite", "ext"].map(|c| r.get(c)) == ["main", "kb-rpo", "KB8"]
+                    && !r.get("bytes_mean").is_empty()
+            })
+            .expect("a measured row")
+            .clone();
+        row.set("bytes_mean", bytes);
+        vec![row]
+    };
+    write("kb6", &[&kb6]);
+    write("next-to", &[&mixed, &kb8]);
+    write("alone", &[&kb8]);
+    write("joined", &[&kb6, &kb8, &mixed]);
+    write("again", &[&main("88888")]);
+    write("both", &[&kb6, &main("99999")]);
+    let a = committed(Prover::A.csv_stem());
+    write("a", &[&a, &renamed_mixed(&a)]);
+    let section = |csv: &str, siblings: Option<&str>| -> String {
+        let mut cmd = matrix(&["--prover", "b-fri", "--markdown", "--csv", csv]);
+        if let Some(stem) = siblings {
+            cmd.args(["--siblings", stem]);
+        }
+        // A CSV that holds other rows than KB⁶'s has prover A as a comparator.
+        if csv != "kb6" {
+            cmd.args(["--peers", "a=a"]);
+        }
+        let out = cmd.arg("--out").arg(&dir).output().expect("run the binary");
+        assert!(out.status.success(), "{csv} {siblings:?}: {out:?}");
+        let (stdout, _) = text(&out);
+        let joined = "Prover A does not take KB⁶: it has no figure on the suites over KB⁶.";
+        assert_eq!(stdout.contains(joined), csv != "kb6");
+        let title = "## KB⁶ next to KB⁵ and KB⁸";
+        stdout.split_once(title).expect("the section").1.to_string()
+    };
+    // The new KB⁸ rows next to the KB⁶ row of the same parameters.
+    let next = |s: &str| s.contains("| 66 666 / ") && s.contains(" / 77 777 |");
+    let s = section("kb6", None);
+    assert!(!next(&s) && s.contains("Missing: `kb-rpo-p2` over KB⁵ and KB⁸"));
+    let s = section("kb6", Some("next-to"));
+    assert!(next(&s) && !s.contains("Missing"), "{s}");
+    let unused = mixed.iter().filter(|r| r.get("suite") == "gl-rpo-p2");
+    let unused = format!("; {} not used, of no such suite", unused.count());
+    let line = |s: &str, file: &str| -> String {
+        let line = s.lines().find(|l| l.starts_with(&format!("- `{file}`")));
+        line.unwrap_or_else(|| panic!("{file}: {s}")).to_string()
+    };
+    assert!(line(&s, "next-to.csv").contains(&unused), "{s}");
+    let s = section("kb6", Some("alone"));
+    assert!(next(&s) && s.contains("Missing: `kb-rpo-p2`"), "{s}");
+    let s = section("joined", None);
+    assert!(next(&s) && !s.contains("Missing"), "{s}");
+    assert!(line(&s, "joined.csv").contains("(this CSV)"), "{s}");
+    // A key that the committed CSV holds too.
+    let four_csv = format!("{}.csv", Prover::BFri.csv_stem());
+    let s = section("kb6", Some("again"));
+    assert!(s.contains(" / 88 888 |"), "{s}");
+    assert!(line(&s, &four_csv).contains("; 1 not used, their keys"));
+    let s = section("both", Some("again"));
+    assert!(s.contains(" / 99 999 |") && !s.contains("88 888"), "{s}");
+    assert!(line(&s, "again.csv").contains("0 rows read; 1 not used"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The wallet pass over a CSV that `--csv` names measures into a CSV named
+/// after its stem and its directory, the same however the CSV is named;
+/// without `--csv` the pass CSV keeps its name.
+#[test]
+fn wallet_pass_has_a_csv_per_csv() {
+    let dir = scratch("pass");
+    for sub in ["x", "y"] {
+        std::fs::create_dir(dir.join(sub)).expect("a directory");
+    }
+    let pass = |args: &[&str]| -> String {
+        let out = matrix(&["--prover", "b-fri", "--wallet", "--dry-run"])
+            .args(args)
+            .output()
+            .expect("run the matrix binary");
+        assert!(out.status.success(), "{out:?}");
+        let (_, stderr) = text(&out);
+        let line = stderr.lines().find(|l| l.starts_with("wallet pass: "));
+        let path = line
+            .expect("the pass")
+            .rsplit_once("; into ")
+            .expect("a path")
+            .1;
+        let name = PathBuf::from(path);
+        name.file_name().expect("a file").to_string_lossy().into()
+    };
+    let x = dir.join("x");
+    let y = dir.join("y");
+    let [x, y] = [&x, &y].map(|d| d.to_str().expect("a UTF-8 path"));
+    let of_x = pass(&["--out", x, "--csv", "rows"]);
+    assert!(of_x.starts_with("b-fri-wallet-4t-rows-"), "{of_x}");
+    let others = [
+        pass(&["--out", y, "--csv", "rows"]),
+        pass(&["--out", x, "--csv", "rows2"]),
+        pass(&["--out", x, "--csv", "rows", "--phase", "again"]),
+        pass(&[]),
+    ];
+    assert!(!others.contains(&of_x), "{of_x}: {others:?}");
+    assert_eq!(others[3], "b-fri-wallet-4t.csv");
+    assert_eq!(pass(&["--out", y, "--csv", "../x/rows"]), of_x);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `--repin` refuses, with status 2 and before it writes anything, prover A's
+/// CSV with rows of a suite that the re-pin does not build, and any prover but
+/// A.
+#[test]
+fn repin_refuses_what_it_would_drop() {
+    let dir = scratch("repin");
+    let a = committed(Prover::A.csv_stem());
+    let mixed = renamed_mixed(&a);
+    let one = [&a[..], &mixed[..1]].concat();
+    let error = "holds rows of gl-rpo-p2 GL³, which a re-pin does not build and would drop";
+    for (stem, records) in [("mixed", &mixed), ("one", &one)] {
+        let path = dir.join(format!("{stem}.csv"));
+        table::write(&path, records).expect("write the CSV");
+        let before = std::fs::read(&path).expect("the CSV");
+        let path_str = path.to_str().expect("a UTF-8 path");
+        assert_refused(&["--repin", path_str, "--dry-run"], error);
+        assert_refused(&["--repin", path_str], error);
+        assert_eq!(std::fs::read(&path).expect("the CSV"), before, "{stem}");
+    }
+    for prover in [Prover::A2, Prover::BFri, Prover::BStir, Prover::BWhir] {
+        let path = dir.join(format!("{}.csv", prover.name()));
+        let path_str = path.to_str().expect("a UTF-8 path");
+        if prover.is_b() {
+            let records = renamed_kb6(&committed(prover.csv_stem()));
+            table::write(&path, &records).expect("write the CSV");
+        }
+        let args = ["--prover", prover.name(), "--repin", path_str, "--dry-run"];
+        let error = format!("re-pins prover A's CSV only, not {}'s", prover.name());
+        assert_refused(&args, &error);
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1897,10 +2108,11 @@ fn kb6_whir_markdown_reads_both_candidates() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// `--markdown` on a CSV of KB⁶ or of the mixed suites checks whose rows it
-/// reads: its own CSV's must be the prover's, each peer's that peer's, and a
-/// peer must hold a suite and extension of the CSV; otherwise it exits with
-/// status 2 before it prints anything.
+/// `--markdown` checks whose rows it reads: its own CSV's must be the
+/// prover's, a re-measurement's the prover's it re-measures, and, on a CSV of
+/// KB⁶ or of the mixed suites, each peer's that peer's, and a peer must hold
+/// a suite and extension of the CSV; otherwise it exits with status 2 before
+/// it prints anything.
 #[test]
 fn markdown_checks_whose_rows_it_reads() {
     let dir = scratch("whose-rows");
@@ -1925,6 +2137,29 @@ fn markdown_checks_whose_rows_it_reads() {
         let error = format!("--csv: `mixed-b-fri.csv` holds a row that is not {prover}'s");
         refused(prover, "mixed-b-fri", &[], &error);
     }
+    // So is a CSV of the four suites, a committed one included.
+    let error = "--csv: `four-b-stir.csv` holds a row that is not b-fri's";
+    refused("b-fri", "four-b-stir", &[], error);
+    let error = "--csv: `four-b-fri.csv` holds a row that is not ";
+    for prover in ["a", "a2", "b-stir", "b-whir"] {
+        refused(prover, "four-b-fri", &[], &format!("{error}{prover}'s"));
+    }
+    let of_a = "2026-12-09-prover-a-matrix";
+    let error = format!("--csv: `{of_a}.csv` holds a row that is not b-fri's");
+    let args = ["--prover", "b-fri", "--markdown", "--csv", of_a];
+    assert_refused(&args, &error);
+    // A re-measurement is another prover's, for either kind of CSV.
+    let path = |stem: &str| dir.join(format!("{stem}.csv")).display().to_string();
+    let [fri, stir] = ["four-b-fri", "four-b-stir"].map(path);
+    for prover in ["b-stir", "b-whir"] {
+        let args = ["--prover", prover, "--markdown", "--fri-recheck", &stir];
+        assert_refused(&args, "four-b-stir.csv holds a row that is not b-fri's");
+    }
+    let args = ["--prover", "b-whir", "--markdown", "--stir-recheck", &fri];
+    assert_refused(&args, "four-b-fri.csv holds a row that is not b-stir's");
+    let extra = ["--peers", "b-fri=kb6-b-fri", "--fri-recheck", &stir];
+    let error = "--fri-recheck: ";
+    refused("b-stir", "kb6-b-stir", &extra, error);
     // A peer's CSV is another prover's.
     let error = "--peers b-fri: `kb6-b-stir.csv` holds a row that is not b-fri's";
     refused(

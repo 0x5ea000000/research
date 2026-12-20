@@ -16,8 +16,8 @@
 //!   same parameters ([`same_parameters`]).
 //! - [`siblings`]: each suite over KB⁶ next to itself over KB⁵ and KB⁸
 //!   ([`SuiteExt::siblings`]) on the same prover, by the same two tables; the
-//!   siblings of `kb-p2` and `kb-rpo` from the prover's committed CSV, those
-//!   of `kb-rpo-p2` from a CSV of their own.
+//!   siblings' rows from the CSV itself, the one `--siblings` names and the
+//!   prover's committed one, in this order ([`Source`]).
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
 //! measured rows only, as the other reports
@@ -171,23 +171,24 @@ pub fn within_budget(records: &[Record], committed: &[Record]) -> String {
         "parent's proof",
         "mixed / parent bytes",
     ];
-    pairs_within_budget(records, committed, SuiteExt::parents, heads)
+    let parents = |s: SuiteExt| s.parents().into_iter().flatten().collect();
+    pairs_within_budget(records, committed, parents, heads)
 }
 
-/// [`within_budget`] of each suite of `records` and the two `others_of` it,
+/// [`within_budget`] of each suite of `records` and the `others_of` it,
 /// read from `others`; `heads` names the suite, the other, the proof of
 /// each and the ratio.
 fn pairs_within_budget(
     records: &[Record],
     others: &[Record],
-    others_of: fn(SuiteExt) -> Option<[SuiteExt; 2]>,
+    others_of: impl Fn(SuiteExt) -> Vec<SuiteExt>,
     heads: [&str; 5],
 ) -> String {
     let mut rows = Vec::new();
     for statement in STATEMENTS {
         for suite in suite_exts(records) {
             for regime in REGIMES {
-                for other in others_of(suite).into_iter().flatten() {
+                for other in others_of(suite) {
                     rows.push(pair_within_budget(
                         [(records, suite), (others, other)],
                         statement,
@@ -373,53 +374,111 @@ pub fn parents(records: &[Record], committed: &Csv) -> String {
 /// The title of the siblings section.
 const SIBLINGS_TITLE: &str = "## KB⁶ next to KB⁵ and KB⁸\n";
 
+/// A CSV that gives siblings' rows to [`siblings`].
+#[derive(Clone, Copy, Debug)]
+pub struct Source<'a> {
+    /// The CSV.
+    pub csv: &'a Csv,
+    /// What it is, in words (`this CSV`).
+    pub what: &'a str,
+    /// Whether it was named for its siblings' rows: the section then counts
+    /// its other rows too, which are not used.
+    pub named: bool,
+}
+
 /// The siblings section of a CSV that holds rows over KB⁶
-/// ([`SuiteExt::SEXTIC`]): each of its KB⁶ suites next to the same suite over
-/// KB⁵ and over KB⁸ ([`SuiteExt::siblings`]) on the same prover, by the tables
-/// of [`within_budget`] and [`same_parameters`]. The siblings' rows are those
-/// of `committed`, the prover's CSV of the four suites, and of `mixed`, its
-/// CSV of `kb-rpo-p2`, if any; a suite with no sibling's row in them is named
-/// as missing and is in no table.
-pub fn siblings(records: &[Record], committed: &Csv, mixed: Option<&Csv>) -> String {
-    let read: Vec<&Csv> = [committed].into_iter().chain(mixed).collect();
-    let others: Vec<Record> = read.iter().flat_map(|csv| csv.records.clone()).collect();
-    let held = suite_exts(&others);
-    let (found, missing): (Vec<SuiteExt>, Vec<SuiteExt>) = suite_exts(records)
+/// ([`SuiteExt::SEXTIC`]), `records`: each of its KB⁶ suites next to the same
+/// suite over KB⁵ and over KB⁸ ([`SuiteExt::siblings`]) on the same prover,
+/// by the tables of [`within_budget`] and [`same_parameters`].
+///
+/// The siblings' rows are read from `sources` in order: of a key that
+/// several hold, the first's row. The section names each source with the
+/// count of rows read from it and of those it holds that are not used. A
+/// sibling without a row in any source is named as missing, and is in no
+/// pair.
+pub fn siblings(records: &[Record], sources: &[Source]) -> String {
+    let sextic: Vec<SuiteExt> = suite_exts(records)
         .into_iter()
         .filter(|s| s.siblings().is_some())
-        .partition(|s| s.siblings().iter().flatten().any(|o| held.contains(o)));
-    let files: Vec<String> = read.iter().map(|csv| format!("`{}`", csv.file)).collect();
-    let files = files.join(" and ");
+        .collect();
+    let wanted: Vec<SuiteExt> = sextic
+        .iter()
+        .flat_map(|s| s.siblings().into_iter().flatten())
+        .collect();
+    let mut others: Vec<Record> = Vec::new();
+    let mut keys = BTreeSet::new();
+    let mut read = Vec::new();
+    for Source { csv, what, named } in sources {
+        let of_siblings: Vec<&Record> = csv
+            .records
+            .iter()
+            .filter(|r| suite_ext(r).is_some_and(|s| wanted.contains(&s)))
+            .collect();
+        let before = others.len();
+        for r in &of_siblings {
+            if keys.insert(r.get("key")) {
+                others.push((*r).clone());
+            }
+        }
+        let used = others.len() - before;
+        let replaced = of_siblings.len() - used;
+        let foreign = csv.records.len() - of_siblings.len();
+        let mut line = format!("- `{}` ({what}): {used} rows read", csv.file);
+        if replaced > 0 {
+            let _ = write!(
+                line,
+                "; {replaced} not used, their keys being in a CSV above"
+            );
+        }
+        if *named && foreign > 0 {
+            let _ = write!(line, "; {foreign} not used, of no such suite and extension");
+        }
+        read.push(line + ".");
+    }
+    let held = suite_exts(&others);
+    let held_of = |s: SuiteExt| -> Vec<SuiteExt> {
+        let of = s.siblings().into_iter().flatten();
+        of.filter(|o| held.contains(o)).collect()
+    };
     let mut s = String::new();
     let _ = writeln!(s, "{SIBLINGS_TITLE}");
     let _ = writeln!(
         s,
-        "Each suite over KB⁶ next to the same suite over KB⁵ and over KB⁸ on the same prover, whose rows are read from {files}, of other runs.\n"
+        "Each suite over KB⁶ next to the same suite over KB⁵ and over KB⁸ on the same prover. The siblings' rows are read from these CSVs, each of its own runs; of a key that several hold, the row of the first:\n\n{}\n",
+        read.join("\n")
     );
+    let missing: Vec<String> = sextic
+        .iter()
+        .filter_map(|s| {
+            let lacking: Vec<&str> = s
+                .siblings()
+                .into_iter()
+                .flatten()
+                .filter(|o| !held.contains(o))
+                .map(|o| ext_label(o.ext_name()))
+                .collect();
+            (!lacking.is_empty()).then(|| format!("`{}` over {}", s.suite(), lacking.join(" and ")))
+        })
+        .collect();
     if !missing.is_empty() {
-        let names: Vec<String> = missing
-            .iter()
-            .map(|s| format!("`{}` over KB⁵ and KB⁸", s.suite()))
-            .collect();
         let _ = writeln!(
             s,
-            "Missing: {}, of which {files} {} no row: not compared. `--siblings <stem>` names the prover's CSV of `kb-rpo-p2` over them.\n",
-            names.join(", "),
-            if read.len() == 1 { "holds" } else { "hold" }
+            "Missing: {}, of which these CSVs hold no row: not compared. `--siblings <stem>` names a CSV of the prover's that holds such rows.\n",
+            missing.join(", ")
         );
-    }
-    if found.is_empty() {
-        return s;
     }
     let records: Vec<Record> = records
         .iter()
-        .filter(|r| suite_ext(r).is_some_and(|s| found.contains(&s)))
+        .filter(|r| suite_ext(r).is_some_and(|s| !held_of(s).is_empty()))
         .cloned()
         .collect();
+    if records.is_empty() {
+        return s;
+    }
     let _ = writeln!(s, "### Smallest within the wallet budget\n");
     let _ = writeln!(
         s,
-        "Each pair is compared over the sections in which both extensions hold rows of that statement, suite and regime; the sections only one of them holds are left out. “Not paired” is an extension's smallest proof within the budget in the sections left out, shown where it is smaller than the one compared; it enters no ratio. The prover searches every extension by the same rules, but its sweeps follow the extension's own rows: the shape sweep sits {SHAPE_SWEEP_BLOWUP}, so the two of a pair may have been swept at different blowups.\n"
+        "Each pair is compared over the sections in which both extensions hold rows of that statement, suite and regime; the sections only one of them holds are left out. “Not paired” is an extension's smallest proof within the budget in the sections left out, shown where it is smaller than the one compared; it enters no ratio. The sweeps differ: the shape sweep sits {SHAPE_SWEEP_BLOWUP}, so the two of a pair may have been swept at different blowups; a run's extended sweep covers every suite over KB⁶, but over KB⁵ and KB⁸ only the suite and extension with the fewest expected bytes per statement and regime.\n"
     );
     let heads = [
         "over KB⁶",
@@ -428,11 +487,12 @@ pub fn siblings(records: &[Record], committed: &Csv, mixed: Option<&Csv>) -> Str
         "sibling's proof",
         "KB⁶ / sibling bytes",
     ];
-    s += &pairs_within_budget(&records, &others, SuiteExt::siblings, heads);
+    s += &pairs_within_budget(&records, &others, held_of, heads);
     let _ = writeln!(s, "\n### Same parameters\n");
     let _ = writeln!(
         s,
-        "The rows of the same section, statement, suite, regime, blowup, shape and proof-of-work budgets. The calculator gives each extension its own queries and grinding; the parameters shown are KB⁶'s.\n"
+        "The rows of the same section, statement, suite, regime, blowup, shape and proof-of-work budgets. The calculator gives each extension its own queries and grinding; the parameters shown are KB⁶'s. KB⁶ rows without a measured proof are not listed: {} here.\n",
+        records.iter().filter(|r| !has_bytes(r)).count()
     );
     s += &rows_at_same_parameters(
         &records,
