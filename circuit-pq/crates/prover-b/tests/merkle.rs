@@ -22,7 +22,7 @@ use p3_koala_bear::KoalaBear;
 use pq_primitives::{
     Digest, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, proof_compress, proof_leaf_hash,
 };
-use pq_prover_b::field::{Gl3, Kb5};
+use pq_prover_b::field::{Gl3, Kb5, Kb6};
 use pq_prover_b::merkle::{
     Cap, MerkleError, MultiOpening, Tree, commit, expected_siblings, verify_opening,
 };
@@ -766,6 +766,7 @@ fn ext_coordinates<S: Suite, EF: BasedVectorSpace<S::F> + Copy + Send + Sync>(se
 fn ext_matrix_is_committed_as_coordinates() {
     ext_coordinates::<GlP2, Gl3>(42);
     ext_coordinates::<KbRpo, Kb5>(43);
+    ext_coordinates::<KbP2, Kb6>(50);
 }
 
 #[test]

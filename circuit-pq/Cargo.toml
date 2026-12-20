@@ -4,6 +4,7 @@ members = [
     "crates/air",
     "crates/bench",
     "crates/circuit",
+    "crates/field",
     "crates/primitives",
     "crates/prover",
     "crates/prover-a2",
@@ -26,6 +27,7 @@ p3-challenger = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b68
 p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-field-testing = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-goldilocks = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-keccak = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
@@ -55,6 +57,7 @@ shake = { version = "0.1.0", default-features = false }
 
 pq-air = { path = "crates/air" }
 pq-circuit = { path = "crates/circuit" }
+pq-field = { path = "crates/field" }
 pq-primitives = { path = "crates/primitives" }
 pq-prover = { path = "crates/prover" }
 pq-prover-a2 = { path = "crates/prover-a2" }

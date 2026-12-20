@@ -7,7 +7,7 @@ use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::Goldilocks;
 use pq_primitives::{Digest, GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
-use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::merkle::MultiOpening;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -147,6 +147,8 @@ fn roundtrip() {
     roundtrip_suite::<GlRpo, Gl5, Gl3>(2);
     roundtrip_suite::<KbP2, Kb5, Kb8>(3);
     roundtrip_suite::<KbRpo, Kb8, Kb5>(4);
+    roundtrip_suite::<KbP2, Kb6, Kb5>(5);
+    roundtrip_suite::<KbRpo, Kb8, Kb6>(6);
 }
 
 #[test]

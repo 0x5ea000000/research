@@ -290,7 +290,7 @@ mod tests {
     use p3_koala_bear::KoalaBear;
 
     use super::*;
-    use crate::field::{Gl3, Kb5};
+    use crate::field::{Gl3, Kb5, Kb6};
 
     /// The quotient in evaluation form equals the synthetic divisions', for
     /// points in the extension and in the base field, `|G|` from 1 to 300.
@@ -324,5 +324,6 @@ mod tests {
     fn quotient_by_evals_is_the_synthetic_divisions() {
         same_quotient::<Goldilocks, Gl3>();
         same_quotient::<KoalaBear, Kb5>();
+        same_quotient::<KoalaBear, Kb6>();
     }
 }

@@ -19,9 +19,9 @@
 //!   challenger; the spec §1.5 separation (reserved tags, lane `W − 1 = 1`,
 //!   lane `2D = 1`) is not applied: this is the non-ZK baseline, and prover
 //!   A (`pq-prover`) applies it.
-//! - [`permitted_extension`]: the challenge extensions any configuration of
-//!   this repository may take (GL³, GL⁵, KB⁵, KB⁸), checked at compile time
-//!   where a configuration is built.
+//! - [`permitted_extension`]: the challenge extensions a prover-A
+//!   configuration may take (GL³, GL⁵, KB⁵, KB⁸), checked at compile time
+//!   where a configuration is built. KB⁶ is prover B's alone (spec §12.2).
 //!
 //! **Preliminary, for tests and measurements only.** The proofs are not
 //! zero-knowledge (`TwoAdicFriPcs`, no hiding), and no security level is
@@ -60,8 +60,9 @@ pub const QUERY_POW_BITS: usize = 16;
 /// Whether an extension of degree `degree` over the prime field of order
 /// `order` is a permitted challenge field (security review §4.7): GL³ or GL⁵
 /// over Goldilocks, KB⁵ or KB⁸ over KoalaBear. Never GL² or KB⁴, which
-/// cannot reach 128 bits, nor any other degree or field. `const`: the
-/// configurations assert it at compile time.
+/// cannot reach 128 bits, never KB⁶, which is prover B's alone (spec §12.2),
+/// nor any other degree or field. `const`: the configurations assert it at
+/// compile time.
 pub const fn permitted_extension(order: u64, degree: usize) -> bool {
     if order == <Goldilocks as PrimeField64>::ORDER_U64 {
         degree == 3 || degree == 5

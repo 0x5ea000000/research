@@ -17,6 +17,8 @@
 
 #![allow(dead_code)]
 
+pub mod size;
+
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::mutations::{self};

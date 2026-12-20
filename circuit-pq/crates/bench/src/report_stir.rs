@@ -1,10 +1,11 @@
 //! Prover B's STIR document tables (`matrix --prover b-stir --markdown`),
 //! from its CSV and those of prover A and of prover B with FRI, read, never
 //! re-run: the committed ones ([`Prover::csv_stem`]), or, for a CSV of the
-//! mixed suites, those `--peers` names; the header names the files read; and
-//! the first-fold table ([`first_fold_table`]), the one table not read from a
-//! CSV: the size model's ranking of every shape of STIR's shape and extended
-//! cells (`rows_stir::first_fold_cells`), nothing proven.
+//! mixed suites or of KB⁶ (which prover A does not take), those `--peers`
+//! names; the header names the files read; and the first-fold table
+//! ([`first_fold_table`]), the one table not read from a CSV: the size model's
+//! ranking of every shape of STIR's shape and extended cells (`rows_stir::first_fold_cells`),
+//! nothing proven.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as prover B's FRI document
@@ -18,8 +19,8 @@ use std::fmt::Write;
 use crate::fast_report::{configuration, grinding_words, smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{
-    any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, pow2, ratio,
-    section, suites_of, within,
+    any, b_configuration, budget, bytes, grinding, in_a_range, md, measured, ms, no_proof, pow2,
+    ratio, section, suites_of, within,
 };
 use crate::rows_b::BFriCell;
 use crate::rows_stir::STIR_LOG_FIRST_FOLDINGS;
@@ -234,24 +235,48 @@ pub(crate) fn committed_csv(prover: Prover, records: &[Record]) -> Csv {
 /// have their prove times from it, and which, in words ([`recheck_words`]).
 pub(crate) type Rechecked = Option<(usize, String)>;
 
-/// The header's line on the files the figures of prover A (`a`) and of the
-/// `others` were read from: the committed CSVs, or the CSVs of the mixed
-/// suites `--peers` named; with the re-measurement of each of the `others`.
-pub(crate) fn sources(a: &Csv, others: &[(Prover, &Csv, &Rechecked)]) -> String {
+/// The header's line on the files the figures of prover A (`a`; `None` on a
+/// CSV of KB⁶, which it does not take) and of the `others` were read from:
+/// the committed CSVs, or the CSVs of the same suites `--peers` named; with
+/// the re-measurement of each of the `others`.
+pub(crate) fn sources(a: Option<&Csv>, others: &[(Prover, &Csv, &Rechecked)]) -> String {
     let is_committed = |p: Prover, csv: &Csv| csv.file == format!("{}.csv", p.csv_stem());
-    let committed =
-        is_committed(Prover::A, a) && others.iter().all(|(p, csv, _)| is_committed(*p, csv));
-    let mut s = String::from("- **Sources.** Prover A's figures are those of ");
-    s += &if committed {
-        format!("its committed CSV (`{}`)", a.file)
-    } else {
-        format!("its CSV of the same suites (`{}`)", a.file)
-    };
-    for (i, (prover, csv, _)) in others.iter().enumerate() {
-        s += if i + 1 == others.len() { " and " } else { ", " };
-        let _ = write!(s, "{}'s of its own (`{}`)", prover.label(), csv.file);
+    let committed = a.is_some_and(|a| is_committed(Prover::A, a))
+        && others.iter().all(|(p, csv, _)| is_committed(*p, csv));
+    let mut s = String::from("- **Sources.** ");
+    if a.is_none() {
+        s += "Prover A does not take KB⁶: its columns read “—”. ";
     }
-    s += ", each from its own run";
+    let read: Vec<(&str, &Csv)> = a
+        .map(|a| ("Prover A", a))
+        .into_iter()
+        .chain(others.iter().map(|(p, csv, _)| (p.label(), *csv)))
+        .collect();
+    for (i, (name, csv)) in read.iter().enumerate() {
+        s += match i {
+            0 => "",
+            _ if i + 1 == read.len() => " and ",
+            _ => ", ",
+        };
+        let _ = match i {
+            0 if committed => write!(
+                s,
+                "{name}'s figures are those of its committed CSV (`{}`)",
+                csv.file
+            ),
+            0 => write!(
+                s,
+                "{name}'s figures are those of its CSV of the same suites (`{}`)",
+                csv.file
+            ),
+            _ => write!(s, "{name}'s of its own (`{}`)", csv.file),
+        };
+    }
+    s += if read.len() > 1 {
+        ", each from its own run"
+    } else {
+        ", from its own run"
+    };
     if committed {
         s += " on the same machine and setting";
     }
@@ -274,7 +299,7 @@ pub(crate) fn sources(a: &Csv, others: &[(Prover, &Csv, &Rechecked)]) -> String 
 /// conjectured regime's derivation, the machine, the budget and the sources
 /// of A's and B-FRI's figures ([`sources`]; `rechecked`: B-FRI's
 /// re-measurement).
-fn header(a: &Csv, fri: &Csv, rechecked: &Rechecked) -> String {
+fn header(a: Option<&Csv>, fri: &Csv, rechecked: &Rechecked) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
@@ -330,19 +355,22 @@ pub fn headline(stir: &[Record], fri: &[Record], a: &[Record]) -> String {
                 let rs = smallest(stir, statement, regime, keep);
                 let rf = smallest(fri, statement, regime, keep);
                 let ra = smallest(a, statement, regime, keep);
-                let cell = |r: Option<&Record>, describe: fn(&Record) -> String| -> [String; 3] {
+                let cell = |of: &[Record],
+                            r: Option<&Record>,
+                            describe: fn(&Record) -> String|
+                 -> [String; 3] {
                     match r {
                         Some(r) => [describe(r), format!("**{}**", group(bytes(r))), times(r)],
-                        None => ["none".into(), "—".into(), "—".into()],
+                        None => [no_proof(of), "—".into(), "—".into()],
                     }
                 };
                 let mut row = vec![statement.to_string(), regime.to_string()];
-                let mut s_cell = cell(rs, stir_configuration);
+                let mut s_cell = cell(stir, rs, stir_configuration);
                 if like_for_like && rs.is_some_and(|r| !in_a_range(r)) {
                     s_cell[0] += " (beyond A's range)";
                 }
-                row.extend(cell(ra, configuration));
-                row.extend(cell(rf, b_configuration));
+                row.extend(cell(a, ra, configuration));
+                row.extend(cell(fri, rf, b_configuration));
                 row.extend(s_cell);
                 let v = |r: Option<&Record>| r.map_or(f64::NAN, bytes);
                 row.push(ratio(v(rs), v(ra)));
@@ -782,24 +810,25 @@ pub fn markdown(stir: &[Record], a: &[Record], fri: &[Record]) -> String {
         committed_csv(Prover::A, a),
         committed_csv(Prover::BFri, fri),
     );
-    markdown_with(stir, &a, &fri, None, None)
+    markdown_with(stir, Some(&a), &fri, None, None)
 }
 
-/// [`markdown`] next to the CSVs `a` and `fri` as read, which the header
-/// names, B-FRI's prove times overridden by `fri_recheck` where given
+/// [`markdown`] next to the CSVs `a` (`None` on a CSV of KB⁶, which prover A
+/// does not take) and `fri` as read, which the header names, B-FRI's prove
+/// times overridden by `fri_recheck` where given
 /// ([`apply_fri_recheck`]), and the header says so; with `first_fold` (the
 /// shape and extended cells of `rows_stir::first_fold_cells`), the
 /// first-fold table ([`first_fold_table`]) after the STIR shape sweep.
 pub fn markdown_with(
     stir: &[Record],
-    a: &Csv,
+    a: Option<&Csv>,
     fri: &Csv,
     fri_recheck: Option<&[Record]>,
     first_fold: Option<(&[BFriCell], &[BFriCell])>,
 ) -> String {
     let (fri, rechecked) = rechecked(fri, fri_recheck);
     let header = header(a, &fri, &rechecked);
-    let [a, fri] = [a, &fri].map(|csv| &csv.records[..]);
+    let [a, fri] = [a, Some(&fri)].map(|csv| csv.map_or(&[][..], |csv| &csv.records[..]));
     let mut s = String::new();
     let _ = writeln!(s, "## Basis\n");
     s += &header;

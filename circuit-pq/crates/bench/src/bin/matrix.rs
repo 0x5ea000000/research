@@ -13,7 +13,7 @@
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     [--prover a|a2|b-fri|b-stir|b-whir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
 //!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended,whir-shape,whir-extended] \
-//!     [--suites gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2|all] \
+//!     [--suites gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,kb6|all] \
 //!     [--keys <row key>,… [--phase <name>]] [--pool-cpus 0-15|all] [--one-cpus 0-15|all] [--pool-only] \
 //!     [--child-timeout 1800] [--dry-run]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
@@ -23,7 +23,7 @@
 //!     --repin <csv> [--dry-run]
 //! cargo run --release -p pq-bench --bin matrix -- [--prover a|a2|b-fri|b-stir|b-whir] --markdown [--csv <stem>] \
 //!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks] \
-//!     [--peers a=<stem>,a2=<stem>,b-fri=<stem>,b-stir=<stem>,b-whir=<stem>]
+//!     [--peers a=<stem>,a2=<stem>,b-fri=<stem>,b-stir=<stem>,b-whir=<stem>] [--siblings <stem>]
 //! ```
 //!
 //! - Every proven row is measured with each bulk generator of prover A
@@ -66,9 +66,13 @@
 //!   `table::WALLET_CPUS`, CPUs 0, 2, 4, 6: four physical performance cores,
 //!   no hyper-thread siblings) with `RAYON_NUM_THREADS` their count, both
 //!   generators, the faster kept, as the phase `wallet-4t` (`--phase` to
-//!   rename it) into `target/pq-bench/<phase>.csv` (resumable). It prints
-//!   its time estimate first. Then the pass is merged into the CSV by key
-//!   (`table::merge_wallet`): `prove_ms_4t`, `prove_ms_4t_ctr`,
+//!   rename it) into `target/pq-bench/<phase>.csv` (resumable). With `--csv`
+//!   that file is the CSV's own, `<phase>-<stem>-<directory>.csv`, where
+//!   `<directory>` is a hash of the path of the CSV's directory, so that no
+//!   row measured for another CSV is resumed into this one (without `--csv`
+//!   it is the same whatever `--out`). It prints its time estimate first. Then
+//!   the pass is merged into the CSV by key (`table::merge_wallet`):
+//!   `prove_ms_4t`, `prove_ms_4t_ctr`,
 //!   `prove_ms_4t_chacha`, `fast_rng_4t` and `within_budget` (PoL < 3 s,
 //!   ZKTransfer < 15 s; copies take their source's); no other column is
 //!   measured again or changed. `--skip-over-budget` leaves out the rows
@@ -119,7 +123,8 @@
 //!   the progress log; its children prove with `pq_bench::measure_b`. With
 //!   `--keys` or `--wallet` its pass CSV is `target/pq-bench/b-fri-<phase>.csv`,
 //!   and `--markdown` prints its document's tables (`pq_bench::report_b`),
-//!   next to prover A's committed CSV. `--repin` is prover A's only.
+//!   next to prover A's committed CSV. `--repin` is prover A's only (status 2
+//!   with another).
 //! - `--prover b-stir` runs prover B's sections with STIR
 //!   (`pq_bench::spec::Section::STIR`: main, PoQ, baseline and grinding by
 //!   `pq_bench::rows_b` at STIR's main shape; the STIR shape sweep, the model
@@ -185,9 +190,17 @@
 //!   `--markdown` exit with status 2 otherwise, as for an unknown suite name
 //!   (the error lists the valid ones). The wallet pass measures the selected
 //!   suites' rows of its CSV only, every row without `--suites`; `--repin`
-//!   refuses it (status 2); `--keys` ignores it (the keys name their
+//!   refuses it (status 2), as it does a CSV that holds another suite's rows,
+//!   which it would drop; `--keys` ignores it (the keys name their
 //!   suites), and a key of a mixed suite with `--csv` a committed CSV's
 //!   stem exits with status 2 as well.
+//! - `--suites kb6` selects the KoalaBear suites over KB⁶
+//!   (`SuiteExt::SEXTIC`), alone or joined with suite names; no other name,
+//!   `all` included, selects them. The extended sweep and its frontier run on
+//!   each of the three (`rows_b::extended_suites`). They follow the mixed
+//!   suites' rule of a `--csv` of their own, selected or named by `--keys`. KB⁶ is prover B's
+//!   alone: with `--prover a` or `a2`, a selection, a key or a CSV
+//!   (`--markdown`) of it exits with status 2.
 //! - `--markdown` on a CSV that holds rows of a mixed suite
 //!   (`pq_bench::report_mixed`) prints the prover's tables with every
 //!   comparator (prover A's for B-FRI; A's and B-FRI's for B-STIR; A's,
@@ -211,6 +224,28 @@
 //!   comparator's rows exits with status 2, as does `--before`. Prover A's
 //!   tables of a mixed CSV are its wallet table and that section. A CSV of
 //!   the four suites prints as before.
+//! - `--markdown` on a CSV that holds KB⁶ rows prints the prover's tables as
+//!   for the mixed suites. On a CSV of KB⁶ alone the comparators are the other
+//!   candidates' CSVs of KB⁶ (B-FRI's for B-STIR; B-FRI's and B-STIR's for
+//!   B-WHIR): provers A and A2 have none, naming them in `--peers` exits with
+//!   status 2, and prover A's columns read "—". It then adds each suite over
+//!   KB⁶ next to itself over KB⁵ and KB⁸ on the same prover
+//!   (`pq_bench::report_mixed::siblings`), by the two tables of the mixed
+//!   suites' parents. The rows over KB⁵ and KB⁸ are read from the CSV itself,
+//!   from the CSV `--siblings <stem>` names (in `--out`) and from the prover's
+//!   committed CSV, which holds none of `kb-rpo-p2`; a key that several hold
+//!   is read from the first of them. The section names the files, with the
+//!   rows read from each and those not used, and the suites and extensions
+//!   that are in none of them. `--siblings` exits with status 2 on a CSV
+//!   without a row over KB⁶, or naming a CSV with another prover's rows or
+//!   without a row of the KB⁶ suites over KB⁵ or KB⁸.
+//! - A CSV holds one prover's rows: a run, `--keys`, `--wallet` and `--repin`
+//!   exit with status 2, writing nothing, on a CSV that holds a row of
+//!   another prover than `--prover` (or no row of the matrix), and so does
+//!   `--markdown` for its own CSV, for those of `--fri-recheck` (B-FRI's) and
+//!   `--stir-recheck` (B-STIR's), and, on a CSV of the mixed suites or of KB⁶,
+//!   for each peer's and for a needed peer that holds none of the CSV's suites
+//!   and extensions (prover A2's tables say that a peer holds none).
 //! - Every finished row appends one line to `target/pq-bench/progress.log`
 //!   (`--progress <path>` elsewhere; `tail -f` to follow a run): phase,
 //!   count, row, bytes, prove times (both generators), elapsed time, the
@@ -283,6 +318,9 @@ struct Args {
     /// `--peers <prover>=<stem>,…`: the comparators' CSVs (in `--out`) of
     /// `--markdown` on a CSV of the mixed suites.
     peers: Vec<(Prover, String)>,
+    /// `--siblings <stem>`: a CSV of the prover's (in `--out`) with rows over
+    /// KB⁵ and KB⁸, for `--markdown` on a CSV of KB⁶.
+    siblings: Option<String>,
     child: Option<String>,
     rng: BulkRng,
     pin: Option<Vec<usize>>,
@@ -317,6 +355,7 @@ fn args() -> Args {
         fri_recheck: None,
         stir_recheck: None,
         peers: Vec::new(),
+        siblings: None,
         child: None,
         rng: BulkRng::CounterPoseidon2,
         pin: None,
@@ -391,6 +430,7 @@ fn args() -> Args {
                     std::process::exit(2);
                 }
             },
+            "--siblings" => a.siblings = Some(value()),
             "--child" => a.child = Some(value()),
             "--rng" => {
                 let v = value();
@@ -405,7 +445,7 @@ fn args() -> Args {
                 "unknown flag {flag} (--prover, --out, --csv, --query-pow, --max-grinding, --reps, \
                  --sections, --suites, --keys, --phase, --pool-cpus, --one-cpus, --pool-only, --wallet, \
                  --skip-over-budget, --child-timeout, --dry-run, --markdown, --before, \
-                 --fri-recheck, --stir-recheck, --peers, --repin, --progress)"
+                 --fri-recheck, --stir-recheck, --peers, --siblings, --repin, --progress)"
             ),
         }
     }
@@ -449,16 +489,29 @@ fn args() -> Args {
         eprintln!("error: {e}");
         std::process::exit(2);
     }
+    // KB⁶ is prover B's alone, whichever of the run and the key names A or A2.
+    let of_keys = a.keys.iter().filter_map(|k| Spec::from_key(k));
+    let refused = a
+        .suites
+        .iter()
+        .flatten()
+        .map(|s| (a.prover, *s))
+        .chain(of_keys.flat_map(|s| [(a.prover, s.suite_ext), (s.prover, s.suite_ext)]))
+        .find_map(|(prover, s)| prover.check_takes(s).err());
+    if let Some(e) = refused {
+        eprintln!("error: {e}");
+        std::process::exit(2);
+    }
     // The committed CSVs hold the four suites' rows: a run on another suite
     // names a CSV of its own.
     if let Some(suites) = &a.suites
-        && (!a.csv_set || COMMITTED_STEMS.contains(&a.csv.as_str()))
+        && (!a.csv_set || is_committed(&a.csv))
         && a.keys.is_empty()
         && let Some(other) = suites.iter().find(|s| !SuiteExt::ALL.contains(s))
     {
         eprintln!(
-            "error: --suites: {} needs --csv <stem> of its own (the committed CSV {} holds the rows of {})",
-            other.suite(),
+            "error: --suites: {} needs --csv <stem> of its own (the committed CSV {} holds the rows of {} over GL³, GL⁵, KB⁵ and KB⁸)",
+            suite_outside(*other),
             a.csv,
             SuiteExt::ALL
                 .iter()
@@ -473,15 +526,15 @@ fn args() -> Args {
     // `--keys` names its rows' suites: a key of another suite never lands
     // in a committed CSV either.
     if a.csv_set
-        && COMMITTED_STEMS.contains(&a.csv.as_str())
+        && is_committed(&a.csv)
         && let Some(key) = a
             .keys
             .iter()
             .find(|k| Spec::from_key(k).is_some_and(|s| !SuiteExt::ALL.contains(&s.suite_ext)))
     {
         eprintln!(
-            "error: --keys: {key} is a row of {}, which needs --csv <stem> of its own (the committed CSV {} holds the rows of the four suites)",
-            Spec::from_key(key).map_or("?", |s| s.suite_ext.suite()),
+            "error: --keys: {key} is a row of {}, which needs --csv <stem> of its own (the committed CSV {} holds the rows of the four suites over GL³, GL⁵, KB⁵ and KB⁸)",
+            Spec::from_key(key).map_or("?".into(), |s| suite_outside(s.suite_ext)),
             a.csv
         );
         std::process::exit(2);
@@ -521,12 +574,31 @@ fn args() -> Args {
         eprintln!("error: --repin re-pins the whole CSV: --suites is refused");
         std::process::exit(2);
     }
+    if a.repin.is_some() && a.prover != Prover::A {
+        eprintln!(
+            "error: --repin re-pins prover A's CSV only, not {}'s",
+            a.prover.name()
+        );
+        std::process::exit(2);
+    }
     a
 }
 
+/// The name of a suite the committed CSVs do not hold: a mixed suite's, or,
+/// over KB⁶, the suite's with its extension.
+fn suite_outside(s: SuiteExt) -> String {
+    if SuiteExt::SEXTIC.contains(&s) {
+        s.label()
+    } else {
+        s.suite().to_string()
+    }
+}
+
 /// The committed CSVs of the four suites (in `docs/benchmarks`): a run on
-/// another suite never writes to them.
-const COMMITTED_STEMS: [&str; 7] = [
+/// another suite never writes to them. `tests/suites.rs` checks the list
+/// against the CSVs git tracks there (the cost tables and the profiles hold
+/// no row of the matrix: [`refuse_other_rows`] refuses them).
+const COMMITTED_STEMS: [&str; 10] = [
     FAST_STEM,
     rows_a2::A2_CSV_STEM,
     rows_b::CSV_STEM,
@@ -534,7 +606,35 @@ const COMMITTED_STEMS: [&str; 7] = [
     rows_whir::WHIR_CSV_STEM,
     MATRIX_STEM,
     AIR_OPT_STEM,
+    "2026-12-13-prover-b-fri-recheck",
+    "2026-12-15-prover-b-fri-recheck",
+    "2026-12-15-prover-b-stir-recheck",
 ];
+
+/// Whether the file `--csv <csv>` names, whatever its directory, is one of
+/// [`COMMITTED_STEMS`].
+fn is_committed(csv: &str) -> bool {
+    let name = std::path::Path::new(csv).file_name();
+    COMMITTED_STEMS
+        .iter()
+        .any(|stem| name == Some(stem.as_ref()))
+}
+
+/// Exits with status 2 if `records`, those of the CSV `what` names, hold a
+/// row that is not `prover`'s: another prover's, or no row of the matrix.
+fn refuse_other_rows(what: &str, records: &[Record], prover: Prover) {
+    let other = records
+        .iter()
+        .map(|r| r.get("key"))
+        .find(|key| Spec::from_key(key).is_none_or(|s| s.prover != prover));
+    if let Some(key) = other {
+        eprintln!(
+            "error: {what} holds a row that is not {}'s: {key:?}",
+            prover.name()
+        );
+        std::process::exit(2);
+    }
+}
 
 impl Args {
     /// The suites and extensions the row sets are built on: `--suites`, or
@@ -582,13 +682,35 @@ fn main() {
         }
     }
     let csv = if a.wallet || (!a.keys.is_empty() && !a.csv_set) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../target/pq-bench/{}.csv",
-            phase_label(a.prover, &a.phase).replace(' ', "-")
-        ))
+        pass_csv(&a)
     } else {
         a.out.join(format!("{}.csv", a.csv))
     };
+    // Every CSV the run appends to or rewrites holds this prover's rows only:
+    // another's have other columns, and a re-pin would drop them.
+    let mut written = vec![csv.clone()];
+    if a.wallet {
+        written.push(a.out.join(format!("{}.csv", a.csv)));
+    }
+    written.extend(a.repin.clone());
+    for path in &written {
+        let records = table::read(path).expect("read the CSV");
+        refuse_other_rows(&path.display().to_string(), &records, a.prover);
+        // Nor does it build a row of a suite outside its selection: it would
+        // drop it as one the run no longer builds.
+        if a.repin.as_ref() == Some(path)
+            && let Some(other) = pq_bench::report_mixed::suite_exts(&records)
+                .into_iter()
+                .find(|s| !a.suites().contains(s))
+        {
+            eprintln!(
+                "error: --repin: {} holds rows of {}, which a re-pin does not build and would drop",
+                path.display(),
+                other.label()
+            );
+            std::process::exit(2);
+        }
+    }
     let mut run = Runner {
         csv,
         child_timeout: std::time::Duration::from_secs(a.child_timeout),
@@ -672,6 +794,35 @@ fn main() {
     run_sets(&mut run, sets);
 }
 
+/// The CSV of a pass, in `target/pq-bench`: `<phase>.csv`, with prover A2's
+/// and B's name before the phase. The wallet pass over a CSV that `--csv`
+/// names has one of its own, `<phase>-<stem>-<directory>.csv`, where
+/// `<directory>` is a hash of the CSV's directory ([`directory_hash`]): the
+/// figures of a row measured for one CSV are never resumed into another.
+fn pass_csv(a: &Args) -> PathBuf {
+    let mut name = phase_label(a.prover, &a.phase).replace(' ', "-");
+    if a.wallet && a.csv_set {
+        let csv = a.out.join(format!("{}.csv", a.csv));
+        let stem = csv.file_stem().unwrap_or_default().to_string_lossy();
+        name += &format!("-{stem}-{:016x}", directory_hash(&csv));
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/pq-bench/{name}.csv"))
+}
+
+/// The 64-bit FNV-1a hash of the directory `file` is in, as an absolute path
+/// without symbolic links or `..` (as written if there is no such
+/// directory): the same for every way to name it, from run to run.
+fn directory_hash(file: &std::path::Path) -> u64 {
+    let directory = file.parent().unwrap_or(file);
+    let directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf());
+    let bytes = directory.as_os_str().as_encoded_bytes();
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// The calibration's row keys among the rows a run builds.
 type CalibrationKeys<R> = fn(&[&R]) -> Vec<String>;
 
@@ -704,7 +855,6 @@ fn run_candidate<R: MatrixRow>(
         keys(a, run, &eval);
         return;
     }
-    assert!(a.repin.is_none(), "--repin re-pins prover A's CSV only");
     let sets = sets();
     if run.dry_run
         && let Some(calibration) = calibration
@@ -1350,16 +1500,33 @@ fn wallet<R: MatrixRow>(a: &Args, run: &mut Runner, eval: &dyn Fn(&Spec) -> R) {
 /// `--csv 2026-12-09-prover-a-matrix`, B-FRI's, B-STIR's and B-WHIR's with
 /// their `--prover`.
 fn markdown(a: &Args) {
-    if a.csv != MATRIX_STEM {
-        let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
-        if pq_bench::report_mixed::is_mixed(&records) {
-            markdown_mixed(a, &records);
-            return;
+    let records = table::read(&a.out.join(format!("{}.csv", a.csv))).expect("read the CSV");
+    let held = pq_bench::report_mixed::suite_exts(&records);
+    if let Some(e) = held.iter().find_map(|s| a.prover.check_takes(*s).err()) {
+        eprintln!("error: --markdown: {e}, whose rows {} holds", a.csv);
+        std::process::exit(2);
+    }
+    refuse_other_rows(&format!("--csv: `{}.csv`", a.csv), &records, a.prover);
+    for (flag, path, prover) in [
+        ("--fri-recheck", &a.fri_recheck, Prover::BFri),
+        ("--stir-recheck", &a.stir_recheck, Prover::BStir),
+    ] {
+        if let Some(path) = path {
+            let rows = table::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            refuse_other_rows(&format!("{flag}: {}", path.display()), &rows, prover);
         }
+    }
+    if a.siblings.is_some() && !held.iter().any(|s| SuiteExt::SEXTIC.contains(s)) {
+        eprintln!("error: --siblings: {} holds no row over KB⁶", a.csv);
+        std::process::exit(2);
+    }
+    if pq_bench::report_mixed::is_mixed(&records) {
+        markdown_mixed(a, &records);
+        return;
     }
     if !a.peers.is_empty() {
         eprintln!(
-            "error: --peers: {} holds no mixed suite's row; its comparators are the committed CSVs",
+            "error: --peers: {} holds no mixed suite's row, nor one over KB⁶; its comparators are the committed CSVs",
             a.csv
         );
         std::process::exit(2);
@@ -1386,7 +1553,7 @@ fn markdown(a: &Args) {
             "{}",
             pq_bench::report_whir::markdown_with(
                 &records,
-                &committed(Prover::A),
+                Some(&committed(Prover::A)),
                 &committed(Prover::BFri),
                 &committed(Prover::BStir),
                 fri_recheck.as_deref(),
@@ -1410,7 +1577,7 @@ fn markdown(a: &Args) {
             "{}",
             pq_bench::report_stir::markdown_with(
                 &records,
-                &committed(Prover::A),
+                Some(&committed(Prover::A)),
                 &committed(Prover::BFri),
                 recheck.as_deref(),
                 Some((&shape, &extended)),
@@ -1512,25 +1679,46 @@ fn parse_peers(list: &str) -> Result<Vec<(Prover, String)>, String> {
     Ok(peers)
 }
 
-/// `--markdown` on a CSV of the mixed suites (module documentation): the
-/// prover's tables with every comparator restricted to the CSV's suites
-/// and extensions and read from the CSVs `--peers` names, then each mixed
-/// suite next to its parents (`pq_bench::report_mixed::parents`) from the
-/// prover's committed CSV. A missing or unknown peer exits with status 2
-/// before anything is printed. Prover A2's tables take any of the others as
+/// `--markdown` on a CSV of the mixed suites or of KB⁶ (module
+/// documentation): the prover's tables with every comparator restricted to
+/// the CSV's suites and extensions and read from the CSVs `--peers` names,
+/// then each mixed suite next to its parents
+/// (`pq_bench::report_mixed::parents`) from the prover's committed CSV, and
+/// each suite over KB⁶ next to its siblings
+/// (`pq_bench::report_mixed::siblings`). On a CSV of KB⁶ alone prover A is no
+/// comparator. A missing or unknown peer, one without a row of the CSV's
+/// suites and extensions, and a CSV with another prover's rows exit with
+/// status 2 before anything is printed. Prover A2's tables take any of the others as
 /// peers and say which they lack; A2 is an optional peer of the others.
 fn markdown_mixed(a: &Args, records: &[Record]) {
-    use pq_bench::report_mixed::{of_suites, parents, suite_exts};
+    use pq_bench::report_mixed::{Source, of_suites, parents, siblings, suite_exts};
     if a.prover == Prover::A2 {
         markdown_mixed_a2(a);
         return;
     }
+    let held = suite_exts(records);
+    let kb6_only = held.iter().all(|s| SuiteExt::SEXTIC.contains(s));
     let needed: &[Prover] = match a.prover {
         Prover::A | Prover::A2 => &[],
         Prover::BFri => &[Prover::A],
         Prover::BStir => &[Prover::A, Prover::BFri],
         Prover::BWhir => &[Prover::A, Prover::BFri, Prover::BStir],
     };
+    // Prover A has no row of KB⁶ to compare.
+    let needed: Vec<Prover> = needed
+        .iter()
+        .copied()
+        .filter(|p| !(kb6_only && *p == Prover::A))
+        .collect();
+    if kb6_only
+        && let Some(e) = a
+            .peers
+            .iter()
+            .find_map(|(p, _)| p.check_takes(held[0]).err())
+    {
+        eprintln!("error: --peers: {e}, the one extension of {}", a.csv);
+        std::process::exit(2);
+    }
     let is_peer = |p: Prover| needed.contains(&p) || p == Prover::A2;
     if let Some((p, _)) = a.peers.iter().find(|(p, _)| !is_peer(*p)) {
         eprintln!(
@@ -1551,24 +1739,39 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
     let peer = |p: Prover| -> Csv {
         let Some((_, stem)) = a.peers.iter().find(|(q, _)| *q == p) else {
             eprintln!(
-                "error: --markdown: {} holds rows of a mixed suite: --peers needs {}=<stem>, {}'s CSV of the same suites (in --out)",
+                "error: --markdown: {} holds rows of {}: --peers needs {}=<stem>, {}'s CSV of the same suites (in --out)",
                 a.csv,
+                if held.iter().any(|s| SuiteExt::MIXED.contains(s)) {
+                    "a mixed suite"
+                } else {
+                    "KB⁶"
+                },
                 p.name(),
                 p.name()
             );
             std::process::exit(2);
         };
-        let csv = read_peer(a, stem);
+        let csv = read_peer(a, p, stem);
+        let of_held = of_suites(&csv.records, records);
+        if of_held.is_empty() {
+            let names: Vec<String> = held.iter().map(|s| s.label()).collect();
+            eprintln!(
+                "error: --peers {}: `{}` holds no row of {}, the suites and extensions of {}",
+                p.name(),
+                csv.file,
+                names.join(", "),
+                a.csv
+            );
+            std::process::exit(2);
+        }
         Csv {
-            records: of_suites(&csv.records, records),
+            records: of_held,
             ..csv
         }
     };
     let comparators: Vec<(Prover, Csv)> = needed.iter().map(|&p| (p, peer(p))).collect();
-    let of = |p: Prover| -> &Csv {
-        let found = comparators.iter().find(|(q, _)| *q == p);
-        &found.expect("a needed comparator").1
-    };
+    let find = |p: Prover| comparators.iter().find(|(q, _)| *q == p).map(|(_, c)| c);
+    let of = |p: Prover| find(p).expect("a needed comparator");
     // A re-measurement of some of a comparator's rows, restricted likewise.
     let recheck = |flag: &str, path: &Option<PathBuf>, p: Prover| -> Option<Vec<Record>> {
         let path = path.as_ref()?;
@@ -1592,19 +1795,38 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
     let a2 = a.peers.iter().find(|(p, _)| *p == Prover::A2);
     let a2 = a2.map(|(_, stem)| Peer {
         prover: Prover::A2,
-        csv: Ok(read_peer(a, stem)),
+        csv: Ok(read_peer(a, Prover::A2, stem)),
     });
-    let held = suite_exts(records);
+    // The rows of this CSV's KB⁶ suites over KB⁵ and KB⁸: its own, and those
+    // of the CSV `--siblings` names.
+    let wanted: Vec<SuiteExt> = held
+        .iter()
+        .flat_map(|s| s.siblings().into_iter().flatten())
+        .collect();
+    let named_siblings = a.siblings.as_ref().map(|stem| {
+        let csv = read_csv(a, "--siblings", stem);
+        refuse_other_rows(
+            &format!("--siblings: `{}`", csv.file),
+            &csv.records,
+            a.prover,
+        );
+        if !suite_exts(&csv.records).iter().any(|s| wanted.contains(s)) {
+            let names: Vec<String> = wanted.iter().map(|s| s.label()).collect();
+            eprintln!(
+                "error: --siblings: {} holds no row of {}",
+                csv.file,
+                names.join(", ")
+            );
+            std::process::exit(2);
+        }
+        csv
+    });
     let suites = a.suites.clone().unwrap_or_else(|| held.clone());
     if !needed.is_empty() {
         println!(
             "Every comparator restricted to this CSV's suites and extensions ({}), from {}.\n",
             held.iter()
-                .map(|s| format!(
-                    "{} {}",
-                    s.suite(),
-                    pq_bench::report::ext_label(s.ext_name())
-                ))
+                .map(|s| s.label())
                 .collect::<Vec<_>>()
                 .join(", "),
             a.peers
@@ -1613,7 +1835,13 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        if !kb6_only && held.iter().any(|s| SuiteExt::SEXTIC.contains(s)) {
+            println!("Prover A does not take KB⁶: it has no figure on the suites over KB⁶.\n");
+        }
+    } else if kb6_only {
+        println!("Prover A does not take KB⁶: its columns read “—”.\n");
     }
+    let of_a = find(Prover::A);
     match a.prover {
         Prover::A2 => unreachable!("markdown_mixed_a2"),
         Prover::A => {
@@ -1622,7 +1850,7 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
         }
         Prover::BFri => print!(
             "{}",
-            pq_bench::report_b::markdown(records, &of(Prover::A).records)
+            pq_bench::report_b::markdown(records, of_a.map_or(&[], |csv| &csv.records))
         ),
         Prover::BStir => {
             let (shape, extended) = rows_stir::first_fold_cells(&BInstances::build(), &suites);
@@ -1630,7 +1858,7 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
                 "{}",
                 pq_bench::report_stir::markdown_with(
                     records,
-                    of(Prover::A),
+                    of_a,
                     of(Prover::BFri),
                     fri_recheck.as_deref(),
                     Some((&shape, &extended)),
@@ -1643,7 +1871,7 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
                 "{}",
                 pq_bench::report_whir::markdown_with(
                     records,
-                    of(Prover::A),
+                    of_a,
                     of(Prover::BFri),
                     of(Prover::BStir),
                     fri_recheck.as_deref(),
@@ -1658,16 +1886,48 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
         println!("## Next to prover A2\n");
         print!("{}", report_a2::against(a.prover, &own_csv(a), a2));
     }
-    print!("{}", parents(records, &committed(a.prover)));
+    let four = committed(a.prover);
+    let mut sections = Vec::new();
+    if held.iter().any(|s| s.parents().is_some()) {
+        sections.push(parents(records, &four));
+    }
+    if !wanted.is_empty() {
+        let own = own_csv(a);
+        let source = |csv, what, named| Source { csv, what, named };
+        let mut sources = Vec::new();
+        if held.iter().any(|s| wanted.contains(s)) {
+            sources.push(source(&own, "this CSV", false));
+        }
+        if let Some(csv) = &named_siblings {
+            sources.push(source(csv, "`--siblings`", true));
+        }
+        sources.push(source(&four, "the CSV of the four suites", false));
+        sections.push(siblings(records, &sources));
+    }
+    print!("{}", sections.join("\n"));
 }
 
-/// The CSV `<stem>.csv` of `--peers` (in `--out`); one that cannot be read
-/// exits with status 2.
-fn read_peer(a: &Args, stem: &str) -> Csv {
+/// The CSV `<stem>.csv` (in `--out`) that `flag` names; one that cannot be
+/// read exits with status 2.
+fn read_csv(a: &Args, flag: &str, stem: &str) -> Csv {
     Csv::read(&a.out.join(format!("{stem}.csv"))).unwrap_or_else(|e| {
-        eprintln!("error: --peers: {e}");
+        eprintln!("error: {flag}: {e}");
         std::process::exit(2);
     })
+}
+
+/// The CSV of `--peers <prover>=<stem>` ([`read_csv`]), `prover`'s rows only
+/// ([`refuse_other_peer`]).
+fn read_peer(a: &Args, prover: Prover, stem: &str) -> Csv {
+    let csv = read_csv(a, "--peers", stem);
+    refuse_other_peer(&csv, prover);
+    csv
+}
+
+/// [`refuse_other_rows`] for `csv`, that of `--peers <prover>=<stem>`.
+fn refuse_other_peer(csv: &Csv, prover: Prover) {
+    let what = format!("--peers {}: `{}`", prover.name(), csv.file);
+    refuse_other_rows(&what, &csv.records, prover);
 }
 
 /// A2's `--markdown` on a CSV of the mixed suites: its tables next to the
@@ -1685,7 +1945,9 @@ fn markdown_mixed_a2(a: &Args) {
                 prover.name()
             ));
         };
-        Csv::read(&a.out.join(format!("{stem}.csv")))
+        let csv = Csv::read(&a.out.join(format!("{stem}.csv")))?;
+        refuse_other_peer(&csv, prover);
+        Ok(csv)
     });
     let csv = own_csv(a);
     println!("{}", report_a2::markdown(&csv, &peers));

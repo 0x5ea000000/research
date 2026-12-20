@@ -59,7 +59,7 @@ use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::{BulkRng, ProofRng};
 use pq_prover_b::arith::{LogUpLayout, Program};
-use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::field::{BExt, Gl3, Kb5, Kb6};
 use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::stark::{BParams, Hooks, Prepared, ProveError, Restart, configure};
 use pq_prover_b::zk::retry::MAX_ATTEMPTS;
@@ -913,32 +913,37 @@ macro_rules! suite {
 suite!(gl_p2, GlP2, Gl3);
 suite!(gl_rpo, GlRpo, Gl3);
 suite!(kb_p2, KbP2, Kb5);
+suite!(kb_p2_kb6, KbP2, Kb6);
 suite!(kb_rpo, KbRpo, Kb5);
 
 #[test]
-#[ignore = "release: 16 000 proofs; run once per change of the ZK layer"]
+#[ignore = "release: 24 000 proofs; run once per change of the ZK layer"]
 fn revealed_values_are_uniform() {
     uniform::<GlP2, Gl3>();
     uniform::<KbP2, Kb5>();
+    uniform::<KbP2, Kb6>();
 }
 
 #[test]
-#[ignore = "release: 16 000 proofs; run once per change of the ZK layer"]
+#[ignore = "release: 24 000 proofs; run once per change of the ZK layer"]
 fn revealed_pairs_are_uniform() {
     uniform_pairs::<GlP2, Gl3>();
     uniform_pairs::<KbP2, Kb5>();
+    uniform_pairs::<KbP2, Kb6>();
 }
 
 #[test]
-#[ignore = "release: 16 000 STIR proofs; run once per change of the ZK layer or of STIR"]
+#[ignore = "release: 24 000 STIR proofs; run once per change of the ZK layer or of STIR"]
 fn stir_revealed_values_are_uniform() {
     stir_uniform::<GlP2, Gl3>();
     stir_uniform::<KbP2, Kb5>();
+    stir_uniform::<KbP2, Kb6>();
 }
 
 #[test]
-#[ignore = "release: 16 000 WHIR proofs; run once per change of the ZK layer or of WHIR"]
+#[ignore = "release: 24 000 WHIR proofs; run once per change of the ZK layer or of WHIR"]
 fn whir_revealed_values_are_uniform() {
     whir_uniform::<GlP2, Gl3>();
     whir_uniform::<KbP2, Kb5>();
+    whir_uniform::<KbP2, Kb6>();
 }

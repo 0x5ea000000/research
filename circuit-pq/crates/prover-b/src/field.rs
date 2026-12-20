@@ -1,6 +1,6 @@
-//! The challenge fields of prover B: exactly four extensions, GL³, GL⁵, KB⁵
-//! and KB⁸. GL² and KB⁴ are refused (too small for 128 bits), and so is KB⁶
-//! until a change adds it.
+//! The challenge fields of prover B: exactly five extensions, GL³, GL⁵, KB⁵,
+//! KB⁶ and KB⁸. GL² and KB⁴ are refused (too small for 128 bits). KB⁶ is B's
+//! alone: provers A and A2 take the other four only (spec §12.2).
 
 use core::any::TypeId;
 
@@ -12,6 +12,10 @@ use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
 
 use crate::ConfigError;
+
+/// KB⁶: KoalaBear's sextic extension `F_p[X]/(X⁶ + X³ + 1)`, which Plonky3
+/// does not provide (`pq-field`).
+pub use pq_field::Kb6;
 
 /// GL³: Goldilocks' cubic extension by the trinomial of `p3-field`.
 pub type Gl3 = CubicTrinomialExtensionField<Goldilocks>;
@@ -25,32 +29,35 @@ pub type Kb8 = BinomialExtensionField<KoalaBear, 8>;
 /// The seal of [`BExt`]: a supertrait no other crate can name, so no other
 /// crate can implement [`BExt`].
 mod sealed {
-    /// Implemented for the four permitted extensions only.
+    /// Implemented for the five permitted extensions only.
     pub trait Sealed {}
 }
 
 impl sealed::Sealed for Gl3 {}
 impl sealed::Sealed for Gl5 {}
 impl sealed::Sealed for Kb5 {}
+impl sealed::Sealed for Kb6 {}
 impl sealed::Sealed for Kb8 {}
 
 /// A permitted challenge field of B over the base field `F`: implemented
-/// for the four permitted extensions only ([`Gl3`], [`Gl5`] over Goldilocks;
-/// [`Kb5`], [`Kb8`] over KoalaBear), and sealed (`tests/deps.rs` checks the
-/// implementations). [`permitted`] refuses any other extension at
+/// for the five permitted extensions only ([`Gl3`], [`Gl5`] over Goldilocks;
+/// [`Kb5`], [`Kb6`], [`Kb8`] over KoalaBear), and sealed (`tests/deps.rs`
+/// checks the implementations). [`permitted`] refuses any other extension at
 /// configuration time as well.
 pub trait BExt<F: Field>: ExtensionField<F> + TwoAdicField + sealed::Sealed {}
 
 impl BExt<Goldilocks> for Gl3 {}
 impl BExt<Goldilocks> for Gl5 {}
 impl BExt<KoalaBear> for Kb5 {}
+impl BExt<KoalaBear> for Kb6 {}
 impl BExt<KoalaBear> for Kb8 {}
 
 /// The permitted `(base field, degree)` pairs.
-const PERMITTED: [(&str, usize); 4] = [
+const PERMITTED: [(&str, usize); 5] = [
     ("Goldilocks", 3),
     ("Goldilocks", 5),
     ("KoalaBear", 5),
+    ("KoalaBear", 6),
     ("KoalaBear", 8),
 ];
 
@@ -76,25 +83,33 @@ fn permitted_degree(base: &'static str, degree: usize) -> Result<(), ConfigError
     }
 }
 
-/// Checks, at configuration time, that `EF` over `F` is one of the four
-/// permitted extensions: its degree over its base field is permitted, and it
-/// is that extension's exact type (so another polynomial of the same degree
-/// is refused too). GL², KB⁴, KB⁶ and every other degree are refused.
-pub fn permitted<F: Field, EF: ExtensionField<F>>() -> Result<(), ConfigError> {
-    let base = base_name::<F>();
-    let degree = EF::DIMENSION;
-    permitted_degree(base, degree)?;
+/// The exact-type rule: `id` is the type of the permitted extension of
+/// `degree` over `base`, so another polynomial of the same degree over the
+/// same field is refused as well.
+fn permitted_exact(base: &'static str, degree: usize, id: TypeId) -> Result<(), ConfigError> {
     let exact = [
         TypeId::of::<Gl3>(),
         TypeId::of::<Gl5>(),
         TypeId::of::<Kb5>(),
+        TypeId::of::<Kb6>(),
         TypeId::of::<Kb8>(),
     ];
-    if exact.contains(&TypeId::of::<EF>()) {
+    if exact.contains(&id) {
         Ok(())
     } else {
         Err(ConfigError::Extension { base, degree })
     }
+}
+
+/// Checks, at configuration time, that `EF` over `F` is one of the five
+/// permitted extensions: its degree over its base field is permitted, and it
+/// is that extension's exact type (so another polynomial of the same degree
+/// is refused too). GL², KB⁴ and every other degree are refused.
+pub fn permitted<F: Field, EF: ExtensionField<F>>() -> Result<(), ConfigError> {
+    let base = base_name::<F>();
+    let degree = EF::DIMENSION;
+    permitted_degree(base, degree)?;
+    permitted_exact(base, degree, TypeId::of::<EF>())
 }
 
 /// `Σ e_i · coords[i]`, `e_i` the `i`-th basis element of `EF` over `F` in
@@ -140,27 +155,45 @@ mod tests {
                 degree: 4
             })
         );
-        // KB⁶ has no type in Plonky3 at the pinned revision: its refusal,
-        // until a change adds it, is pinned on the degree rule.
-        assert_eq!(
-            permitted_degree("KoalaBear", 6),
-            Err(ConfigError::Extension {
-                base: "KoalaBear",
-                degree: 6
-            })
-        );
         // A base field is not an extension of itself.
         assert!(permitted::<Goldilocks, Goldilocks>().is_err());
         assert!(permitted::<KoalaBear, KoalaBear>().is_err());
         // Degrees permitted over the other field only.
         assert!(permitted_degree("Goldilocks", 8).is_err());
+        assert!(permitted_degree("Goldilocks", 6).is_err());
         assert!(permitted_degree("KoalaBear", 3).is_err());
         assert!(permitted_degree("other", 5).is_err());
-        // The four permitted extensions.
+        // The five permitted extensions.
         assert_eq!(permitted::<Goldilocks, Gl3>(), Ok(()));
         assert_eq!(permitted::<Goldilocks, Gl5>(), Ok(()));
         assert_eq!(permitted::<KoalaBear, Kb5>(), Ok(()));
+        assert_eq!(permitted::<KoalaBear, Kb6>(), Ok(()));
         assert_eq!(permitted::<KoalaBear, Kb8>(), Ok(()));
+    }
+
+    /// A type of its own, standing for a degree-6 extension of KoalaBear by
+    /// another irreducible polynomial than `X⁶ + X³ + 1`.
+    struct OtherSextic;
+
+    /// Degree 6 over KoalaBear is permitted for [`Kb6`] and for no other
+    /// type: another polynomial of the same degree is refused by the
+    /// exact-type rule, which the degree rule alone would let through. The
+    /// rule is checked on its own because no second degree-6 extension of
+    /// KoalaBear exists to pass to [`permitted`] (Plonky3 has none at the
+    /// pinned revision, and `pq-field` has [`Kb6`] alone), so a type of the
+    /// right degree stands for one here.
+    #[test]
+    fn refuses_another_degree_six_type() {
+        assert_eq!(permitted_degree("KoalaBear", 6), Ok(()));
+        assert_eq!(
+            permitted_exact("KoalaBear", 6, TypeId::of::<OtherSextic>()),
+            Err(ConfigError::Extension {
+                base: "KoalaBear",
+                degree: 6
+            })
+        );
+        assert_eq!(permitted_exact("KoalaBear", 6, TypeId::of::<Kb6>()), Ok(()));
+        assert_eq!(permitted::<KoalaBear, Kb6>(), Ok(()));
     }
 
     fn combine<F: Field, EF: BExt<F>>() {
@@ -180,6 +213,7 @@ mod tests {
         combine::<Goldilocks, Gl3>();
         combine::<Goldilocks, Gl5>();
         combine::<KoalaBear, Kb5>();
+        combine::<KoalaBear, Kb6>();
         combine::<KoalaBear, Kb8>();
     }
 

@@ -1,11 +1,11 @@
 //! Prover B's WHIR document tables (`matrix --prover b-whir --markdown`),
 //! from its CSV and those of prover A, of prover B with FRI and of prover B
 //! with STIR, read, never re-run: the committed ones ([`Prover::csv_stem`]),
-//! or, for a CSV of the mixed suites, those `--peers` names; the header names
-//! the files read; and the first-fold table ([`first_fold_table`]), the one
-//! table not read from a CSV: the size model's ranking of every shape of
-//! WHIR's shape and extended cells (`rows_whir::first_fold_cells`), nothing
-//! proven.
+//! or, for a CSV of the mixed suites or of KB⁶ (which prover A does not take),
+//! those `--peers` names; the header names the files read; and the first-fold
+//! table ([`first_fold_table`]), the one table not read from a CSV: the size
+//! model's ranking of every shape of WHIR's shape and extended cells
+//! (`rows_whir::first_fold_cells`), nothing proven.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`) over every section
 //! of a CSV, feasible and measured rows only, as the FRI and STIR documents
@@ -20,7 +20,8 @@ use std::fmt::Write;
 use crate::fast_report::{configuration, smallest, times};
 use crate::report::{ext_label, group};
 use crate::report_b::{
-    any, b_configuration, bytes, in_a_range, md, measured, ratio, section, suites_of, within,
+    any, b_configuration, bytes, in_a_range, md, measured, no_proof, ratio, section, suites_of,
+    within,
 };
 use crate::report_stir::{
     FULL_HEAD, REGIMES, Rechecked, STATEMENTS, committed_csv, full_row, headline_keeps,
@@ -52,7 +53,7 @@ pub fn whir_configuration(r: &Record) -> String {
 /// conjectured regime's derivation, the machine, the budget and the sources
 /// of A's figures and of the `others`', B-FRI's and B-STIR's, each with its
 /// re-measurement ([`sources`]).
-fn header(a: &Csv, others: [(&Csv, &Rechecked); 2]) -> String {
+fn header(a: Option<&Csv>, others: [(&Csv, &Rechecked); 2]) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
@@ -93,20 +94,23 @@ pub fn headline(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) 
                 let rs = smallest(stir, statement, regime, keep);
                 let rf = smallest(fri, statement, regime, keep);
                 let ra = smallest(a, statement, regime, keep);
-                let cell = |r: Option<&Record>, describe: fn(&Record) -> String| -> [String; 3] {
+                let cell = |of: &[Record],
+                            r: Option<&Record>,
+                            describe: fn(&Record) -> String|
+                 -> [String; 3] {
                     match r {
                         Some(r) => [describe(r), format!("**{}**", group(bytes(r))), times(r)],
-                        None => ["none".into(), "—".into(), "—".into()],
+                        None => [no_proof(of), "—".into(), "—".into()],
                     }
                 };
                 let mut row = vec![statement.to_string(), regime.to_string()];
-                let mut w_cell = cell(rw, whir_configuration);
+                let mut w_cell = cell(whir, rw, whir_configuration);
                 if like_for_like && rw.is_some_and(|r| !in_a_range(r)) {
                     w_cell[0] += " (beyond A's range)";
                 }
-                row.extend(cell(ra, configuration));
-                row.extend(cell(rf, b_configuration));
-                row.extend(cell(rs, stir_configuration));
+                row.extend(cell(a, ra, configuration));
+                row.extend(cell(fri, rf, b_configuration));
+                row.extend(cell(stir, rs, stir_configuration));
                 row.extend(w_cell);
                 let v = |r: Option<&Record>| r.map_or(f64::NAN, bytes);
                 for other in [ra, rf, rs] {
@@ -411,19 +415,19 @@ pub fn summary(whir: &[Record], stir: &[Record], fri: &[Record], a: &[Record]) -
 pub fn markdown(whir: &[Record], a: &[Record], fri: &[Record], stir: &[Record]) -> String {
     let [a, fri, stir] = [(Prover::A, a), (Prover::BFri, fri), (Prover::BStir, stir)]
         .map(|(prover, records)| committed_csv(prover, records));
-    markdown_with(whir, &a, &fri, &stir, None, None, None)
+    markdown_with(whir, Some(&a), &fri, &stir, None, None, None)
 }
 
-/// [`markdown`] next to the CSVs `a`, `fri` and `stir` as read, which the
-/// header names, B-FRI's and B-STIR's prove times overridden by
-/// `fri_recheck` and `stir_recheck` where given
+/// [`markdown`] next to the CSVs `a` (`None` on a CSV of KB⁶, which prover A
+/// does not take), `fri` and `stir` as read, which the header names, B-FRI's
+/// and B-STIR's prove times overridden by `fri_recheck` and `stir_recheck` where given
 /// (`report_stir::apply_fri_recheck`), and the header says so; with
 /// `first_fold` (the shape and extended cells of
 /// `rows_whir::first_fold_cells`), the first-fold table
 /// ([`first_fold_table`]) after the WHIR shape sweep.
 pub fn markdown_with(
     whir: &[Record],
-    a: &Csv,
+    a: Option<&Csv>,
     fri: &Csv,
     stir: &Csv,
     fri_recheck: Option<&[Record]>,
@@ -433,7 +437,8 @@ pub fn markdown_with(
     let (fri, fri_rechecked) = rechecked(fri, fri_recheck);
     let (stir, stir_rechecked) = rechecked(stir, stir_recheck);
     let header = header(a, [(&fri, &fri_rechecked), (&stir, &stir_rechecked)]);
-    let [a, fri, stir] = [a, &fri, &stir].map(|csv| &csv.records[..]);
+    let [a, fri, stir] =
+        [a, Some(&fri), Some(&stir)].map(|csv| csv.map_or(&[][..], |csv| &csv.records[..]));
     let mut s = String::new();
     let _ = writeln!(s, "## Basis\n");
     s += &header;

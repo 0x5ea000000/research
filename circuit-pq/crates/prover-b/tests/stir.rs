@@ -46,7 +46,7 @@ use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64, TwoAdicF
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::{BulkRng, ProofRng};
 use pq_prover_b::encode::{DecodeError, Reader, Writer, elem_bytes};
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::stir::{self, Stir, StirCheat, StirParams, StirProof};
 use pq_prover_b::merkle;
@@ -532,6 +532,7 @@ macro_rules! alone {
 alone!(alone_gl_p2, GlP2, Gl3);
 alone!(alone_gl_rpo, GlRpo, Gl5);
 alone!(alone_kb_p2, KbP2, Kb5);
+alone!(alone_kb_p2_kb6, KbP2, Kb6);
 alone!(alone_kb_rpo, KbRpo, Kb8);
 
 #[test]
@@ -785,3 +786,4 @@ macro_rules! decoding {
 
 decoding!(decoding_gl, GlP2, Gl3);
 decoding!(decoding_kb, KbRpo, Kb8);
+decoding!(decoding_kb6, KbRpo, Kb6);

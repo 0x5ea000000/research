@@ -635,7 +635,7 @@ fn a2_flags_follow_the_other_provers() {
             stderr.contains(&format!("wallet pass: {n} rows to measure")),
             "{stderr}"
         );
-        assert!(stderr.contains("a2-wallet-4t.csv"), "{stderr}");
+        assert!(stderr.contains("/a2-wallet-4t-w-"), "{stderr}");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

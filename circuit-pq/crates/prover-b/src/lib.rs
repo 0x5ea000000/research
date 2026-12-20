@@ -7,8 +7,8 @@
 //! - [`arith`]: the arithmetization — the AIR compiled into B's constraint
 //!   program ([`arith::Program`]), B's LogUp ([`arith::logup`]) and the
 //!   quotient's numerator ([`arith::quotient`]).
-//! - [`field`]: the four permitted extensions ([`BExt`]: GL³, GL⁵, KB⁵,
-//!   KB⁸), the configuration-time check [`field::permitted`] and
+//! - [`field`]: the five permitted extensions ([`BExt`]: GL³, GL⁵, KB⁵,
+//!   KB⁶, KB⁸), the configuration-time check [`field::permitted`] and
 //!   [`field::combine_basis`].
 //! - [`mat`]: the matrix type [`Mat`] (Plonky3's row-major matrix).
 //! - [`domain`]: the evaluation domains, multiplicative cosets [`Coset`]

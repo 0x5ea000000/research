@@ -794,6 +794,25 @@ fn salts_cover_the_leaf_count() {
 // ---------------------------------------------------------------------------
 // Fail closed: unknown fields and extensions, configurations without a hash term.
 
+/// KB⁶, prover B's fifth extension: `⌊6·log2 p⌋ = 185` bits, 24 bytes an
+/// element, and the degree-3 subfield the largest proper one (of B's five the
+/// only one of composite degree besides KB⁸, whose largest is 4).
+#[test]
+fn kb6_sizes() {
+    let kb6 = Extension::KB6;
+    assert_eq!((kb6.field, kb6.degree), (BaseField::KoalaBear, 6));
+    assert_eq!(kb6.modulus_bits(), 185);
+    assert!(close(
+        kb6.exact_bits(),
+        6.0 * BaseField::KoalaBear.log2_order()
+    ));
+    assert_eq!(kb6.element_bytes(), 24);
+    assert_eq!(kb6.largest_proper_subfield(), 3);
+    // The odd degrees have the base field alone; KB⁸ has the degree-4 one.
+    assert_eq!(Extension::KB5.largest_proper_subfield(), 1);
+    assert_eq!(Extension::KB8.largest_proper_subfield(), 4);
+}
+
 #[test]
 fn unknown_inputs_are_errors() {
     assert!(matches!(
@@ -801,10 +820,15 @@ fn unknown_inputs_are_errors() {
         Err(Error::UnknownExtension { .. })
     ));
     assert!(matches!(
-        Extension::new(BaseField::KoalaBear, 6),
+        Extension::new(BaseField::KoalaBear, 7),
+        Err(Error::UnknownExtension { .. })
+    ));
+    assert!(matches!(
+        Extension::new(BaseField::Goldilocks, 6),
         Err(Error::UnknownExtension { .. })
     ));
     assert_eq!(Extension::new(BaseField::KoalaBear, 5), Ok(Extension::KB5));
+    assert_eq!(Extension::new(BaseField::KoalaBear, 6), Ok(Extension::KB6));
     assert!(matches!(
         BaseField::from_order(7),
         Err(Error::UnknownField { .. })

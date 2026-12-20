@@ -28,13 +28,16 @@
 //! - `stir_first_fold_enters_fold_term_and_leaves`: `ε_fold`, the input
 //!   leaf arity, `n_D` and the size model's input leaves follow
 //!   `log_first_folding`, not `log_folding`.
+//! - `stir_tunes_kb6_in_every_regime`: the parameter search finds a KB⁶
+//!   configuration, which the prover accepts, on kb-p2 and kb-rpo.
 //! - `stir_tuned_rows_reach_128`, `stir_tuner_takes_the_smallest_s`
 //!   (release): the parameter search on the main matrix.
 //! - `stir_size_model_within_1_5_percent` (release): the size model against
-//!   real PoL proofs, 14 configurations (two with a first fold of 2), 16
-//!   proofs each.
+//!   real PoL proofs on gl-p2 GL³, kb-p2 KB⁵ and kb-p2 KB⁶, 21
+//!   configurations (three with a first fold of 2), 16 proofs each.
 
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
+use p3_koala_bear::KoalaBear;
 use pq_air::AirSuite;
 use pq_circuit::mutations;
 use pq_circuit::statements::pol::pol_circuit;
@@ -42,7 +45,7 @@ use pq_circuit::statements::transfer::transfer_circuit;
 use pq_circuit::{Circuit, CircuitBuilder};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::StatementId;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::stark::{BParams, PowSites};
@@ -1287,16 +1290,18 @@ fn main_cells() -> Vec<Cell> {
     tune_cells::<KbP2, Kb8>(&mut cells);
     tune_cells::<KbRpo, Kb5>(&mut cells);
     tune_cells::<KbRpo, Kb8>(&mut cells);
+    tune_cells::<KbP2, Kb6>(&mut cells);
+    tune_cells::<KbRpo, Kb6>(&mut cells);
     cells
 }
 
 /// Every main-matrix cell is feasible, with every term at the required
 /// algebraic level and 128 composed bits, or refused with a reason.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: tunes 240 cells")]
+#[cfg_attr(debug_assertions, ignore = "release only: tunes 300 cells")]
 fn stir_tuned_rows_reach_128() {
     let cells = main_cells();
-    assert_eq!(cells.len(), 240);
+    assert_eq!(cells.len(), 300);
     let mut feasible = 0;
     for c in &cells {
         let at = format!("{} {:?} lb{}", c.name, c.regime, c.log_blowup);
@@ -1353,14 +1358,53 @@ fn stir_tuned_rows_reach_128() {
             }
         }
     }
-    assert!(feasible >= 120, "{feasible} feasible cells");
+    assert!(feasible >= 150, "{feasible} feasible cells");
+}
+
+/// KB⁶ has a configuration with STIR in every regime on both KoalaBear
+/// suites, at blowup 16 (PoL): it composes to 128 bits and the prover
+/// accepts it.
+#[test]
+fn stir_tunes_kb6_in_every_regime() {
+    fn check<S>()
+    where
+        S: AirSuite<F = KoalaBear>,
+    {
+        let hash = HashConfig::of_suite::<S>();
+        let zk = ZkShape {
+            salt_elems: salt::<S>(),
+        };
+        let inst = instance::<S, Kb6>(StatementId::POL, pol_circuit::<S>());
+        for regime in Regime::ALL {
+            let at = format!("{} {regime:?}", S::NAME);
+            let target = main_target(regime, 4);
+            let (params, stir, report) =
+                match prover_b_stir::tune_stir(&inst, &target, Extension::KB6, &hash, &zk)
+                    .expect("tune")
+                {
+                    BTunedStir::Feasible {
+                        params,
+                        stir,
+                        report,
+                    } => (params, stir, report),
+                    BTunedStir::Infeasible { reason } => panic!("{at}: infeasible: {reason}"),
+                };
+            assert_eq!(report.regime, regime, "{at}");
+            assert!(report.passes_128 && report.zk.passes_128, "{at}");
+            let (verdict, _) =
+                prover_verdict::<S, Kb6>(StatementId::POL, pol_circuit::<S>(), &params, &stir);
+            assert_eq!(verdict, Verdict::Accepted, "{at}");
+        }
+    }
+    check::<KbP2>();
+    check::<KbRpo>();
 }
 
 /// The search takes the smallest `s`: 0 in proven-UDR and the conjectured
 /// regime (list size 1), at least 1 in proven-JB, where one sample fewer
 /// leaves an out-of-domain term below the target.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: tunes 240 cells")]
+#[cfg_attr(debug_assertions, ignore = "release only: tunes 75 cells")]
 fn stir_tuner_takes_the_smallest_s() {
     fn check<S: AirSuite, EF: BExt<S::F>>()
     where
@@ -1429,6 +1473,7 @@ fn stir_tuner_takes_the_smallest_s() {
     check::<GlRpo, Gl5>();
     check::<KbP2, Kb5>();
     check::<KbRpo, Kb8>();
+    check::<KbRpo, Kb6>();
 }
 
 // ---------------------------------------------------------------------------
@@ -1461,16 +1506,16 @@ where
 }
 
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 224 times")]
+#[cfg_attr(debug_assertions, ignore = "release only: proves PoL 336 times")]
 fn stir_size_model_within_1_5_percent() {
     println!(
         "{:<8} {:>3} {:>3} {:>4} {:>3} {:>16} {:>10} {:>10} {:>8} {:>8} {:>7}",
         "suite", "k_0", "k", "cap", "s", "t", "model", "mean", "min", "max", "err %"
     );
     // (field, log_first_folding, log_folding, cap, s): every fold equal,
-    // then two first folds of 2.
+    // then three first folds of 2.
     let mut configs = Vec::new();
-    for field in [0, 1] {
+    for field in [0, 1, 2] {
         for log_folding in [2, 3, 4] {
             for (cap, s) in [(0, 0), (2, 2)] {
                 configs.push((field, log_folding, log_folding, cap, s));
@@ -1479,6 +1524,7 @@ fn stir_size_model_within_1_5_percent() {
     }
     configs.push((0, 1, 4, 0, 0));
     configs.push((1, 1, 4, 2, 2));
+    configs.push((2, 1, 4, 2, 2));
     let mut worst = 0f64;
     for (field, first, log_folding, cap, s) in configs {
         let ld = 14;
@@ -1498,7 +1544,11 @@ fn stir_size_model_within_1_5_percent() {
             ("gl-p2", measure::<GlP2, Gl3>(&b, &p))
         } else {
             b.salt_elems = salt::<KbP2>();
-            ("kb-p2", measure::<KbP2, Kb5>(&b, &p))
+            if field == 1 {
+                ("kb-p2 k5", measure::<KbP2, Kb5>(&b, &p))
+            } else {
+                ("kb-p2 k6", measure::<KbP2, Kb6>(&b, &p))
+            }
         };
         let err = 100.0 * (model - mean) / mean;
         let t: Vec<usize> = core::iter::once(b.num_queries)

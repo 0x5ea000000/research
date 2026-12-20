@@ -31,9 +31,10 @@
 //!   and its document's tables, next to A's and B-FRI's.
 //! - [`rows_whir`], [`report_whir`]: WHIR's own sweeps and calibration rows,
 //!   and its document's tables, next to A's, B-FRI's and B-STIR's.
-//! - [`report_mixed`]: the tables of a CSV of the mixed suites: the
-//!   comparators restricted to its suites, and each mixed suite next to its
-//!   two parents on the same prover.
+//! - [`report_mixed`]: the tables of a CSV of the mixed suites or of KB⁶: the
+//!   comparators restricted to its suites and extensions, each mixed suite
+//!   next to its two parents, and each suite over KB⁶ next to itself over KB⁵
+//!   and KB⁸, on the same prover.
 //! - [`table`]: the resumable CSV.
 //! - [`repin`]: a CSV re-pinned on the current calculator (`--repin`).
 //! - [`report`]: the document's Markdown tables, from the CSV.
@@ -46,7 +47,8 @@
 //!
 //! Only the suites' own proof hash (Poseidon2 or RPO, spec §1.5) appears; the
 //! extensions are GL³, GL⁵, KB⁵ and KB⁸ (never GL², KB⁴: security review
-//! §4.7).
+//! §4.7), and, for prover B alone and on request (`--suites kb6`), KB⁶ (spec
+//! §12.2).
 
 pub mod cpus;
 pub mod fast_report;

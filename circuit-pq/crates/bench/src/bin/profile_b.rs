@@ -881,6 +881,10 @@ fn main() {
             "--rng" => bulk = BulkRng::from_name(&val()).expect("--rng"),
             "--pin" => pin = Some(parse_cpus(&val()).expect("--pin")),
             "--suites" => match SuiteExt::select(&val()) {
+                Ok(s) if s.iter().any(|s| SuiteExt::SEXTIC.contains(s)) => {
+                    eprintln!("error: --suites: KB⁶ is not profiled (KB⁵ and GL³ are)");
+                    std::process::exit(2);
+                }
                 Ok(s) => suites = Some(s),
                 Err(e) => {
                     eprintln!("error: {e}");

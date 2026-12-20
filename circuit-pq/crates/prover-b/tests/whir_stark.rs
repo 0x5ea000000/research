@@ -3,8 +3,9 @@
 //!
 //! - `whir_proves_every_statement`: ZKTransfer, PoL and PoQ in its three
 //!   roles, the six suites, the main shape's folds (first fold 2, later
-//!   folds 16, final length 64), both extensions of each field in release
-//!   builds (PoL on the first extension in debug builds);
+//!   folds 16, final length 64), every extension of each field (in
+//!   debug builds PoL, on the six suites' first extension and on kb-p2
+//!   KB⁶), each proof of the size model's length (`common::size`);
 //! - `whir_rejects_a_wrong_public_input`: a changed message, output or key
 //!   part is rejected;
 //! - `whir_proof_decodes_only_under_its_configuration`: the proof under
@@ -21,21 +22,27 @@
 //! - `whir_malformed_proofs_rejected`: truncation, a trailing byte, a
 //!   flipped bit anywhere: `Err`, never a panic;
 //! - `whir_proves_with_more_constraints_than_coefficients`: PoL on gl-rpo
-//!   GL³ and kb-rpo KB⁵ at the configuration the calculator tunes for the
-//!   benchmark's proven-UDR row at blowup 2 (main shape), taken from
-//!   `pq_security`'s tuner, whose round 2 carries `t_1 + s` constraints
-//!   (274 and 272 at the time of writing) on `2^{m_2} = 128` coefficients,
-//!   `t_1` drawn from 256 leaves: it proves and verifies, and a changed
+//!   GL³, kb-rpo KB⁵ and kb-rpo KB⁶ at the configuration the calculator
+//!   tunes for the benchmark's proven-UDR row at blowup 2 (main shape),
+//!   taken from `pq_security`'s tuner, whose round 2 carries `t_1 + s`
+//!   constraints (274 on gl-rpo and 272 on kb-rpo at the time of writing)
+//!   on `2^{m_2} = 128` coefficients, `t_1` drawn from 256 leaves: it proves and verifies, and a changed
 //!   public value is rejected (the grinding lowered in debug builds).
 
 mod common;
 
-use common::{Instance, entropy, fnv1a64, hash, instances, log_degree_of, params, whir_fit};
+use common::size::assert_size_is_the_models;
+use common::{
+    Instance, entropy, fnv1a64, hash, instances, log_degree_of, params, stir_fit_first, whir_fit,
+};
 use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::mutations;
+use pq_circuit::statements::encoding::{
+    pol_public_values, poq_public_values, transfer_public_values,
+};
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::whir::{Whir, WhirParams};
 use pq_prover_b::merkle::MultiOpening;
 use pq_prover_b::stark::{BParams, Prepared, VerifyError};
@@ -112,6 +119,13 @@ where
         let (proof, outputs) = t.prove(&public, &witness).expect("ZKTransfer proof");
         t.verify(&public, &outputs, &proof)
             .expect("ZKTransfer verifies");
+        assert_size_is_the_models(
+            &format!("{} k={} transfer", S::NAME, EF::DIMENSION),
+            t.prepared(),
+            &transfer_public_values::<S>(&public, &outputs).expect("encodable"),
+            &[&public.msg],
+            &proof,
+        );
         println!(
             "{} k={} whir transfer: {} bytes",
             S::NAME,
@@ -131,6 +145,13 @@ where
     let (_, public, witness) = mutations::pol::instance::<S>(1);
     let (proof, outputs) = pol.prove(&public, &witness).expect("PoL proof");
     pol.verify(&public, &outputs, &proof).expect("PoL verifies");
+    assert_size_is_the_models(
+        &format!("{} k={} pol", S::NAME, EF::DIMENSION),
+        pol.prepared(),
+        &pol_public_values::<S>(&public, &outputs).expect("encodable"),
+        &[&public.msg],
+        &proof,
+    );
     println!(
         "{} k={} whir pol: {} bytes",
         S::NAME,
@@ -152,6 +173,13 @@ where
             let (proof, nullifier) = poq.prove(&public, &witness).expect("PoQ proof");
             poq.verify(&public, &nullifier, &proof)
                 .expect("PoQ verifies");
+            assert_size_is_the_models(
+                &format!("{} k={} poq-{name}", S::NAME, EF::DIMENSION),
+                poq.prepared(),
+                &poq_public_values::<S>(&public, &nullifier).expect("encodable"),
+                &[&public.k_part_one, &public.k_part_two],
+                &proof,
+            );
             println!(
                 "{} k={} whir poq-{name}: {} bytes",
                 S::NAME,
@@ -162,19 +190,6 @@ where
             changed.k_part_two[0] ^= 1;
             assert!(poq.verify(&changed, &nullifier, &proof).is_err());
         }
-    }
-}
-
-/// Both extensions of the field, every statement (release); PoL on the
-/// first extension (debug).
-fn statements<S: AirSuite, EF1: BExt<S::F>, EF2: BExt<S::F>>()
-where
-    S::F: TwoAdicField + Ord,
-{
-    let release = !cfg!(debug_assertions);
-    prove_all::<S, EF1>(release);
-    if release {
-        prove_all::<S, EF2>(true);
     }
 }
 
@@ -234,26 +249,21 @@ where
     q.log_final_len -= 1;
     others.push(q);
     for q in others {
-        let Ok(other) =
-            Prepared::<S, EF, Whir>::new(inst.id, (inst.circuit)(), b.clone(), q.clone())
-        else {
-            continue;
-        };
+        let other = prepare::<S, EF>(&inst, b.clone(), q.clone());
         assert!(
             other.verify(&inst.publics, &[], &proof).is_err(),
             "{}: accepted under {q:?}",
             S::NAME
         );
     }
-    let stir = Prepared::<S, EF, Stir>::new(
-        inst.id,
-        (inst.circuit)(),
-        b.clone(),
-        common::stir(2, 3, 1, vec![8; p.round_queries.len() - 1]),
-    );
-    if let Ok(stir) = stir {
-        assert!(stir.verify(&inst.publics, &[], &proof).is_err(), "STIR");
-    }
+    // STIR with WHIR's folds, samples and shared parameters.
+    let mut stir_b = b.clone();
+    let log_degree = log_degree_of(&(inst.circuit)());
+    let stir_p = stir_fit_first(&mut stir_b, log_degree, 1, 2, 3, 1, 8);
+    assert_eq!(stir_b, b);
+    let stir = Prepared::<S, EF, Stir>::new(inst.id, (inst.circuit)(), stir_b, stir_p)
+        .expect("STIR configuration");
+    assert!(stir.verify(&inst.publics, &[], &proof).is_err(), "STIR");
     let fri = Prepared::<S, EF, Fri>::new(inst.id, (inst.circuit)(), b, common::fri(2, 3, true))
         .expect("FRI configuration");
     assert!(fri.verify(&inst.publics, &[], &proof).is_err(), "FRI");
@@ -538,16 +548,23 @@ where
 fn whir_proves_with_more_constraints_than_coefficients() {
     more_constraints_than_coefficients::<GlRpo, Gl3>();
     more_constraints_than_coefficients::<KbRpo, Kb5>();
+    more_constraints_than_coefficients::<KbRpo, Kb6>();
 }
 
+/// The tests of a suite on an extension `$ef`. Every statement is proven on
+/// `$ef` and on each `$ef2` (release); PoL on `$ef` (debug).
 macro_rules! suite {
-    ($m:ident, $s:ty, $ef:ty, $ef2:ty, $pin:expr) => {
+    ($m:ident, $s:ty, $ef:ty, [$($ef2:ty),*], $pin:expr) => {
         mod $m {
             use super::*;
 
             #[test]
             fn whir_proves_every_statement() {
-                statements::<$s, $ef, $ef2>();
+                let release = !cfg!(debug_assertions);
+                prove_all::<$s, $ef>(release);
+                if release {
+                    $(prove_all::<$s, $ef2>(true);)*
+                }
             }
 
             #[test]
@@ -593,9 +610,10 @@ macro_rules! suite {
     };
 }
 
-suite!(gl_p2, GlP2, Gl3, Gl5, 0xe863_d497_e30e_1b3b);
-suite!(gl_rpo, GlRpo, Gl3, Gl5, 0x5df7_a02b_31cb_a4d7);
-suite!(kb_p2, KbP2, Kb5, Kb8, 0xa930_d8d9_5cb1_423d);
-suite!(kb_rpo, KbRpo, Kb5, Kb8, 0x7d2d_337d_2aaf_9d5d);
-suite!(gl_rpo_p2, GlRpoP2, Gl3, Gl5, 0xa4c5_30c2_8cad_8426);
-suite!(kb_rpo_p2, KbRpoP2, Kb5, Kb8, 0x52dd_4a85_3841_5f29);
+suite!(gl_p2, GlP2, Gl3, [Gl5], 0xe863_d497_e30e_1b3b);
+suite!(gl_rpo, GlRpo, Gl3, [Gl5], 0x5df7_a02b_31cb_a4d7);
+suite!(kb_p2, KbP2, Kb5, [Kb8], 0xa930_d8d9_5cb1_423d);
+suite!(kb_p2_kb6, KbP2, Kb6, [], 0x4540_28ac_f153_6927);
+suite!(kb_rpo, KbRpo, Kb5, [Kb8, Kb6], 0x7d2d_337d_2aaf_9d5d);
+suite!(gl_rpo_p2, GlRpoP2, Gl3, [Gl5], 0xa4c5_30c2_8cad_8426);
+suite!(kb_rpo_p2, KbRpoP2, Kb5, [Kb8, Kb6], 0x52dd_4a85_3841_5f29);

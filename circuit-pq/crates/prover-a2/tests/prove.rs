@@ -26,9 +26,10 @@ use pq_prover_a2::prove::{ProveError, Restart};
 use pq_prover_a2::testing::{BadZeta, Faults};
 use pq_prover_a2::transcript;
 use pq_prover_a2::{A2Config, A2Params, GlA2Config, KbA2Config, Refusal};
+use pq_prover_b::field::Kb6;
 use pq_prover_b::zk::{masks, randomizer};
-use pq_security::BaseField;
 use pq_security::prover_a2::{self, A2Shape};
+use pq_security::{BaseField, Extension};
 use rand::SeedableRng;
 
 // ---------------------------------------------------------------------------
@@ -407,6 +408,10 @@ macro_rules! suite_tests {
                     },
                     |r| matches!(r, Refusal::Extension { .. }),
                 );
+                // KB⁶ is prover B's alone, on a KoalaBear suite too.
+                case(&|c| c.ext = Extension::KB6, |r| {
+                    matches!(r, Refusal::Extension { .. })
+                });
                 case(&|c| c.log_blowup = 0, |r| *r == Refusal::Blowup);
                 case(&|c| c.num_queries = 0, |r| *r == Refusal::NoQueries);
                 case(&|c| c.grinding.query = 58, |r| {
@@ -507,6 +512,26 @@ suite_tests!(
     Kb8,
     0x4dce_8170_9e02_5999
 );
+
+/// A2 refuses KB⁶ as its challenge field: the type satisfies prover B's
+/// `BExt`, which bounds `A2Config`, so the refusal is the calculator's
+/// (`prover_a2::dims_for`), with the message naming A2's four extensions.
+#[test]
+fn kb6_refused_as_a2s_challenge_field() {
+    type S = KbRpo;
+    let inst = gate::<S>(3);
+    let mut p = params::<S, Kb5>();
+    p.ext = Extension::KB6;
+    let refusal = A2Config::<S, Kb6, 24, 9, 5>::new(inst.id, (inst.circuit)(), p)
+        .err()
+        .expect("KB⁶ is refused");
+    assert!(matches!(refusal, Refusal::Extension { .. }), "{refusal:?}");
+    assert_eq!(
+        refusal.to_string(),
+        "A2 takes GL³, GL⁵, KB⁵ and KB⁸ over the suite's field (KoalaBear), not KoalaBear of \
+         degree 6"
+    );
+}
 
 // ---------------------------------------------------------------------------
 // The restart predicates.

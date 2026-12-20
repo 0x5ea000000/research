@@ -232,6 +232,15 @@ fn a2_refuses_salt_rule_and_budget() {
         prover_a2::dims_for(&shape, &params(Extension::GL3, 2, 1)),
         Err(Refusal::Extension { .. })
     ));
+    // KB⁶ is prover B's alone, although it is the suite's own field: A2
+    // takes GL³, GL⁵, KB⁵ and KB⁸, and says so.
+    let kb6 = prover_a2::dims_for(&shape, &params(Extension::KB6, 2, 1));
+    assert!(matches!(kb6, Err(Refusal::Extension { .. })), "{kb6:?}");
+    assert_eq!(
+        kb6.unwrap_err().to_string(),
+        "A2 takes GL³, GL⁵, KB⁵ and KB⁸ over the suite's field (KoalaBear), not KoalaBear of \
+         degree 6"
+    );
 
     // `evaluate` refuses exactly what `dims_for` refuses.
     assert!(prover_a2::evaluate(&shape, &over).is_err());

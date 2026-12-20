@@ -2,9 +2,9 @@
 //! and WHIR (spec §12.9; §12.4 for all): every mutant of an honest proof is
 //! rejected, and the verifier never panics.
 //!
-//! For ZKTransfer, PoL and PoQ on each suite (PoQ in its core role only:
-//! its three roles are one circuit, so one role covers its proof's
-//! layout), an honest proof is cut into its fields in the order of the
+//! For ZKTransfer, PoL and PoQ on each suite, kb-rpo also over KB⁶ (PoQ in
+//! its core role only: its three roles are one circuit, so one role covers
+//! its proof's layout), an honest proof is cut into its fields in the order of the
 //! encoding (the caps, the proof-of-work witnesses, the values at `ζ` and
 //! `ζ·g`; the IOPP's: FRI's caps, witnesses, final polynomial and layer
 //! openings, or STIR's first witness, round caps, out-of-domain replies,
@@ -44,7 +44,7 @@ use p3_field::{PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover_b::encode::{Writer, elem_bytes};
-use pq_prover_b::field::{BExt, Gl3, Kb5};
+use pq_prover_b::field::{BExt, Gl3, Kb5, Kb6};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::{FriParams, FriProof};
 use pq_prover_b::iopp::stir::{Stir, StirParams, StirProof};
@@ -734,3 +734,4 @@ suite!(gl_p2, GlP2, Gl3);
 suite!(gl_rpo, GlRpo, Gl3);
 suite!(kb_p2, KbP2, Kb5);
 suite!(kb_rpo, KbRpo, Kb5);
+suite!(kb_rpo_kb6, KbRpo, Kb6);

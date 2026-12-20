@@ -19,7 +19,7 @@ use pq_primitives::{
     bytes_to_elems,
 };
 use pq_prover::{Binding, ByteInputsError, ConfigParams, StatementId, ZkParams};
-use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::{BConfig, Batching, Candidate, Transcript, binding};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -100,6 +100,9 @@ fn matches_reference_duplex() {
         duplex_matches::<KbRpo, Kb8>(seed);
         duplex_matches::<GlRpoP2, Gl3>(seed);
         duplex_matches::<KbRpoP2, Kb5>(seed);
+        duplex_matches::<KbP2, Kb6>(seed);
+        duplex_matches::<KbRpo, Kb6>(seed);
+        duplex_matches::<KbRpoP2, Kb6>(seed);
     }
 }
 
@@ -444,7 +447,7 @@ fn b_and_a_bindings_differ() {
         b_and_a_differ::<GlP2>(k, 3);
         b_and_a_differ::<GlRpo>(k, 3);
     }
-    for k in [5, 8] {
+    for k in [5, 6, 8] {
         b_and_a_differ::<KbP2>(k, 5);
         b_and_a_differ::<KbRpo>(k, 5);
     }

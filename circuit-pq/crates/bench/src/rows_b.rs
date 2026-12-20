@@ -31,9 +31,10 @@
 //! - **FRI shape**: arity × final length × cap × input coset leaves ×
 //!   batching at the blowup of each cell's smallest main row, ranked by
 //!   expected bytes, the top [`TOP`](crate::rows::TOP) measured;
-//! - **extended**: blowups up to 128 × final lengths up to 128 × every arity
-//!   × cap × coset leaves, widened beyond while the smallest shape sits at
-//!   the edge ([`EXTENDED_LOG_BLOWUP_LIMIT`], [`EXTENDED_LOG_FINAL_LIMIT`]);
+//! - **extended**: on the suites of [`extended_suites`], blowups up to 128 ×
+//!   final lengths up to 128 × every arity × cap × coset leaves, widened
+//!   beyond while the smallest shape sits at the edge
+//!   ([`EXTENDED_LOG_BLOWUP_LIMIT`], [`EXTENDED_LOG_FINAL_LIMIT`]);
 //!   the top [`TOP`](crate::rows::TOP) of each cell are measured, and its [`frontier`]
 //!   within prover A's search range (the model's smallest shape at each
 //!   blowup up to 128, final length at most 128).
@@ -47,7 +48,7 @@ use pq_circuit::statements::poq::poq_circuit;
 use pq_circuit::statements::transfer::transfer_circuit;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::ZkParams;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fri::{FriParams, fold_schedule};
 use pq_prover_b::iopp::stir::{self, StirParams};
 use pq_prover_b::iopp::whir::{self, WhirParams};
@@ -142,6 +143,9 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
         SuiteExt::GlRpoP2Gl5 => shape_instance::<GlRpoP2, Gl5>(statement),
         SuiteExt::KbRpoP2Kb5 => shape_instance::<KbRpoP2, Kb5>(statement),
         SuiteExt::KbRpoP2Kb8 => shape_instance::<KbRpoP2, Kb8>(statement),
+        SuiteExt::KbP2Kb6 => shape_instance::<KbP2, Kb6>(statement),
+        SuiteExt::KbRpoKb6 => shape_instance::<KbRpo, Kb6>(statement),
+        SuiteExt::KbRpoP2Kb6 => shape_instance::<KbRpoP2, Kb6>(statement),
     }
 }
 
@@ -150,10 +154,11 @@ pub fn instance_of(suite_ext: SuiteExt, statement: Statement) -> Instance {
 pub struct BInstances(BTreeMap<(SuiteExt, CircuitKind), Instance>);
 
 impl BInstances {
-    /// Reads every shape once.
+    /// Reads every shape once, those of the statement suites
+    /// (`SuiteExt::statement`).
     pub fn build() -> Self {
         let mut map = BTreeMap::new();
-        for suite_ext in SuiteExt::ALL {
+        for suite_ext in SuiteExt::known().filter(|s| s.statement() == *s) {
             for statement in [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore] {
                 map.insert(
                     (suite_ext, statement.circuit()),
@@ -1032,7 +1037,7 @@ pub fn shape_cells_of<R: MatrixRow>(
 ) -> Vec<BFriCell<R>> {
     let mut cells = Vec::new();
     for statement in [Statement::ZkTransfer, Statement::Pol] {
-        for suite_ext in SuiteExt::every() {
+        for suite_ext in SuiteExt::known() {
             for regime in Regime::ALL {
                 let Some(best) = smallest_by(main, |s| {
                     s.statement == statement && s.suite_ext == suite_ext && s.regime == Some(regime)
@@ -1078,12 +1083,16 @@ pub fn fri_cells(instances: &BInstances, main: &[BRow]) -> Vec<BFriCell> {
 }
 
 /// Where every prover's extended sweep runs, in words: the rule of
-/// [`extended_suites`] and of prover A's `rows::extended_suites`.
+/// prover A's `rows::extended_suites` and, over the extensions every prover
+/// takes, of [`extended_suites`].
 pub const EXTENDED_SWEEP_SUITES: &str = "per statement and regime on the suite and extension with the fewest expected bytes and the best Goldilocks one";
 
 /// The suites and extensions of the extended sweep for `statement` in
-/// `regime`: the one with the fewest expected bytes over `rows`, and the
-/// best Goldilocks one if that is not already it.
+/// `regime`: the one with the fewest expected bytes over `rows`, the best
+/// Goldilocks one if that is not already it, and then every suite over KB⁶
+/// ([`SuiteExt::SEXTIC`]) with a feasible row in `rows`, so that each of them
+/// is measured beyond the matrix's edge. Rows over KB⁶ are in no run but one
+/// of `--suites kb6`: every other run sweeps the first two alone.
 pub fn extended_suites<R: MatrixRow>(
     rows: &[&R],
     statement: Statement,
@@ -1106,6 +1115,16 @@ pub fn extended_suites<R: MatrixRow>(
         && !out.contains(&gl)
     {
         out.push(gl);
+    }
+    for kb6 in SuiteExt::SEXTIC {
+        let feasible = rows.iter().any(|r| {
+            let s = r.spec();
+            *r.status() == Status::Feasible
+                && (s.statement, s.regime, s.suite_ext) == (statement, Some(regime), kb6)
+        });
+        if feasible && !out.contains(&kb6) {
+            out.push(kb6);
+        }
     }
     out
 }

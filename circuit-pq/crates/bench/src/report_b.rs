@@ -17,10 +17,11 @@ const REGIMES: [&str; 3] = ["proven-UDR", "proven-JB", "conjectured"];
 const STATEMENTS: [&str; 2] = ["ZKTransfer", "PoL"];
 
 /// The suites and extensions (names in the CSV) that `records` hold, in
-/// table order (`SuiteExt::every`): a document's per-cell rows. A CSV of
-/// the four suites gives their eight; one of the mixed suites, theirs.
+/// table order (`SuiteExt::known`): a document's per-cell rows. A CSV of
+/// the four suites gives their eight; one of the mixed suites or of KB⁶,
+/// theirs.
 pub fn suites_of(records: &[Record]) -> Vec<(&'static str, &'static str)> {
-    crate::spec::SuiteExt::every()
+    crate::spec::SuiteExt::known()
         .map(|s| (s.suite(), s.ext_name()))
         .filter(|(suite, ext)| {
             records
@@ -76,6 +77,13 @@ pub fn b_configuration(r: &Record) -> String {
     s
 }
 
+/// A headline's configuration cell for a prover without a proof in the cell:
+/// "none" found among its `records`, "—" when it has no record at all (on a
+/// CSV of KB⁶, prover A).
+pub(crate) fn no_proof(records: &[Record]) -> String {
+    if records.is_empty() { "—" } else { "none" }.into()
+}
+
 /// A compact configuration: `ρ`, arity, final, cap, queries.
 fn short(r: &Record) -> String {
     format!(
@@ -125,7 +133,8 @@ type Keep = (&'static str, fn(&Record) -> bool, &'static str, bool);
 /// The headline: per statement and regime, B's smallest proof within A's
 /// search range (like for like: A's search never left it), within the
 /// wallet budget (with the like-for-like ratio next to it), and overall
-/// (B's extended sweep widened to 1024), next to A's same cells.
+/// (B's extended sweep widened to 1024), next to A's same cells (dashes
+/// without any record of A's, as on a CSV of KB⁶).
 pub fn headline(b: &[Record], a: &[Record]) -> String {
     let mut out = String::new();
     let keeps: [Keep; 3] = [
@@ -170,7 +179,7 @@ pub fn headline(b: &[Record], a: &[Record]) -> String {
                             format!("**{}**", group(bytes(r))),
                             times(r),
                         ],
-                        None => ["none".into(), "—".into(), "—".into()],
+                        None => [no_proof(if b_side { b } else { a }), "—".into(), "—".into()],
                     }
                 };
                 let mut row = vec![statement.to_string(), regime.to_string()];

@@ -1,5 +1,6 @@
 //! Prover B's arithmetization (`arith`) against `pq-circuit`, on the four
-//! suites (GL³ for the Goldilocks suites, KB⁵ for the KoalaBear ones).
+//! suites (GL³ for the Goldilocks suites, KB⁵ for the KoalaBear ones, and
+//! `packed_eval_equals_scalar` over KB⁶ too).
 //!
 //! - `compiler_matches_pq_circuit_on_honest_traces`: on an honest trace of
 //!   every statement every constraint of B's program is zero on every row,
@@ -44,7 +45,7 @@ use pq_circuit::{Circuit, Trace};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, path_root};
 use pq_prover_b::arith::quotient::{self, Alphas, Ldes};
 use pq_prover_b::arith::{LogUpLayout, Program, RowView, logup};
-use pq_prover_b::field::{Gl3, Kb5};
+use pq_prover_b::field::{Gl3, Kb5, Kb6};
 use pq_prover_b::{Coset, Mat, ntt};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -795,3 +796,8 @@ suite_tests!(gl_p2, GlP2, Gl3);
 suite_tests!(kb_p2, KbP2, Kb5);
 suite_tests!(gl_rpo, GlRpo, Gl3);
 suite_tests!(kb_rpo, KbRpo, Kb5);
+
+#[test]
+fn packed_eval_equals_scalar_on_kb6() {
+    packed_eval_equals_scalar::<KbP2, Kb6>();
+}

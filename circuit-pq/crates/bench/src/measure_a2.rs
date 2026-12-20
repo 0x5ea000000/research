@@ -235,6 +235,9 @@ pub fn measure(row: &A2Row, reps: usize, bulk: BulkRng) -> Result<Measured, Stri
         SuiteExt::GlRpoP2Gl5 => gl_rpo_p2_gl5,
         SuiteExt::KbRpoP2Kb5 => kb_rpo_p2_kb5,
         SuiteExt::KbRpoP2Kb8 => kb_rpo_p2_kb8,
+        SuiteExt::KbP2Kb6 | SuiteExt::KbRpoKb6 | SuiteExt::KbRpoP2Kb6 => {
+            return Err("prover A2 does not take KB⁶".into());
+        }
     };
     typed(row.spec.statement, params, reps, bulk)
 }

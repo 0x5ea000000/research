@@ -204,7 +204,8 @@ pub enum Refusal {
         value: u64,
     },
     /// An extension other than GL³, GL⁵ on Goldilocks, KB⁵, KB⁸ on
-    /// KoalaBear (or over another field than the suite's).
+    /// KoalaBear (or over another field than the suite's). KB⁶ is prover B's
+    /// alone (spec §12.2), so A2 refuses it on a KoalaBear suite too.
     Extension {
         /// The extension asked for.
         ext: Extension,

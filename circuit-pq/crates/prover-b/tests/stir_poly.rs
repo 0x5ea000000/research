@@ -25,7 +25,7 @@ use p3_field::{
 };
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
-use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb8};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::fold::fold_coset;
 use pq_prover_b::iopp::stir::poly::{Ans, deg_cor, eval_ext, poly_fold, quotient, virtual_value};
 use pq_prover_b::iopp::stir::{self, ood};
@@ -40,6 +40,7 @@ macro_rules! every_field {
         $test::<Goldilocks, Gl5>(2);
         $test::<KoalaBear, Kb5>(3);
         $test::<KoalaBear, Kb8>(4);
+        $test::<KoalaBear, Kb6>(5);
     };
 }
 

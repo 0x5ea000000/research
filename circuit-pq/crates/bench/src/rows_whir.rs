@@ -21,7 +21,8 @@
 //! - **extended** ([`whir_extended_cells`]): blowups up to 128 × final
 //!   lengths up to 128 × every first and later fold × cap, widened up to
 //!   1024 while the smallest shape sits at the edge, on the smallest suite
-//!   and the best Goldilocks one per statement and regime, the top
+//!   and the best Goldilocks one per statement and regime (over KB⁶, on
+//!   every suite: [`crate::rows_b::extended_suites`]), the top
 //!   [`TOP`](crate::rows::TOP) of each cell measured, and its frontier
 //!   ([`crate::rows_b::frontier`]);
 //! - **model check** ([`model_check_rows`]): shapes the top ranks never

@@ -1,0 +1,18 @@
+[package]
+name = "pq-field"
+description = "KB⁶, the degree-6 extension of KoalaBear, scalar and packed, implementing Plonky3's field traits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+p3-field.workspace = true
+p3-koala-bear.workspace = true
+rand.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+p3-field-testing.workspace = true
+serde_json.workspace = true

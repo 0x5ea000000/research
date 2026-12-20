@@ -283,7 +283,8 @@ pub fn params_of(fri: &FriShape, degree: usize) -> ZkParams {
 
 /// Sizes `spec` on `instance` (the instance of its statement): `tune` in its
 /// regime, then `assess` and the D4 check, then `size`. A baseline spec
-/// takes `ZkParams::baseline`.
+/// takes `ZkParams::baseline`. KB⁶, which prover A does not take, is
+/// infeasible.
 pub fn evaluate(spec: &Spec, instance: &Instance) -> Row {
     let se = spec.suite_ext;
     let ext = se.ext();
@@ -298,6 +299,10 @@ pub fn evaluate(spec: &Spec, instance: &Instance) -> Row {
         fold_rounds: 0,
         has_lookups: instance.lookups.is_some(),
     };
+    if let Err(refusal) = Prover::A.check_takes(se) {
+        row.status = Status::Infeasible(refusal);
+        return row;
+    }
     let fri = match spec.regime {
         None => {
             row.status = Status::Baseline;

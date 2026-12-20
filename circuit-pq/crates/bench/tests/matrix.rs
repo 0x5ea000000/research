@@ -1891,7 +1891,7 @@ fn b_sections_counts() {
 /// prover's shape at a configuration of its own.
 fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
     use pq_circuit::statements::{pol::pol_circuit, poq::poq_circuit, transfer::transfer_circuit};
-    use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb8};
+    use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb6, Kb8};
     use pq_prover_b::{FriParams, Prepared, ProofShape, stark::BParams, stark::PowSites};
     fn shape<S: pq_air::AirSuite, EF: pq_prover_b::BExt<S::F>>(st: Statement) -> calc_b::Instance
     where
@@ -1933,7 +1933,61 @@ fn fresh_b_instance(se: SuiteExt, st: Statement) -> calc_b::Instance {
         SuiteExt::GlRpoP2Gl5 => shape::<GlRpoP2, Gl5>(st),
         SuiteExt::KbRpoP2Kb5 => shape::<KbRpoP2, Kb5>(st),
         SuiteExt::KbRpoP2Kb8 => shape::<KbRpoP2, Kb8>(st),
+        SuiteExt::KbP2Kb6 => shape::<KbP2, Kb6>(st),
+        SuiteExt::KbRpoKb6 => shape::<KbRpo, Kb6>(st),
+        SuiteExt::KbRpoP2Kb6 => shape::<KbRpoP2, Kb6>(st),
     }
+}
+
+/// Prover B's instances over KB⁶, held and built alone, are the prover's
+/// shapes, rebuilt here.
+#[test]
+fn kb6_instances_are_the_provers() {
+    let instances = BInstances::build();
+    for se in SuiteExt::SEXTIC {
+        for st in [Statement::ZkTransfer, Statement::Pol, Statement::PoqCore] {
+            let fresh = fresh_b_instance(se, st);
+            assert_eq!(*instances.get(se, st), fresh, "{se:?} {st:?}");
+            assert_eq!(rows_b::instance_of(se, st), fresh, "{se:?} {st:?}");
+        }
+    }
+}
+
+/// One KB⁶ row per candidate, suite and regime at blowup 8, ZKTransfer and
+/// PoL in turn, proven and verified with a key rebuilt by a statement
+/// prepared afresh; the size model is within 5 % of the proof. STIR's main
+/// shape is refused on the two RPO statement suites in proven-UDR there.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
+fn sampled_kb6_rows_verify_with_a_fresh_key() {
+    let instances = BInstances::build();
+    let mut i = 0;
+    let mut infeasible = Vec::new();
+    for prover in [Prover::BFri, Prover::BStir, Prover::BWhir] {
+        for se in SuiteExt::SEXTIC {
+            for regime in Regime::ALL {
+                let st = [Statement::ZkTransfer, Statement::Pol][i % 2];
+                let spec = rows_b::main_spec(prover, st, se, regime, 3);
+                let row = rows_b::evaluate(&spec, instances.get(se, st));
+                i += 1;
+                if row.status != Status::Feasible {
+                    infeasible.push((prover, se, regime));
+                    continue;
+                }
+                let m = pq_bench::measure_b::measure(&row, 1, BulkRng::ALL[i % 2])
+                    .unwrap_or_else(|e| panic!("{spec:?}: {e}"));
+                assert!(m.fresh_key_ok, "{spec:?}");
+                let total = m.proofs[0].breakdown.total;
+                let err = (row.model_bytes() - total) / total;
+                assert!(err.abs() < 0.05, "{spec:?}: {err}");
+            }
+        }
+    }
+    let refused = [SuiteExt::KbRpoKb6, SuiteExt::KbRpoP2Kb6];
+    assert_eq!(
+        infeasible,
+        refused.map(|se| (Prover::BStir, se, Regime::ProvenUdr))
+    );
 }
 
 /// Every figure of a prover-B record is `pq-security`'s: compared with a
@@ -2987,7 +3041,7 @@ fn stir_markdown_has_three_way_headlines() {
     again.set("within_budget", "true");
     let doc = pq_bench::report_stir::markdown_with(
         &stir,
-        &committed_csv(Prover::A, &a),
+        Some(&committed_csv(Prover::A, &a)),
         &committed_csv(Prover::BFri, &fri),
         Some(&[again]),
         None,
@@ -3204,7 +3258,7 @@ fn stir_first_fold_table_renders() {
     let stir = vec![synthetic("b-stir", "PoL", "conjectured", 60_000.0, 600.0)];
     let doc = pq_bench::report_stir::markdown_with(
         &stir,
-        &committed_csv(Prover::A, &[]),
+        Some(&committed_csv(Prover::A, &[])),
         &committed_csv(Prover::BFri, &[]),
         None,
         Some((&cells, &[])),
@@ -3989,7 +4043,7 @@ fn whir_markdown_has_four_way_headlines() {
     };
     let doc = pq_bench::report_whir::markdown_with(
         &whir,
-        &committed_csv(Prover::A, &a),
+        Some(&committed_csv(Prover::A, &a)),
         &committed_csv(Prover::BFri, &fri),
         &committed_csv(Prover::BStir, &stir),
         Some(&[again(&fri[0])]),
@@ -4190,7 +4244,8 @@ fn whir_first_fold_table_renders() {
     let whir = vec![synthetic("b-whir", "PoL", "conjectured", 48_000.0, 480.0)];
     let [a, fri, stir] = [Prover::A, Prover::BFri, Prover::BStir].map(|p| committed_csv(p, &[]));
     let first_fold = Some((&cells[..], &[][..]));
-    let doc = pq_bench::report_whir::markdown_with(&whir, &a, &fri, &stir, None, None, first_fold);
+    let doc =
+        pq_bench::report_whir::markdown_with(&whir, Some(&a), &fri, &stir, None, None, first_fold);
     let at = |needle: &str| doc.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("## WHIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));
