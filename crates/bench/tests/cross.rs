@@ -40,6 +40,8 @@
 //! - `b_inventory_verdicts_agree_on_kb6`: B's three candidates over KB⁶,
 //!   which is prover B's alone, on the kb-p2 inventory, with the verdicts of
 //!   `inventory_verdicts_agree`.
+//! - `b_inventory_verdicts_agree_on_kb6_full_sweep` (ignored, release): the
+//!   same with every sweep cell.
 //! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
 //!   (`gl-rpo-p2`, `kb-rpo-p2`) given to the same prover's verifier under
 //!   its RPO parent (`gl-rpo`, `kb-rpo`), and the other way round, is
@@ -47,8 +49,8 @@
 //!   two suites share the statement, its vectors and the encoding, so each
 //!   proof must decode and be refused by a check on its content.
 //!
-//! Every test runs on the six suites; the mixed suites read their parent's
-//! vectors.
+//! Every test but those on KB⁶ (kb-p2 alone) runs on the six suites; the mixed
+//! suites read their parent's vectors.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -561,10 +563,9 @@ where
 
 /// B's three candidates over KB⁶, which provers A and A2 do not take, on the
 /// kb-p2 inventory that `kb_p2::inventory_verdicts_agree` runs over KB⁵: the
-/// same cases, the same sampled sweep cells, and each verdict the circuit's
-/// own check, which is also every verdict asked of KB⁵ there.
-#[test]
-fn b_inventory_verdicts_agree_on_kb6() {
+/// same cases, the same sweep cells, and each verdict the circuit's own
+/// check, which is also every verdict asked of KB⁵ there.
+fn b_inventory_agree_on_kb6(sweep_mode: Sweep) {
     type S = KbP2;
     let release = !cfg!(debug_assertions);
     let (mut total, mut accepted) = (0, 0);
@@ -574,7 +575,8 @@ fn b_inventory_verdicts_agree_on_kb6() {
         }
         let t = Instant::now();
         let cases = (m.cases)();
-        let every = !m.name.starts_with("sweep/") || m.name == "sweep/path";
+        let every =
+            !m.name.starts_with("sweep/") || sweep_mode == Sweep::Full || m.name == "sweep/path";
         let mut prepared: HashMap<usize, BAll<S, Kb6>> = HashMap::new();
         for case in &cases {
             let key = Arc::as_ptr(case.circuit_ref()) as *const () as usize;
@@ -612,6 +614,17 @@ fn b_inventory_verdicts_agree_on_kb6() {
     }
     println!("{} KB⁶: {total} cases proven, {accepted} accepted", S::NAME);
     assert!(total > accepted && (accepted > 0 || !release));
+}
+
+#[test]
+fn b_inventory_verdicts_agree_on_kb6() {
+    b_inventory_agree_on_kb6(Sweep::Sampled);
+}
+
+#[test]
+#[ignore = "every sweep cell proven (10 to 100 min per suite on 32 threads): run on demand"]
+fn b_inventory_verdicts_agree_on_kb6_full_sweep() {
+    b_inventory_agree_on_kb6(Sweep::Full);
 }
 
 // ---------------------------------------------------------------------------

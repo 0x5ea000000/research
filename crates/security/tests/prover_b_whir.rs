@@ -1364,11 +1364,10 @@ fn whir_tuner_meets_128() {
     assert!(feasible >= 150, "{feasible} feasible cells");
 }
 
-/// Blowup 128 in the proven Johnson regime, the regime KB⁶ is for: with at
-/// most 16 bits of grinding per site, KB⁵ has no configuration there and KB⁶
-/// has one. The search is the public entry point
-/// (`prover_b_whir::tune_whir`) on the same target, and the size is
-/// `prover_b_size::size_whir` of what it returns.
+/// Blowup 128 in the proven Johnson regime: with at most 16 bits of grinding
+/// per site, KB⁵ has no configuration there and KB⁶ has one. The search is the
+/// public entry point (`prover_b_whir::tune_whir`) on the same target, and the
+/// size is `prover_b_size::size_whir` of what it returns.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: two tuned cells")]
 fn whir_kb6_reaches_blowup_128_where_kb5_does_not() {
@@ -1385,7 +1384,7 @@ fn whir_kb6_reaches_blowup_128_where_kb5_does_not() {
     let BTunedWhir::Infeasible { reason } = &kb5 else {
         panic!("KB⁵ is feasible at blowup 128: {kb5:?}");
     };
-    assert!(!reason.is_empty());
+    assert!(reason.contains(prover_b_whir::WHIR_FOLD_LABEL), "{reason}");
     println!("KB5 blowup 128 proven-JB: infeasible: {reason}");
 
     let inst = instance::<S, Kb6>(StatementId::ZK_TRANSFER, transfer_circuit::<S>());

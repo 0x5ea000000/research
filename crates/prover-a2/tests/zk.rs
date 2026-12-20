@@ -18,8 +18,9 @@
 //!   would differ without any mask: the test compares the random parts
 //!   alone (`Z_H·r` in a main or LogUp column, `X^k̂·t_i − t_{i−1}` in
 //!   quotient chunk `i`, the whole of a randomizer column), both at the
-//!   points the first proof opens. They differ in every column at every
-//!   such point; with the same entropy, and on the main trace of two
+//!   points that either proof opens. They differ in every column at every
+//!   such point, and no coefficient of a mask or of the randomizer is the
+//!   same in the two; with the same entropy, and on the main trace of two
 //!   provers without masks there, they are equal.
 //! - `opened_values_are_uniform` (release, ignored by default): over 4 000
 //!   proofs each of two witnesses of the gate circuit, the opened values,
@@ -397,6 +398,9 @@ macro_rules! suite_tests {
             struct Parts {
                 committed: RowMajorMatrix<F>,
                 random: RowMajorMatrix<F>,
+                /// The coefficients drawn, per column: of its mask, or the
+                /// whole randomizer column.
+                drawn: Vec<Vec<F>>,
             }
 
             /// The main, LogUp and quotient trees' parts, read off the
@@ -417,6 +421,7 @@ macro_rules! suite_tests {
                         committed.values.truncate(w << dims.log_degree);
                         let c = &committed.values;
                         let mut random = F::zero_vec(c.len());
+                        let mut drawn = vec![Vec::new(); w];
                         // Coefficient `from + j` of column `col` is the mask's
                         // `j`-th, subtracted from coefficient `j` of column
                         // `col + shift`.
@@ -424,6 +429,7 @@ macro_rules! suite_tests {
                             for j in 0..degree {
                                 for col in 0..columns {
                                     let mask = c[(from + j) * w + col];
+                                    drawn[col].push(mask);
                                     random[(from + j) * w + col] += mask;
                                     random[j * w + col + shift] -= mask;
                                 }
@@ -436,19 +442,24 @@ macro_rules! suite_tests {
                             masks(dims.chunk_span, dims.quotient_mask, chunks - k, k);
                             for (to, from) in random.chunks_mut(w).zip(c.chunks(w)) {
                                 to[chunks..].copy_from_slice(&from[chunks..]);
+                                for col in chunks..w {
+                                    drawn[col].push(from[col]);
+                                }
                             }
                         }
                         Parts {
                             random: RowMajorMatrix::new(random, w),
                             committed,
+                            drawn,
                         }
                     })
                     .collect()
             }
 
             /// The columns, named, whose random part is the same in `a` and
-            /// in `b` at a point that `a` opens. Checks that `a`'s opened
-            /// values are its committed polynomials' at these points.
+            /// in `b` at a point that `a` opens, or that drew the same
+            /// coefficient at the same place in both. Checks that `a`'s
+            /// opened values are its committed polynomials' at these points.
             fn repeated(cfg: &Cfg, a: &Run, b: &Run) -> BTreeSet<(&'static str, usize)> {
                 let dims = cfg.dims();
                 let dft = Default::default();
@@ -474,14 +485,19 @@ macro_rules! suite_tests {
                 let next = a.zeta * F::two_adic_generator(dims.log_h);
                 let mut repeated = BTreeSet::new();
                 for (tree, (pa, pb)) in pa.iter().zip(&pb).enumerate() {
+                    let name = |col: usize| match names[tree] {
+                        "quotient" if col >= chunks => ("randomizer", col - chunks),
+                        name => (name, col),
+                    };
+                    for (col, (x, y)) in pa.drawn.iter().zip(&pb.drawn).enumerate() {
+                        assert_eq!(x.len(), y.len());
+                        if x.iter().zip(y).any(|(x, y)| x == y) {
+                            repeated.insert(name(col));
+                        }
+                    }
                     let mut compare = |x: &[EF], y: &[EF]| {
                         assert_eq!(x.len(), y.len());
-                        for col in (0..x.len()).filter(|&col| x[col] == y[col]) {
-                            repeated.insert(match names[tree] {
-                                "quotient" if col >= chunks => ("randomizer", col - chunks),
-                                name => (name, col),
-                            });
-                        }
+                        repeated.extend((0..x.len()).filter(|&col| x[col] == y[col]).map(name));
                     };
                     let opened = &a.proof.opened[main + tree];
                     assert_eq!(opened.len(), if main + tree == last { 1 } else { 2 });
@@ -508,6 +524,8 @@ macro_rules! suite_tests {
                 repeated
             }
 
+            /// The hash circuit has two quotient chunks, hence one mask
+            /// `t_0` and no middle chunk, which would hold two.
             #[test]
             fn masks_differ_between_proofs() {
                 let inst = hash::<S>();
@@ -524,8 +542,10 @@ macro_rules! suite_tests {
 
                 let a = run(&cfg, &key, &inst, 1, None);
                 let b = run(&cfg, &key, &inst, 2, None);
-                let same = repeated(&cfg, &a, &b);
-                assert!(same.is_empty(), "{}: repeated: {same:?}", S::NAME);
+                for (x, y) in [(&a, &b), (&b, &a)] {
+                    let same = repeated(&cfg, x, y);
+                    assert!(same.is_empty(), "{}: repeated: {same:?}", S::NAME);
+                }
 
                 // The same entropy: the same proof, every column repeated.
                 let again = run(&cfg, &key, &inst, 1, None);

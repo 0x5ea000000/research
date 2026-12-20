@@ -2,6 +2,8 @@
 //! the arithmetization to Fiat–Shamir (Merkle tree, transcript, LogUp,
 //! quotient, PCS, IOPP), and takes from Plonky3 only fields, permutations,
 //! FFTs, matrices, the AIR builder traits and the symbolic interaction types.
+//! Beside them B takes KB⁶'s arithmetic (`Kb6`) from our own `pq-field`, which
+//! holds a field and no protocol.
 //!
 //! [`src_imports_only_permitted_plonky3`] scans every `crates/prover-b/src`
 //! file and the crate's `Cargo.toml`:

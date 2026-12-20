@@ -795,8 +795,8 @@ fn salts_cover_the_leaf_count() {
 // Fail closed: unknown fields and extensions, configurations without a hash term.
 
 /// KB⁶, prover B's fifth extension: `⌊6·log2 p⌋ = 185` bits, 24 bytes an
-/// element, and the degree-3 subfield the largest proper one (the only
-/// permitted extension of composite degree besides KB⁸, whose largest is 4).
+/// element, and the degree-3 subfield the largest proper one (of B's five the
+/// only one of composite degree besides KB⁸, whose largest is 4).
 #[test]
 fn kb6_sizes() {
     let kb6 = Extension::KB6;

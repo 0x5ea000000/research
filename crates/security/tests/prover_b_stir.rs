@@ -1404,7 +1404,7 @@ fn stir_tunes_kb6_in_every_regime() {
 /// regime (list size 1), at least 1 in proven-JB, where one sample fewer
 /// leaves an out-of-domain term below the target.
 #[test]
-#[cfg_attr(debug_assertions, ignore = "release only: tunes 240 cells")]
+#[cfg_attr(debug_assertions, ignore = "release only: tunes 75 cells")]
 fn stir_tuner_takes_the_smallest_s() {
     fn check<S: AirSuite, EF: BExt<S::F>>()
     where
@@ -1473,6 +1473,7 @@ fn stir_tuner_takes_the_smallest_s() {
     check::<GlRpo, Gl5>();
     check::<KbP2, Kb5>();
     check::<KbRpo, Kb8>();
+    check::<KbRpo, Kb6>();
 }
 
 // ---------------------------------------------------------------------------
