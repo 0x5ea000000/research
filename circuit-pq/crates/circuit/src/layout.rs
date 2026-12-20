@@ -960,7 +960,7 @@ pub(crate) fn compile<S: AirSuite>(program: Program<S::F>, faults: &[LayoutFault
     Circuit {
         air,
         hash: plan.map(|p| p.air),
-        program,
+        program: Arc::new(program),
         cells: placed.cells,
         lanes,
         gate_rows,

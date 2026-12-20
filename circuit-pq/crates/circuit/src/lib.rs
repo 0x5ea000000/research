@@ -12,6 +12,8 @@
 //! interactions in the `air` module, the hash calls in the `hash` module.
 //! The integer and digest gadgets (limbs, canonical decompositions, borrow
 //! chains, digest order and distinctness) are in [`gadgets`].
+//! The same recorded circuit also compiles to a rank-1 constraint system
+//! ([`Circuit::r1cs`], the `r1cs` module).
 //! Normative description: `spec/pq-statements.md` §2.6.
 
 #![forbid(unsafe_code)]
@@ -28,6 +30,7 @@ mod layout;
 #[doc(hidden)]
 pub mod mutations;
 mod prove;
+mod r1cs;
 pub mod statements;
 mod trace;
 
@@ -41,9 +44,11 @@ pub use layout::{CellRole, WireCell};
 pub use prove::{CircuitConfig, Prepared, Proof, ProveError, VerifyError, suite_config};
 #[cfg(feature = "test-config")]
 pub use prove::{TestConfigSuite, test_config};
+pub use r1cs::R1cs;
 pub use trace::{CheckError, Trace, WitnessError};
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use pq_air::{AirSuite, HashAir, HashCallShape, PermutationAir};
 
@@ -121,7 +126,8 @@ pub struct Circuit<S: AirSuite> {
     pub(crate) air: StatementAir<S>,
     /// The hash calls' AIR (their schedule), if any.
     pub(crate) hash: Option<HashAir<S>>,
-    pub(crate) program: Program<S::F>,
+    /// Shared with the rank-1 form ([`Circuit::r1cs`]).
+    pub(crate) program: Arc<Program<S::F>>,
     /// The main-trace cells of each wire, in declaration order.
     pub(crate) cells: Vec<Vec<WireCell>>,
     /// The binding of every data lane of every call.

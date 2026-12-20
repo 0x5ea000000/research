@@ -110,6 +110,10 @@ impl Verdict {
     }
 }
 
+/// Witness values and replaced wires, as [`Circuit::trace_with_overrides`]
+/// takes them.
+pub type WireInputs<F> = (Vec<F>, Vec<(Wire, F)>);
+
 /// One trace of a mutation, with its expected verdicts.
 #[derive(Clone)]
 pub struct Case<S: AirSuite> {
@@ -120,6 +124,9 @@ pub struct Case<S: AirSuite> {
     pub publics: Vec<S::F>,
     base: Arc<Trace<S::F>>,
     edits: Vec<(usize, usize, S::F)>,
+    /// The witness values and the replaced wires the trace was generated
+    /// from, if from nothing else.
+    inputs: Option<WireInputs<S::F>>,
     /// What [`Circuit::check`] returns.
     pub check: Verdict,
     /// What [`Circuit::constraints_hold`] returns, where pinned.
@@ -153,6 +160,7 @@ impl<S: AirSuite> Case<S> {
             publics: publics.to_vec(),
             base: Arc::new(trace),
             edits: Vec::new(),
+            inputs: None,
             check,
             constraints: None,
             bus: None,
@@ -174,7 +182,10 @@ impl<S: AirSuite> Case<S> {
             .as_ref()
             .trace_with_overrides(publics, witness, overrides)
             .expect("trace");
-        Self::new(label, circuit, publics, trace, check)
+        Self {
+            inputs: Some((witness.to_vec(), overrides.to_vec())),
+            ..Self::new(label, circuit, publics, trace, check)
+        }
     }
 
     /// Pins [`Circuit::constraints_hold`]'s verdict.
@@ -200,6 +211,14 @@ impl<S: AirSuite> Case<S> {
     /// cross-check) shares it rather than rebuilding it.
     pub fn circuit_ref(&self) -> &CircuitRef<S> {
         &self.circuit
+    }
+
+    /// The witness values and the replaced wires of a case that is nothing
+    /// else ([`Self::with_overrides`]): a form of the circuit without a trace
+    /// takes it too. `None` for a case that edits the trace or the hash
+    /// permutations' witness.
+    pub fn wire_inputs(&self) -> Option<&WireInputs<S::F>> {
+        self.inputs.as_ref()
     }
 
     /// The trace.
@@ -358,6 +377,7 @@ pub fn sweep<S: AirSuite>(
                 publics: publics.to_vec(),
                 base: Arc::clone(&honest),
                 edits: vec![(cell.row, cell.column, value)],
+                inputs: None,
                 check: match cell.role {
                     CellRole::Local => Verdict::Unpinned,
                     CellRole::Source | CellRole::Use => Verdict::AnyRejection,
@@ -799,8 +819,8 @@ pub fn byte_range<S: AirSuite>() -> Vec<Case<S>> {
     [("256", S::F::from_u64(256)), ("p − 1", S::F::NEG_ONE)]
         .into_iter()
         .map(|(what, v)| {
-            let trace = (*c).as_ref().trace(&[], &[v]).expect("trace");
-            Case::new(what, &c, &[], trace, Verdict::Rejected(CheckError::Byte))
+            let rejected = Verdict::Rejected(CheckError::Byte);
+            Case::with_overrides(what, &c, &[], &[v], &[], rejected)
         })
         .collect()
 }
