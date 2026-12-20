@@ -4337,3 +4337,605 @@ fold); `|K|` or the quotient domain beyond the two-adicity of `F`; on KoalaBear
 other than the suite's `SALT_ELEMS` (§1.5: 3 on Goldilocks, 5 on KoalaBear), even where
 the salt rule holds; the LogUp multiplicities `|H|·Σ_i w_i ≥ p` (§12.6). The calculator
 (`pq-security`) refuses exactly the configurations A2 refuses.
+
+## 14. Prover C
+
+### 14.1 Scope
+
+Prover C proves the same three statements as provers A, A2 and B, written as a rank-1
+constraint system instead of an execution trace. Its protocol is the zero-knowledge
+reduction from R1CS and the zero-knowledge interactive oracle proof of proximity of
+Chiesa, Fenzi and Weissenberg, "Zero-Knowledge IOPPs for Constrained Interleaved Codes",
+ePrint 2026/391 (revision of November 16, 2026; *CFW* below): its Construction 12.3
+followed by its Construction 11.1 over Reed–Solomon codes. There is no AIR, no execution
+trace, no LogUp, no quotient and no out-of-domain batching step; C commits one oracle per
+stage and nothing else, and its verifier reads the whole constraint system.
+
+C reuses, unchanged, the proof hash and the duplex transcript of §1.5, the salted Merkle
+trees of §12.3, the canonical proof encoding of §12.4, the hedged per-attempt randomness
+of §12.5 and the challenge-field table of §12.2. The statement identifiers are those of
+§2.6 O6: an A proof, a B proof and a C proof of one statement prove the same relation
+under the same identifier.
+
+This section is normative and is written before C's prover and verifier exist: it says
+what a prover and a verifier of C do, not what any program does today. The R1CS form of
+the circuits (*The constraint system* below) is the only part that code already builds
+(`crates/circuit`, the `r1cs` module).
+
+### 14.2 Binding
+
+C's transcript is the duplex of §1.5. Before any prover message it absorbs §2.6 O6 items
+1–5, in the layout of O6 (each item length-prefixed: a byte string `b` as `[|b|] ‖
+bytes_to_elems(b)`, `|b|` its *byte* length as one element; a list as its element count,
+then its elements), with three changes.
+
+- **Protocol string.** Between items 2 and 3 it absorbs C's protocol string, the ASCII
+  byte string `b = "logos-pq/prover-c/v1"` (20 bytes), as `[|b|] ‖ bytes_to_elems(b)`.
+- **Configuration.** Item 3 is C's list, an integer below `p` as one element each, in
+  this order, prefixed by its element count `11 + 3·n`:
+
+  `[k, d_r1cs, d_s, n, a_1, salt_elems, cap_height, pow_zero, pow_ood, pow_batch,
+  pow_query, k_1, …, k_n, log_m_1, …, log_m_n, t_1, …, t_n]`
+
+  - `k`: the extension degree, read through the table of §12.2, which fixes `EF`, the
+    minimal polynomial and the basis `θ_0 = 1, θ_1, …, θ_{k−1}`;
+  - `d_r1cs`: the reduction's masking degree, always `6`; `d_s`: the stages' masking
+    degree, always `3`;
+  - `n ≥ 1`: the number of stages; `a_1 ≥ 0`: the auxiliary block of a stage-1 row;
+  - `salt_elems`: `SALT_ELEMS`, the salt elements of every leaf (§1.5: 3 on Goldilocks, 5
+    on KoalaBear); `cap_height`: the Merkle cap height `c` (§12.3);
+  - `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`: the proof-of-work bits of each
+    grinding site, in this order, whatever the order of their occurrences
+    (*Protocol order* below);
+  - `k_i ≥ 1`: stage `i`'s folding parameter; `log_m_i`: `log2` of stage `i`'s evaluation
+    domain; `t_i ≥ 1`: stage `i`'s query count, which is also its seed length.
+
+- **Circuit digest.** Item 4 is the digest of C's own serialization of the constraint
+  system, not the AIR's: the proof-leaf sponge of §1.5 over the element string that the
+  `r1cs` module's `digest_input` builds (the tag `"R1CS_V1"`, the counts, the permutation,
+  the gates and byte checks, the hash calls; *The constraint system* below). It differs
+  from items 4 of A and B, which digest the AIR.
+
+Item 5 is O6's: the verifier rejects a byte input of another length before absorbing
+anything. O6 also asks the binding to carry the commitment to the verifying key's
+preprocessed columns; C has none, the constraint system being read in full by the
+verifier, so item 4 alone is C's verifying key. As in A and B, the prover and the verifier
+build the binding from the statement identifier, the suite, the configuration, the
+constraint system and the byte inputs, never from the proof. The public values are
+absorbed next, one element each, in the order they occupy in `z` (its entries `1` to
+`num_public`, which is the order of §2.6 and of §2.5's encodings), before any prover
+message: every public value enters `z`, but no row fixes `msg`, `k_part_*` or PoQ's quotas
+of the two unselected roles, so only the transcript binds those. C's own absorptions
+follow, in the order of §14.6.
+
+*Separation from A and B.* For one statement and suite, A, B and C absorb the same items 1
+and 2. The element after item 2 is `13` in A (its item 3 is a list of 13 elements), `|b|`
+in B (24 or 25) and `20` in C, so the first duplex that absorbs the differing element has
+different inputs in the three, and no C transcript equals an A or a B transcript. C's
+protocol string is distinct from every statement identifier, suite name and B protocol
+string.
+
+### 14.3 Commitments
+
+C commits one Merkle tree per stage and nothing else: the constraint system is public and
+the verifier reads it, so C has no preprocessed tree and no public root. Every tree is
+private and salted.
+
+- **Leaves.** Stage `i`'s tree has `m_i` leaves. Leaf `x` (`0 ≤ x < m_i`) is the
+  proof-leaf sponge of §1.5 (capacity `[len, tag(PROOF_LEAF_V1)]`) over, in this order:
+  the column `f_i(x)`, that is the value at `x` of each of the `2^{k_i}` rows in row order
+  (stage 1: one base element per row; a later stage: the `k` coordinates of an `EF`
+  element per row, in the basis order of §12.2); then, at `i = n` only, the `k`
+  coordinates of the base-case mask row's value `g(x)`; then the leaf's `SALT_ELEMS` salt
+  elements.
+- **Points.** Row `b`'s value at `x` is the value at the `x`-th point of `L_i` of that
+  row's polynomial (*The stage layout*, §14.6). `L_i = s·⟨ω_i⟩` with `ω_i` of order `m_i =
+  2^{log_m_i}` and `s` the multiplicative generator of `F` (`F::GENERATOR`), in natural
+  order: point `x` is `s·ω_i^x`. Every domain lies in the base field, whatever `EF`.
+- **Nodes, cap, multi-opening.** Exactly §12.3's: nodes by the 2-to-1 compression of §1.5,
+  the commitment the cap of height `c' = min(c, log2 m_i)`, and a multi-opening the sorted
+  deduplicated leaves (contents then salt) followed by the minimal sibling set, level by
+  level, the verifier recomputing the path set and comparing with the cap.
+
+A leaf is a whole column, so a stage's query count `t_i` is also its number of opened
+leaves, and the leaf arity of §12.3 does not arise: C never opens a coset of rows.
+
+*The base-case mask.* The mask row `g` is sent together with the last oracle and committed
+in the same tree, as one more row of leaf `x`. CFW allows it (§11, *Security*: sending `g`
+with `f_n` leaves both analyses unchanged, since `g` is sampled independently of every
+earlier message and is fixed before `γ_⋆`). The verifier never reads `g(x)` from the
+proof: it recomputes it from the base-case equation and hashes it into the leaf, so `g`
+costs no proof byte beyond the leaf it shares (§14.6, *The base case*).
+
+### 14.4 Proof encoding
+
+§12.4 applies verbatim, with C's message list (§14.6, *Protocol order*): base elements
+little-endian at a fixed width with `[x] ≥ p` rejected, an `EF` element its `k`
+coordinates in the basis order of §12.2, a digest its `D` elements, a cap exactly `2^{c'}`
+digests, a proof-of-work witness one base element present at every site even at 0 bits
+(where it must be `0`). The only LEB128 lengths are, in each multi-opening, the number of
+opened leaves and the number of sibling digests, each just before the list it counts; every
+other length is fixed by the configuration and the constraint system. The decoder rejects
+a non-minimal length, trailing bytes, more opened leaves than `t_i` and more siblings than
+`t_i·(log2 m_i − c')`; a verifier decodes the whole proof before absorbing anything, and
+once it has sampled the query positions it rejects unless each encoded count equals the
+count those positions give.
+
+### 14.5 Randomness of an attempt
+
+The attempt root is the hedge stream of §1.5 (*RNG hedge*), over `binding ‖ [a] ‖ public
+values ‖ witness ‖ bytes_to_elems(e)` as there, with C's binding (§14.2, items 1–5 and the
+protocol string) and C's public values. The root is used only to fork bulk generators
+(§1.5, *Bulk randomness*), each seeded with the next 32 bytes of the root's `fill_bytes`,
+in this order:
+
+1. the reduction's masks: the inner masks `ξ̄`, then the outer mask `ξ`;
+2. for `i = 1, …, n`: stage `i`'s mask tuple `σ_i` and its seeds;
+3. for `i = 1, …, n − 1`: stage `i`'s code-switch pad;
+4. the base-case mask row `g`;
+5. the Merkle salts.
+
+That is `2n + 2` generators per attempt, one per purpose and stage, each serving its
+purpose only, in the draw order of §14.6 (*Randomness*). The per-attempt count of §1.5's
+computational terms is therefore `2n + 2` for C. A restart is a new attempt (counter `a +
+1`, fresh `e`), so every fork is fresh: no mask, seed or pad is ever shared between two
+stages or between an attempt and its restart. The choice between counter-mode Poseidon2
+and ChaCha12 is a prover setting per suite, not bound, as in A and B.
+
+### 14.6 Protocol and zero knowledge
+
+**Notation.** `F` is the base field and `EF` the extension of degree `k` (§12.2), with
+basis `θ_0 = 1, θ_1, …, θ_{k−1}`. The challenge set is all of `EF`, which is a strong
+sampling set containing `{0, 1}`. `ℓ = 2^log_witness` is the half-length of the constraint
+system's vector `z` (so `z` has `2ℓ` entries and the sumcheck of the reduction has
+`log_witness + 1` variables); `ℓ_i`, `a_i`, `p_i`, `t_i` and `m_i` are stage `i`'s
+main-block, auxiliary-block, mask, seed and domain lengths, and `ℓ = 2^{k_1}·ℓ_1`. A
+binary index `b = (b_1, …, b_j)` stands for the integer `Σ_u b_u·2^{j−u}`: `b_1` is the
+most significant bit. `eq(x, y) = Π_u (x_u·y_u + (1 − x_u)·(1 − y_u))`, `ev(w, X) = Σ_j
+w_j·X^j`, and `Fold(f, γ)` is CFW's interleaved fold (Definition 3.32): `Fold(f,
+γ)_c(x) = Σ_b f_{(b,c)}(x)·eq(b, γ)`, folding the leading bits of the row index.
+
+#### The construction, step by step against CFW
+
+| CFW (ePrint 2026/391) | C (this subsection) |
+|---|---|
+| Definition 12.1, R1CS over a ring, `ℓ = n_0`, `z = (v, w)`, matrices of size `2ℓ` | *The constraint system*, with `z = (1, publics, 0…; variables, 0…)` |
+| Theorem 12.2, `d_R1CS ≥ 6`, outer mask length `(log ℓ + 2)(d_R1CS − 1)`, auxiliary part `a ≥ 3 + ℓzk_out` | `d_r1cs = 6`, `ℓzk_out = 5·(log_witness + 2)`, auxiliary block `2^{k_1}·a_1 ≥ k·(3 + ℓzk_out)` base coordinates (*The first oracle*) |
+| Construction 12.3, items 1–8 | *The reduction* |
+| Construction 11.1, layout and Equation (10), with `a_1 = 0` | *The stage layout*, with `a_1 > 0` and `p_1 = 2k`: *The first oracle* |
+| Construction 11.1, items 1–3 | *The stages*, steps a–c |
+| Construction 11.1, item 4 (code switch, out-of-domain, in-domain, batching) | *The stages*, step d |
+| Construction 11.1, item 5, and Construction 7.2 | *The base case* |
+| §11, Reed–Solomon codes: `ev(r, X) + s_0·X^t + s_1·X^{t+1} + X^{t+2}·ev(w, X)`, seeds `r_i = t_i` | *The stage layout*; stage 1 over `F` with `2k` mask coordinates (*The first oracle*) |
+| §11, *Merkle commitments*, and Appendix B: `t_i + 1` seed coordinates, unsalted leaves | not used: `t_i` seed coordinates, salted leaves (§14.3) |
+| Lemma 3.29, a `t`-query perfect zero-knowledge encoding with spare coordinates | the row encodings of every stage |
+| Definition 6.1 and Lemma 6.2, the mask polynomial and its uniform transcripts | the reduction's `ξ` and every stage's `σ_i` |
+| Lemma 9.4, a private zero-evader by a uniform pad | the code switch's pad and out-of-domain answer |
+| Theorem 9.12 (stages `i < n`), Theorem 8.1 (stage `n`), Theorem 4.7 (composition) | *Zero knowledge* |
+| Theorem 10.2 and §10.1, the stand-alone instantiation with `a_1 = 0` | not followed: C's first oracle carries the reduction's masks |
+| Theorems 12.2, 10.2, 8.1, 9.12 round-by-round errors; Corollary 2 | the security calculator |
+
+#### The constraint system (normative)
+
+The circuits of §§6–8 are compiled a second time, from the same recorded gates, byte checks
+and hash calls as the AIR, into three square matrices `A`, `B`, `C` of size `2ℓ` over `F`
+and the vector
+
+`z = (1, publics, 0, …, 0 ; variables, 0, …, 0)`
+
+of two halves of `ℓ = 2^log_witness` elements; the system holds iff `Az ∘ Bz = Cz`.
+`log_witness` is the least exponent with `2^log_witness` at least the number of variables,
+the number of public values plus one, and half the number of rows. Rows after the last
+constraint are zero.
+
+A wire is a linear form of `z`: a public value, a constant (a multiple of `z_0`), one
+variable, or a digest element, which like every permutation state is a sum of earlier
+forms — linear layers, round constants, absorptions, the sponge's capacity and Jive's
+feed-forward cost no row and no variable, and every use of a wire reads the same form, so
+no copy equality needs a row. A wire nothing reads is no variable.
+
+*Variables*, in this order: the witness and hint wires that are read, in declaration
+order; eight bits per byte check, least significant first, in declaration order; then the
+cells of the hash calls in schedule order — for a Merkle level its `D` left inputs, then,
+permutation by permutation, the cells of each S-box (`x²`, `y` for `α = 3`; `x²`, `x³`,
+`x⁶`, `y` for `α = 7`, the inverse S-boxes checked forwards, the last cell always the
+S-box output).
+
+*Rows*, in this order, written `A · B = C`: the gates and byte checks in declaration order
+— a gate is `q_m·w0 · w1 = −(Σ_u q_u·w_u + q_c)`, with the `A` and `B` rows zero when
+`q_m = 0`; a byte check of `w` is `b_u · b_u = b_u` for its eight bits and then `0 · 0 = w
+− Σ_u 2^u·b_u` — then the hash calls in schedule order: a Merkle level first `bit · bit =
+bit` and then, for `u < D`, `bit · (sibling_u − acc_u) = l_u − acc_u` with `acc` the
+previous call's digest, the compression's inputs being `l` and `r_u = acc_u + sibling_u −
+l_u`; then each permutation, S-box by S-box.
+
+The serialization that item 4 of the binding digests holds the tag `"R1CS_V1"`, the
+counts, the permutation (width, digest length, `α`, every linear layer's matrix row by
+row, every step), the gates and byte checks, the hash calls and each sponge's tag, so the
+system is a function of the digested string alone.
+
+#### The first oracle (normative)
+
+CFW's reduction outputs a message with an auxiliary part, while the first stage of
+Construction 11.1 is written with `a_1 = 0` and no claim on an auxiliary block. The two
+are joined at Theorem 10.2, which already carries an auxiliary linear form `sl_a` on
+`2^{k_1}·a_1` coordinates; §11 sets `a_1 = 0` only because there the input oracle is a
+plain encoding of a witness. C takes `a_1 > 0`, and the reduction's output relation and
+the first stage's input relation are then the same constrained-code relation (CFW
+Definition 5.7) on the same oracle, with the same message and the same randomness. The
+layout equations of §11 and Theorem 10.2 hold for every `a_1`; nothing in Construction
+6.4, Theorem 9.12 or Theorem 8.1 assumes `a_1 = 0`, and the stage claim of Equation 11
+carries `⟨d_i, v_i⟩` at every stage. The only consequences are that the recurrence for the
+later auxiliary blocks starts from `a_1 > 0` and that stage 1's claim has a `d_1`.
+
+**The message.** The first oracle encodes `2^{k_1}` rows. Its message, flat, is the main
+block followed by the auxiliary block:
+
+- the main block is the witness half of `z`: the `num_witness` variables, then zeros, `ℓ =
+  2^{k_1}·ℓ_1` coordinates in all;
+- the auxiliary block is `2^{k_1}·a_1` coordinates: first the three inner masks `ξ̄_A`,
+  `ξ̄_B`, `ξ̄_C`, then the outer mask `ξ`, then zeros.
+
+The masks are elements of `EF` and the oracle holds base elements, so each is written as
+its `k` coordinates in the basis `θ_0, …, θ_{k−1}`: `3k` coordinates for `ξ̄` and `k·ℓzk_out`
+for `ξ`, where `ℓzk_out = (log_witness + 2)·(d_r1cs − 1) = 5·(log_witness + 2)`. The outer
+mask is indexed by pairs `(u, e)` with `u ∈ {0, …, log_witness + 1}` and `e ∈ {0, …, 4}`,
+in lexicographic order of `(u, e)`, each entry its `k` coordinates. So the auxiliary block
+must satisfy
+
+`2^{k_1}·a_1 ≥ k·(3 + 5·(log_witness + 2)) = k·(5·log_witness + 13)`,
+
+and a configuration with a smaller `a_1` is refused. Row `b ∈ {0,1}^{k_1}` holds the main
+coordinates `[b·ℓ_1, (b+1)·ℓ_1)` and the auxiliary coordinates `[b·a_1, (b+1)·a_1)`, in
+binary order of `b` (CFW Definition 3.31); the leading `k_1` bits of a witness index are
+therefore its row.
+
+**The randomness, and why a stage-1 mask is `2k` coordinates.** The encoding randomness of
+the first oracle is the mask tuple `σ_1 ∈ (EF^2)^{k_1+1}` and the seeds. Row `b`'s mask is
+`s_b = (ŝ_0(b), ŝ_1(b)) ∈ EF^2`, where `ŝ_e(X_1, …, X_{k_1}) = Σ_{j=0}^{k_1}
+σ_{1,j,e}·X_{j+1}···X_{k_1}` (CFW Definition 6.1 with `d_s = 3`, `d_M = 1`), and row `b`'s
+seed is `r_b ∈ F^{t_1}`. The masks must be `EF` elements: stage 1's sumcheck sends `EF`
+round polynomials, and the mask polynomial `U_1 = ŝ_0 + ŝ_1·(X_1 + … + X_{k_1})` is what
+hides them. A row holds base elements, so each of the two mask coordinates is again
+written as its `k` coordinates: **a stage-1 row has `p_1 = 2k` mask slots**, not the two of
+the one-line Reed–Solomon layout of §11, which counts one slot per `EF` coordinate. For a
+later stage `p_i = 2`, as in §11, because those rows hold `EF` elements.
+
+**The row encoding.** Row `b`'s polynomial is
+
+`ev(r_b, X) + Σ_{u<2} Σ_{j<k} s_{b,u,j}·X^{t_1 + u·k + j} + X^{t_1 + 2k}·ev(msg_b, X)`,
+
+where `s_{b,u,j}` is the `j`-th coordinate of `s_{b,u}` and `msg_b` is row `b`'s message
+(its `ℓ_1` main coordinates then its `a_1` auxiliary ones). All coefficients are in `F`.
+The row's codeword is its values on `L_1`, so the stage-1 code `RS_1` is `RS[F, L_1, ℓ_1
++ a_1 + 2k + t_1]` and the first oracle is its `2^{k_1}`-interleaving. By CFW Lemma 3.29 this is a
+`t_1`-query perfect zero-knowledge encoding of message length `ℓ_1 + a_1 + 2k` with
+randomness `t_1`, hence (Definition 3.25) a `t_1`-query perfect zero-knowledge encoding
+with `2k` spare coordinates.
+
+**The base field, and what the extension is for.** CFW states its theorems with one ring
+for the witness, the masks and the challenges. C instead commits the witness over `F` and
+draws every challenge from `EF`: taken literally, a single ring would put every witness
+element in `EF`, multiply the first oracle by `k`, and make the circuits owe extra
+constraints that their inputs lie in `F`. Everything after the first oracle is CFW as
+written, over `EF`. Three points carry the difference, and **this step is C's own, not
+CFW's**; the text below states each, and C claims no more than this.
+
+1. *The code.* Let `RS_1^EF = RS[EF, L_1, ℓ_1 + a_1 + 2k + t_1]` be the same code with
+   coefficients in `EF`; `L_1 ⊆ F`, so `RS_1` is exactly the set of base-field codewords
+   of `RS_1^EF`, both have minimum relative distance `δ_1 = 1 − (ℓ_1 + a_1 + 2k + t_1 −
+   1)/m_1`, and the encoding, whose generating matrix has entries in `F`, extends from one
+   to the other. The analysis of the whole protocol is read over `EF` with `RS_1^EF` in
+   place of `RS_1`.
+2. *Soundness.* The committed word is a word of base elements: §14.4's decoder accepts no
+   other, and §14.3's leaf holds one base element per row of stage 1. Every proximity
+   parameter the calculator may use lies below `δ_1`, and within that range every
+   `RS_1^EF`-codeword at relative distance at most `δ_1` from a base-field word is itself a
+   base-field codeword, so the extracted message is a base-field witness. A witness
+   element outside `F` is therefore never accepted through the first oracle.
+3. *Zero knowledge.* The masks are uniform over `EF` precisely because their base
+   coordinates are drawn uniformly over `F`, and the queried answers of the first oracle
+   are uniform over `F` by Lemma 3.29 over `F`, which is what a simulator produces.
+
+#### The stage layout (normative)
+
+There are `n ≥ 1` stages. Stage `i` has folding parameter `k_i ≥ 1`, main block `ℓ_i`,
+auxiliary block `a_i`, mask length `p_i`, seed length `t_i`, domain `L_i` of `m_i =
+2^{log_m_i}` points, and query count `t_i`. The lengths are
+
+- `p_1 = 2k` and `p_i = 2` for `2 ≤ i ≤ n`;
+- `ℓ = 2^{k_1}·ℓ_1` and `ℓ_i = 2^{k_{i+1}}·ℓ_{i+1}` for `i < n`, so `ℓ_n = 2^{log_witness −
+  (k_1 + … + k_n)} ≥ 1`;
+- `a_1` from the configuration, and for `i < n`
+
+  `a_{i+1} = ⌈(a_i + p_i + t_i + 1) / 2^{k_{i+1}}⌉`,
+  `r_ood,i = 2^{k_{i+1}}·a_{i+1} − (a_i + p_i + t_i) ≥ 1`,
+
+  which is CFW's Equation 10, `a_i + p_i + t_i + r_ood,i = 2^{k_{i+1}}·a_{i+1}`, with its
+  §11 rounding and with `p_1 = 2k` in place of `p`;
+- the row degree bound is `deg_i = ℓ_i + a_i + p_i + t_i`, and `m_i ≥ deg_i`.
+
+Stage `i`'s code is `RS[F, L_i, deg_i]` for `i = 1` and `RS[EF, L_i, deg_i]` for `i ≥ 2`,
+and the oracle is its `2^{k_i}`-interleaving. A row with message `msg_b` (main then
+auxiliary), mask slots `s_b` and seed `r_b` is the values on `L_i` of
+
+`ev(r_b, X) + Σ_{j<p_i} s_{b,j}·X^{t_i + j} + X^{t_i + p_i}·ev(msg_b, X)`.
+
+Seeds have `t_i` coordinates, one per query, not `t_i + 1`: C salts its Merkle leaves
+(§14.3) by the rule of §1.5, so the extra seed coordinate and the unsalted leaves of CFW
+§11 (*Merkle commitments*) and Appendix B are not used, and no claim of this section rests
+on Lemma B.1 or Lemma B.2. The alternative would save about one salt per query and would
+need its residual-entropy bound redone for a base-field first oracle, where a column
+carries `k` times less entropy per row than over `EF`.
+
+**The claim.** Stage `i` enters with `μ_i = ⟨c_i, f_i⟩ + ⟨d_i, v_i⟩ ∈ EF`, where `f_i` is
+the flat main message (`2^{k_i}·ℓ_i` coordinates), `v_i` the flat auxiliary message
+(`2^{k_i}·a_i`), and `c_i`, `d_i` are coefficient vectors over `EF` that both parties
+maintain. The reduction supplies `μ_1`, `c_1` and `d_1`.
+
+#### The reduction (normative)
+
+CFW Construction 12.3 with `d_r1cs = 6`, `R = EF`, `M = EF`, `m = (1)`, the challenge set
+`EF`, and the zero-evader `ze(ρ) = (1, ρ, ρ², ρ³)`, whose coordinates are indexed `A`, `B`,
+`C`, `s`. Write `nvar = log_witness + 1` for the number of sumcheck variables and `α = (α_1,
+…, α_nvar)` for the challenge vector.
+
+1. The prover samples the inner masks `ξ̄_A, ξ̄_B, ξ̄_C ← EF` and the outer mask `ξ ←
+   EF^{ℓzk_out}`, builds the first oracle's message and randomness (*The first oracle*),
+   and sends the oracle's cap and
+
+   `µ̃ = Σ_{b ∈ {0,1}^nvar} U^ξ(b) ∈ EF`,
+
+   where `U^ξ = Σ_{e=0}^{4} ŝ_e·pow_e`, `ŝ_e(X_1, …, X_nvar) = Σ_{u=0}^{nvar} ξ_{u,e}·X_{u+1}···X_nvar`,
+   `pow_0 = 1` and `pow_e(X) = X_1^e + … + X_nvar^e`.
+2. The verifier grinds `pow_zero` bits and samples `ε ← EF` and then `β_1, …, β_nvar ← EF`.
+3. For `j = 1, …, nvar`: the prover sends the coefficients of `ĥ_j ∈ EF[X]_{<6}` of degrees
+   `0, 2, 3, 4, 5`, in that order; the verifier *defines* the coefficient of degree 1 by
+   `ĥ_j(0) + ĥ_j(1) = ĥ_{j−1}(α_{j−1})` (for `j = 1`, by `ĥ_1(0) + ĥ_1(1) = µ̃`), so the
+   round's check is consumed and rejects nothing. It then samples `α_j ← EF`,
+   and for `j = nvar` it resamples while the value is `0` or `1`, at most 8 draws in all
+   (*Restarts*). In the honest case
+
+   `ĥ_j(X) = Σ_{a ∈ {0,1}^{nvar−j}} ( U^ξ(α_{<j}, X, a) + ε·ĝ(α_{<j}, X, a)·eq(β, (α_{<j}, X, a)) )`,
+
+   with `ĝ = F̂_A·F̂_B − F̂_C`, `F̂_M(X) = Σ_{b ∈ {0,1}^nvar} f̂_M(X, b)·f̂_z(b) + ξ̄_M·(X_nvar² −
+   X_nvar)`, `f̂_z` the multilinear extension of `z` and `f̂_M` that of `M ∈ {A, B, C}`. Each
+   `ĥ_j` has degree at most 5, so `d_r1cs = 6` leaves the mask a free coefficient in every
+   round.
+4. The prover sends `v_A, v_B, v_C ∈ EF` (`v_M = F̂_M(α)` honestly). The verifier computes
+   `u_M = Σ_{b ∈ {0,1}^{log_witness}} f̂_M(α, b, 0)·f̂_v(b)` from the public values alone.
+5. The verifier grinds `pow_batch` bits and samples `ρ ← EF`. Both parties set
+
+   `μ_1 = Σ_M ze(ρ)_M·(v_M − u_M) + ze(ρ)_s·( ĥ_nvar(α_nvar) − ε·(v_A·v_B − v_C)·eq(β, α) )`,
+
+   `c_1[j] = Σ_M ze(ρ)_M·f̂_M(α, bits(j), 1)` for `j < ℓ`, and `d_1` on the auxiliary
+   block: `d_1` is `ze(ρ)_M·(α_nvar² − α_nvar)·θ_e` at the `e`-th base coordinate of `ξ̄_M`,
+   `ze(ρ)_s·pow_e(α)·α_{u+1}···α_nvar·θ_j` at the `j`-th base coordinate of `ξ_{u,e}`, and
+   zero on the padding.
+
+Both `c_1` and the values `u_M` are the row-weighted transposes of the matrices at the
+weights `eq(α, ·)`: with `w_a = eq(α, a)` for `a ∈ {0,1}^nvar`, the vector `Σ_M ze(ρ)_M·(Mᵀ
+w)` has `c_1` as its witness half, and `Σ_M ze(ρ)_M·u_M` is the inner product of its input
+half with `(1, publics, 0, …)`. This is the one place where the verifier reads the whole
+constraint system; its cost is linear in the number of nonzero entries.
+
+The last challenge `α_nvar` is never `0` or `1`. There the inner masks would vanish (`α_nvar² −
+α_nvar = 0`), `v_M` would be the unmasked `Σ_b f̂_M(α, b)·f̂_z(b)`, and the witness would leak
+(CFW's value claim needs `α_nvar² − α_nvar` invertible).
+
+#### The stages (normative)
+
+For `i = 1, …, n`, CFW Construction 11.1 with `d_s = 3`, `t_ood,i = 1` and the challenge
+set `EF`. Write `Γ_i = γ_{i,1} + … + γ_{i,k_i}` and let `slU_i` be the coefficient vector
+of the mask part of the claim: `slU_i = (θ_j, θ_j·Γ_i)_{j<k}` at stage 1, in the order of
+the `2k` mask slots, and `slU_i = (1, Γ_i)` at a later stage. (At stage 1 the fold of the
+`2k` base mask coordinates determines the fold of the two `EF` mask coordinates, each as
+the same `θ`-combination, which is why the `EF` form `(1, Γ_i)` becomes `(θ_j, θ_j·Γ_i)`.)
+
+a. **Mask sum.** The prover sends `µ̃_i = Σ_{b ∈ {0,1}^{k_i}} U_i(b) ∈ EF`, where `U_i =
+   ŝ_{i,0} + ŝ_{i,1}·(X_1 + … + X_{k_i})` is the mask polynomial of `σ_i`.
+b. **Batching randomness.** The verifier samples `ε_i ← EF`.
+c. **Sumcheck.** For `j = 1, …, k_i` the prover sends the constant and quadratic
+   coefficients of the round polynomial, in that order, and the verifier recovers the
+   linear one from `ĥ_{i,j}(0) + ĥ_{i,j}(1) = ĥ_{i,j−1}(γ_{i,j−1})` (for `j = 1`, from
+   `µ̃_i + μ_i·ε_i`); it then samples `γ_{i,j} ← EF`. The polynomial summed is
+
+   `H_i(X) = U_i(X) + ( ⟨c_i(X, ·), f_i(X, ·)⟩ + ⟨d_i(X, ·), v_i(X, ·)⟩ )·ε_i`,
+
+   of degree at most two per variable. Let `μ'_i = ĥ_{i,k_i}(γ_{i,k_i})` and let `f̄_i`,
+   `v̄_i`, `s̄_i`, `r̄_i` be the folds of the main message, the auxiliary message, the masks
+   and the seeds through `γ_i`; `c'_i[j] = ε_i·Σ_b c_i[(b, j)]·eq(b, γ_i)` and likewise
+   `d'_i`, so that `μ'_i = ⟨c'_i, f̄_i⟩ + ⟨d'_i, v̄_i⟩ + ⟨slU_i, s̄_i⟩`.
+d. **Code switch**, if `i < n`. The prover samples a pad `pad_i ← EF^{r_ood,i}` and forms
+   the next oracle's message
+
+   `f_{i+1} = f̄_i`  (`ℓ_i` coordinates),
+   `v_{i+1} = (v̄_i, s̄_i, r̄_i, pad_i)`  (`a_i + p_i + t_i + r_ood,i = 2^{k_{i+1}}·a_{i+1}`),
+
+   arranged into the main and auxiliary blocks of `2^{k_{i+1}}` rows in binary order,
+   samples a fresh `σ_{i+1} ∈ (EF^2)^{k_{i+1}+1}` and fresh seeds, and sends the cap of
+   oracle `i + 1` (which also carries the mask row `g` when `i + 1 = n`). Then:
+
+   - *Out of domain.* The verifier grinds `pow_ood` bits and samples `z_i ← EF` and `β_i ←
+     EF^{r_ood,i}`, resampling `β_i` while it is zero (at most 8 draws). The prover sends
+
+     `y_i = ev(f_{i+1}, z_i) + z_i^{ℓ_i}·ev((v̄_i, s̄_i, r̄_i), z_i) + ⟨β_i, pad_i⟩ ∈ EF`.
+
+     This is CFW's zero-evader of §11, `(r_ood,i, 0)`-private by Lemma 9.4: the pad makes
+     `y_i` uniform and independent of the rest, so `z_i` needs no exclusion, unlike the
+     out-of-domain samples of §12.8 and §12.9, which divide by a vanishing polynomial.
+   - *In domain.* The verifier grinds `pow_query` bits and samples `t_i` indices `x_1, …,
+     x_{t_i}` in `[m_i]`, independently and with replacement, each a bit sample of
+     `log_m_i` bits (§1.5). A query at `x` opens the leaf holding the column `f_i(x)`,
+     which the verifier folds to `f̄_i(x) = Σ_b f_i(x)_b·eq(b, γ_i)`.
+   - *Batching.* The verifier grinds `pow_batch` bits, samples `ρ_i ← EF` and sets `ν =
+     (1, ρ_i, …, ρ_i^{t_i+1})`. With the three families of linear forms on the message
+     `(f_{i+1}, v_{i+1})` of the next oracle —
+
+     the sumcheck form, `c'_i` on `f_{i+1}` and `(d'_i, slU_i, 0^{t_i}, 0^{r_ood,i})` on
+     `v_{i+1}`, with target `μ'_i`;
+     the out-of-domain form, `z_i^j` on `f_{i+1}[j]`, `z_i^{ℓ_i+j}` on `v_{i+1}[j]` for `j
+     < a_i + p_i + t_i` and `β_i[j]` on the pad, with target `y_i`;
+     and, for each sampled `x`, the consistency form `x^{t_i+p_i+j}` on `f_{i+1}[j]`,
+     `x^{t_i+p_i+ℓ_i+j}` on the `v̄_i` part, `x^{t_i+j}` on the `s̄_i` part, `x^j` on the
+     `r̄_i` part and `0` on the pad, with target `f̄_i(x)`, which states that `f̄_i(x)` is
+     the stage-`i` encoding of `(f_{i+1}, v̄_i)` with `(s̄_i, r̄_i)` at `x` —
+
+     both parties take the `ν`-combination of the three families, in that order, giving
+     `c_{i+1}`, `d_{i+1}` and `μ_{i+1}` for the next stage.
+
+#### The base case (normative)
+
+At `i = n`, after step c, CFW Construction 11.1 item 5 with Construction 7.2. The mask row
+`g` was sent with oracle `n` (with oracle 1 when `n = 1`): it is one more row of stage
+`n`'s code with coefficients in `EF`, of message `(f_⋆, v_⋆)` and randomness `(s_⋆,
+r_⋆)`, all four uniform over `EF`, in the row layout of *The stage layout*. The prover
+sends
+
+`μ_⋆ = ⟨c'_n, f_⋆⟩ + ⟨d'_n, v_⋆⟩ + ⟨slU_n, s_⋆⟩`,
+
+the verifier grinds `pow_batch` bits and samples `γ_⋆ ← EF`, and the prover discloses
+
+`(f*, v*, s*, r*) = (f_⋆, v_⋆, s_⋆, r_⋆) + (f̄_n, v̄_n, s̄_n, r̄_n)·γ_⋆`,
+
+that is `ℓ_n + a_n + p_n + t_n` elements of `EF`. The verifier grinds `pow_query` bits,
+samples `t_n` indices in `[m_n]` as in a code switch, and checks
+
+`⟨c'_n, f*⟩ + ⟨d'_n, v*⟩ + ⟨slU_n, s*⟩ = μ_⋆ + μ'_n·γ_⋆`
+
+and, at each sampled `x`, that the leaf opens correctly with `g(x)` taken to be
+
+`g(x) = Enc_n((f*, v*), (s*, r*))(x) − f̄_n(x)·γ_⋆`,
+
+`Enc_n` being the row encoding of stage `n` evaluated at the `x`-th point of `L_n` and
+`f̄_n(x)` the fold of the opened column. The mask row is thus authenticated rather than
+transmitted. The verifier evaluates the encoding only at the `t_n` sampled points.
+
+#### Protocol order (normative)
+
+Every value below is absorbed in the duplex of §1.5 in this order, and every challenge is
+sampled after every earlier prover message, so each depends on all of them. An opened
+Merkle leaf is not absorbed: it is determined by the cap, which is absorbed, and by the
+query indices, and the verifier authenticates it.
+
+1. The binding (§14.2), then the public values.
+2. The cap of oracle 1 — which also carries the mask row `g` when `n = 1`.
+3. `µ̃`.
+4. The `pow_zero` witness; then `ε`, then `β_1, …, β_nvar`.
+5. For `j = 1, …, nvar`: the five coefficients of `ĥ_j`, then `α_j` (for `j = nvar`, resampled
+   out of `{0, 1}`).
+6. `v_A`, `v_B`, `v_C`.
+7. The `pow_batch` witness; then `ρ`.
+8. For `i = 1, …, n`:
+   a. `µ̃_i`; then `ε_i`.
+   b. For `j = 1, …, k_i`: the two coefficients of the round polynomial, then `γ_{i,j}`.
+   c. If `i < n`: the cap of oracle `i + 1` (carrying `g` when `i + 1 = n`); the `pow_ood`
+      witness, then `z_i` and `β_i`; `y_i`; the `pow_query` witness, then the `t_i` query
+      indices; the `pow_batch` witness, then `ρ_i`.
+   d. If `i = n`: `μ_⋆`; the `pow_batch` witness, then `γ_⋆`; the `ℓ_n + a_n + p_n + t_n`
+      disclosed elements, in the order `f*`, `v*`, `s*`, `r*`; the `pow_query` witness,
+      then the `t_n` query indices.
+
+The proof (§14.4) carries, in this order: the cap of oracle 1; `µ̃`; the `pow_zero`
+witness; the coefficients of `ĥ_1, …, ĥ_nvar`; `v_A`, `v_B`, `v_C`; the `pow_batch` witness;
+then, for each stage `i` in order, `µ̃_i`, the round coefficients of its sumcheck, and
+either (`i < n`) the cap of oracle `i + 1`, the `pow_ood` witness, `y_i`, the `pow_query`
+witness, the `pow_batch` witness and the multi-opening of oracle `i`, or (`i = n`) `μ_⋆`,
+the `pow_batch` witness, the disclosure, the `pow_query` witness and the multi-opening of
+oracle `n`. A proof holds `3n + 1` proof-of-work witnesses, a count the configuration
+fixes.
+
+#### Restarts
+
+C restarts an attempt only when a resampling runs out: the last reduction challenge `α_nvar`
+drawn in `{0, 1}` eight times in a row, or a zero `β_i` eight times in a row. The
+probabilities are `(2/|EF|)^8` and `|EF|^{−8·r_ood,i}`, both far below `2^{−128}`, and
+both events are independent of the witness, so they cost no zero knowledge beyond the
+abort term. A restart is a new attempt (counter `a + 1`, fresh entropy, all `2n + 2` forks
+fresh); after `MAX_ATTEMPTS = 8` rejected attempts the prover returns an error and never
+releases a proof of a rejected attempt. A verifier repeats the same resampling rule and
+rejects a proof whose transcript needs a ninth draw.
+
+Nothing else restarts: C has no LogUp fingerprint, no `ζ` to keep out of a domain and no
+batching challenge whose subfield matters, the randomizer of §12.6 and §13.6 having no
+counterpart here.
+
+#### Randomness (refines §14.5)
+
+The generators of §14.5 draw, each element the next of its stream:
+
+1. the reduction's masks: `ξ̄_A`, `ξ̄_B`, `ξ̄_C`, then `ξ` in the order `(u, e)` of *The
+   first oracle*; each `EF` element as its `k` base coordinates in basis order;
+2. stage `i`: `σ_i` in the order `(j, e)` for `j = 0, …, k_i` and `e ∈ {0, 1}`, each as
+   its `k` base coordinates at stage 1 and as one `EF` element later; then the seeds row
+   by row in binary order of the row, `t_i` elements per row;
+3. stage `i`'s pad `pad_i`, in index order;
+4. the base-case mask row: `f_⋆`, `v_⋆`, `s_⋆`, `r_⋆`, in that order;
+5. the salts, tree by tree in commitment order, within a tree leaf by leaf in index
+   order, `SALT_ELEMS` successive elements per leaf.
+
+#### Zero knowledge
+
+C is zero knowledge in every configuration; there is no mode without it.
+
+CFW's argument composes: Theorem 12.2 gives the reduction, honest-verifier zero knowledge
+with the error of the first oracle's encoding and with fresh output (Definition 4.5);
+Theorem 9.12 gives each stage `i < n` and Theorem 8.1 the last; Theorem 4.7 composes them,
+adding the errors. With Reed–Solomon codes and Lemma 3.29 every encoding error is zero, so
+the composite is perfect honest-verifier zero knowledge on fresh inputs. The reduction's
+encoding randomness is exactly the first oracle's mask tuple and seeds, drawn uniformly and
+used nowhere else, which is what makes its output a fresh input of the first stage. Three
+pieces carry the hiding: the outer mask `ξ`, which by Lemma 6.2 makes the reduction's
+`(µ̃, ĥ_1, …, ĥ_nvar)` uniform over the consistent transcripts whatever the witness; the inner
+masks `ξ̄`, which make `(v_A, v_B, v_C)` uniform because `α_nvar² − α_nvar` is invertible; and
+each stage's `σ_i`, which does the same for `(µ̃_i, ĥ_{i,1}, …, ĥ_{i,k_i})`.
+
+*Omitting a coefficient.* The prover sends `d_r1cs − 1` of the `d_r1cs` coefficients of a
+reduction round polynomial and two of the three of a stage round polynomial, the verifier
+recovering the linear one from the round's own check. CFW states this for Construction
+11.1 (§11, *Security*): the check determines that coefficient from the others, so neither
+analysis changes. The same holds in the reduction, whose check has the same shape; and the
+free parameters of the set of consistent transcripts in Lemma 6.2 are exactly `µ̃` and the
+coefficients other than the linear one, so the simulator samples precisely what is sent.
+
+*Accounting.* The salt rule of §12.6 (D4), at every stage: `⌊SALT_ELEMS·log2 p⌋ ≥ 128 +
+log2 m_i`, the leaves of stage `i`'s tree being `m_i`. The statistical total
+holds the salt term and the abort term of *Restarts*; the `2n + 2` bulk generators are the
+computational terms of §1.5. C has no leakage budget of the kind §12.6 computes: it has no
+masked trace, no quotient and no randomizer, and no committed polynomial is opened at a
+verifier-chosen point outside the protocol above.
+
+#### What is CFW's and what is C's own
+
+Everything above is CFW as written, over `EF`, except the following, which this
+specification owes a proof of and does not claim from CFW.
+
+- **The base-field first oracle.** Stage 1's code, encoding, oracle and Merkle leaves are
+  over `F` while the protocol's ring is `EF` (*The first oracle*, points 1–3): the masks
+  written as base coordinates, the extracted codeword shown to be base-field, and the
+  queried answers uniform over `F`. CFW's theorems assume one ring throughout. Everything
+  from the first fold onwards is `EF` and is CFW's.
+- **Salted leaves in place of Appendix B.** Seeds of `t_i` coordinates and salted leaves,
+  by the rule of §1.5, rather than CFW's `t_i + 1` coordinates and unsalted leaves.
+- **The non-interactive compilation.** The duplex of §1.5, the grinding sites above and
+  the restarts turn CFW's honest-verifier zero-knowledge interactive protocol into an
+  argument, as for provers A, A2 and B.
+- **The joining of the reduction and the first stage** with `a_1 > 0` and a stage-1 claim
+  `d_1`, which Theorem 10.2 carries but §11's instantiation sets to zero.
+
+CFW's own proof of the reduction (Theorem 12.2) is a sketch, and this section says so
+rather than treating it as complete.
+
+#### Refusals (normative)
+
+At configuration time, before any commitment, in this order: a value of the configuration
+list (§14.2) not below `p`; an extension other than GL³, GL⁵ (Goldilocks), KB⁵, KB⁶, KB⁸
+(KoalaBear); `d_r1cs ≠ 6`; `d_s ≠ 3`; `n < 1`; `k_i < 1` for some `i`; `k_1 + … + k_n >
+log_witness` (which would leave `ℓ_n < 1`); `t_i < 1` for some `i`; a `salt_elems` other
+than the suite's `SALT_ELEMS`; a grinding site whose bits `g` give `⌊(p − 1)/2^g⌋ + 1 <
+89` (above 24 bits on KoalaBear, 57 on Goldilocks, §12.6); `2^{k_1}·a_1 < k·(5·log_witness
++ 13)`, the reduction's masks not fitting the auxiliary block; `r_ood,i < 1` for some `i <
+n`; `m_i < deg_i` for some `i`; `log_m_i` beyond the two-adicity of `F`, and on KoalaBear
+`log_m_i > 24` (query indices, §1.5); the salt rule `⌊SALT_ELEMS·log2 p⌋ ≥ 128 + log2 m_i`
+failing at some stage; a composed security below 128.00 bits. The calculator
+(`pq-security`) refuses exactly the configurations C refuses.
