@@ -665,8 +665,15 @@ fn role_flag_mix_rejected<S: AirSuite>() -> Vec<Case<S>> {
         assert!((501..1 << QUOTA_BITS).contains(&quota), "{what}: Q2 holds");
         let row = t.wires.flag_rows[i];
         cases.push(
-            Case::new(what, &c, &publics, trace, Verdict::constraint(row))
-                .constraints(Verdict::constraint(row)),
+            Case::with_overrides(
+                what,
+                &c,
+                &publics,
+                &witness,
+                &overrides,
+                Verdict::constraint(row),
+            )
+            .constraints(Verdict::constraint(row)),
         );
     }
     cases
@@ -978,11 +985,12 @@ fn forged_residue_rejected<S: AirSuite>() -> Vec<Case<S>> {
         .trace_with_overrides(&publics, &witness, &overrides)
         .expect("trace");
     assert_eq!(value(&t.circuit, &trace, t.wires.wins), S::F::ONE);
-    cases.push(Case::new(
+    cases.push(Case::with_overrides(
         "residue (q − 1, r + V)",
         &c,
         &publics,
-        trace,
+        &witness,
+        &overrides,
         Verdict::constraint(last_chain_row(&t.circuit, &thr.below)),
     ));
     cases

@@ -388,11 +388,12 @@ fn last_carry_rejected<S: AirSuite>() -> Vec<Case<S>> {
         .collect();
     assert!(carries.iter().all(|x| (-8..=7).contains(x)), "{carries:?}");
     assert_eq!(carries[k - 2], -1, "the carry into the last column");
-    vec![Case::new(
+    vec![Case::with_overrides(
         "excess 2^{bK} − 1",
         &c,
         &publics,
-        trace,
+        &witness,
+        &[],
         Verdict::constraint(t.wires.c5.rows[k - 1]),
     )]
 }

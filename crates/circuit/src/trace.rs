@@ -137,63 +137,11 @@ impl<S: AirSuite> Circuit<S> {
         edit: impl FnOnce(&mut PermWitness<S::F>),
     ) -> Result<Trace<S::F>, WitnessError> {
         let program = &self.program;
-        let overrides: HashMap<usize, S::F> = overrides
-            .iter()
-            .map(|&(w, v)| {
-                self.program.assert_wire(w);
-                (w.index(), v)
-            })
-            .collect();
-        if publics.len() != program.n_public {
-            return Err(WitnessError::PublicLength {
-                expected: program.n_public,
-                got: publics.len(),
-            });
-        }
-        if witness.len() != program.n_witness {
-            return Err(WitnessError::WitnessLength {
-                expected: program.n_witness,
-                got: witness.len(),
-            });
-        }
-
-        let mut values: Vec<S::F> = Vec::with_capacity(program.wires.len());
         let mut calls = CallValues::default();
-        for (index, def) in program.wires.iter().enumerate() {
-            match *def {
-                WireDef::Public { index, .. } => values.push(publics[index]),
-                WireDef::Constant(c) => values.push(c),
-                WireDef::Witness(j) => values.push(witness[j]),
-                // A hint's outputs are consecutive wires: all are pushed with
-                // its first one. Its inputs are earlier wires, all known.
-                WireDef::Hint { out, .. } if out > 0 => {}
-                WireDef::Hint { hint, .. } => {
-                    let h = &program.hints[hint];
-                    debug_assert_eq!(h.first_output as usize, values.len());
-                    let inputs: Vec<S::F> = h.inputs.iter().map(|w| values[w.index()]).collect();
-                    let outputs = (h.f)(&inputs);
-                    if outputs.len() != h.n_out {
-                        return Err(WitnessError::HintArity {
-                            hint,
-                            expected: h.n_out,
-                            got: outputs.len(),
-                        });
-                    }
-                    values.extend(outputs);
-                }
-                // A call's inputs are earlier wires: the calls up to it are
-                // evaluated in schedule order.
-                WireDef::Digest { call, elem } => {
-                    calls.eval_until::<S>(program, call, &values);
-                    values.push(calls.digests[call][elem]);
-                }
-            }
-            // Wire `index` is evaluated (a hint's later outputs with its
-            // first) and no later wire has read it yet.
-            if let Some(&v) = overrides.get(&index) {
-                values[index] = v;
-            }
-        }
+        let values = program.evaluate(publics, witness, overrides, |call, elem, values| {
+            calls.eval_until::<S>(program, call, values);
+            calls.digests[call][elem]
+        })?;
         calls.eval_until::<S>(program, program.calls.len().saturating_sub(1), &values);
 
         let height = self.air.height();
@@ -377,6 +325,78 @@ impl<S: AirSuite> Circuit<S> {
             .get(BYTE_BUS)
             .is_none_or(|tuples| tuples.values().all(|m| m.is_zero()));
         (wires, bytes_balance)
+    }
+}
+
+impl<F: PrimeField64> Program<F> {
+    /// The value of every wire, in declaration order, for `publics` and
+    /// `witness`, with the values of `overrides` replaced: each right after
+    /// its wire is evaluated. `digest(call, elem, values)` is element `elem`
+    /// of call `call`'s digest, the earlier wires holding `values`.
+    pub(crate) fn evaluate(
+        &self,
+        publics: &[F],
+        witness: &[F],
+        overrides: &[(Wire, F)],
+        mut digest: impl FnMut(usize, usize, &[F]) -> F,
+    ) -> Result<Vec<F>, WitnessError> {
+        let overrides: HashMap<usize, F> = overrides
+            .iter()
+            .map(|&(w, v)| {
+                self.assert_wire(w);
+                (w.index(), v)
+            })
+            .collect();
+        if publics.len() != self.n_public {
+            return Err(WitnessError::PublicLength {
+                expected: self.n_public,
+                got: publics.len(),
+            });
+        }
+        if witness.len() != self.n_witness {
+            return Err(WitnessError::WitnessLength {
+                expected: self.n_witness,
+                got: witness.len(),
+            });
+        }
+
+        let mut values: Vec<F> = Vec::with_capacity(self.wires.len());
+        for (index, def) in self.wires.iter().enumerate() {
+            match *def {
+                WireDef::Public { index, .. } => values.push(publics[index]),
+                WireDef::Constant(c) => values.push(c),
+                WireDef::Witness(j) => values.push(witness[j]),
+                // A hint's outputs are consecutive wires: all are pushed with
+                // its first one. Its inputs are earlier wires, all known.
+                WireDef::Hint { out, .. } if out > 0 => {}
+                WireDef::Hint { hint, .. } => {
+                    let h = &self.hints[hint];
+                    debug_assert_eq!(h.first_output as usize, values.len());
+                    let inputs: Vec<F> = h.inputs.iter().map(|w| values[w.index()]).collect();
+                    let outputs = (h.f)(&inputs);
+                    if outputs.len() != h.n_out {
+                        return Err(WitnessError::HintArity {
+                            hint,
+                            expected: h.n_out,
+                            got: outputs.len(),
+                        });
+                    }
+                    values.extend(outputs);
+                }
+                // A call's inputs are earlier wires: the calls up to it are
+                // evaluated in schedule order.
+                WireDef::Digest { call, elem } => {
+                    let value = digest(call, elem, &values);
+                    values.push(value);
+                }
+            }
+            // Wire `index` is evaluated (a hint's later outputs with its
+            // first) and no later wire has read it yet.
+            if let Some(&v) = overrides.get(&index) {
+                values[index] = v;
+            }
+        }
+        Ok(values)
     }
 }
 
