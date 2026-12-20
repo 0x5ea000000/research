@@ -107,7 +107,7 @@ Open: the written zero-knowledge proof of the combination, at the very end and o
 
 ```sh
 cargo test --workspace
-cargo test --release -p pq-prover -p pq-prover-a2 -p pq-prover-b -p pq-circuit -p pq-security -p pq-bench -p pq-air -p pq-statements   # the proving tests (ignored in debug builds)
+cargo test --release -p pq-field -p pq-prover -p pq-prover-a2 -p pq-prover-b -p pq-circuit -p pq-security -p pq-bench -p pq-air -p pq-statements   # the proving tests (ignored in debug builds)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --check
