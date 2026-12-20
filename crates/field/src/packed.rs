@@ -12,7 +12,7 @@ use p3_koala_bear::KoalaBear;
 use rand::Rng;
 use rand::distr::{Distribution, StandardUniform};
 
-use crate::sextic::{D, Kb6, from_flat, mixed_dot_product, mul, square};
+use crate::sextic::{D, Kb6, mixed_dot_product, mul, square};
 
 /// One [`Kb6`] per lane of KoalaBear's own packing.
 pub type PackedKb6 = PackedSextic<<KoalaBear as Field>::Packing>;
@@ -264,11 +264,6 @@ impl<P: PackedField<Scalar = KoalaBear>> BasedVectorSpace<P> for PackedSextic<P>
     fn flatten_to_base(vec: Vec<Self>) -> Vec<P> {
         let coordinates: Vec<[P; D]> = vec.into_iter().map(|x| x.value).collect();
         coordinates.into_flattened()
-    }
-
-    #[inline]
-    fn reconstitute_from_base(vec: Vec<P>) -> Vec<Self> {
-        from_flat(&vec, Self::new)
     }
 }
 

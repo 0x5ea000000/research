@@ -75,14 +75,6 @@ pub(crate) fn mixed_dot_product<R: PrimeCharacteristicRing + Copy, const N: usiz
     array::from_fn(|k| R::dot_product(&array::from_fn(|i| a[i][k]), f))
 }
 
-/// The elements whose coordinates are the consecutive groups of 6 of `flat`.
-#[inline]
-pub(crate) fn from_flat<R: Copy, T>(flat: &[R], new: impl Fn([R; D]) -> T) -> Vec<T> {
-    let (elements, rest) = flat.as_chunks::<D>();
-    assert!(rest.is_empty(), "the length must be a multiple of {D}");
-    elements.iter().map(|&value| new(value)).collect()
-}
-
 /// An element `a_0 + a_1·X + … + a_5·X⁵` of `F_p[X]/(X⁶ + X³ + 1)`, `p` the
 /// order of KoalaBear.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -278,11 +270,6 @@ impl BasedVectorSpace<KoalaBear> for Kb6 {
     fn flatten_to_base(vec: Vec<Self>) -> Vec<KoalaBear> {
         let coordinates: Vec<[KoalaBear; D]> = vec.into_iter().map(|x| x.value).collect();
         coordinates.into_flattened()
-    }
-
-    #[inline]
-    fn reconstitute_from_base(vec: Vec<KoalaBear>) -> Vec<Self> {
-        from_flat(&vec, Self::new)
     }
 }
 
