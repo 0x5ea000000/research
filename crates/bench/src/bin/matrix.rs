@@ -190,8 +190,9 @@
 //!   stem exits with status 2 as well.
 //! - `--suites kb6` selects the KoalaBear suites over KB⁶
 //!   (`SuiteExt::SEXTIC`), alone or joined with suite names; no other name,
-//!   `all` included, selects them. They follow the mixed suites' rule of a
-//!   `--csv` of their own, selected or named by `--keys`. KB⁶ is prover B's
+//!   `all` included, selects them. The extended sweep and its frontier run on
+//!   each of the three (`rows_b::extended_suites`). They follow the mixed
+//!   suites' rule of a `--csv` of their own, selected or named by `--keys`. KB⁶ is prover B's
 //!   alone: with `--prover a` or `a2`, a selection, a key or a CSV
 //!   (`--markdown`) of it exits with status 2.
 //! - `--markdown` on a CSV that holds rows of a mixed suite

@@ -19,7 +19,8 @@
 //! - KB⁶ is prover B's alone and chosen by `--suites kb6` only: no other
 //!   selection holds it, provers A and A2 refuse it, its rows need a CSV of
 //!   their own, whose `--markdown` shows no figure of prover A and adds each
-//!   suite next to itself over KB⁵ and KB⁸.
+//!   suite next to itself over KB⁵ and KB⁸. Its extended sweep runs on each of
+//!   its three suites.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -1827,6 +1828,43 @@ fn kb6_markdown_reads_its_peers_and_siblings() {
     refused(stir, &[], "holds rows of KB⁶: --peers needs b-fri=<stem>");
     refused(stir, &["--peers", "a=four"], "prover A does not take KB⁶");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// KB⁶'s extended sweep and its frontier run on each of its three suites, for
+/// each candidate: in every statement and regime each suite has a row at
+/// blowup 128. (Every other selection sweeps the smallest suite and the best
+/// Goldilocks one: `default_runs_build_the_committed_rows` and the sweeps'
+/// tests of `tests/matrix.rs`.)
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: sizes the sweeps")]
+fn kb6_extended_sweep_covers_every_suite() {
+    let out = scratch("kb6-extended");
+    for (prover, section) in [
+        (Prover::BFri, "fri-extended"),
+        (Prover::BStir, "stir-extended"),
+        (Prover::BWhir, "whir-extended"),
+    ] {
+        let o = matrix(&["--prover", prover.name(), "--sections", section])
+            .args(["--suites", "kb6", "--csv", "kb6", "--dry-run", "--out"])
+            .arg(&out)
+            .output()
+            .expect("run the matrix binary");
+        assert!(o.status.success(), "{o:?}");
+        let (stdout, stderr) = text(&o);
+        // Three suites, two statements, three regimes: 18 cells of three
+        // shapes, and a frontier of seven blowups each.
+        let tag = |s: &str| pq_bench::progress::phase_label(prover, s);
+        let phases = [(tag(section), 18 * rows::TOP), (tag("frontier"), 18 * 7)];
+        assert_eq!(phase_rows(&stdout), phases, "{prover:?}");
+        let at_128: BTreeSet<(Statement, SuiteExt, String)> = listed_keys(&stderr)
+            .iter()
+            .filter_map(|k| Spec::from_key(k))
+            .filter(|s| s.log_blowup == 7)
+            .map(|s| (s.statement, s.suite_ext, format!("{:?}", s.regime)))
+            .collect();
+        assert_eq!(at_128.len(), 18, "{prover:?}: {at_128:?}");
+    }
+    std::fs::remove_dir_all(&out).ok();
 }
 
 /// B-WHIR's whole `--markdown` on a CSV of KB⁶, next to B-FRI's and B-STIR's,
