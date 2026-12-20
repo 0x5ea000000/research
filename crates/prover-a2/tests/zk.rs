@@ -13,6 +13,14 @@
 //!   the main trace. Its proof verifies (the masks are no soundness matter)
 //!   and opens rows of the trace's own low-degree extension; an honest
 //!   proof opens none.
+//! - `masks_differ_between_proofs`: two proofs of one statement and witness
+//!   with different entropy. Their challenges differ, so their openings
+//!   would differ without any mask: the test compares the random parts
+//!   alone (`Z_H·r` in a main or LogUp column, `X^k̂·t_i − t_{i−1}` in
+//!   quotient chunk `i`, the whole of a randomizer column), both at the
+//!   points the first proof opens. They differ in every column at every
+//!   such point; with the same entropy, and on the main trace of two
+//!   provers without masks there, they are equal.
 //! - `opened_values_are_uniform` (release, ignored by default): over 4 000
 //!   proofs each of two witnesses of the gate circuit, the opened values,
 //!   FRI's first sibling value and the final polynomial are uniform and do
@@ -21,17 +29,20 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use common::{Gl3, Instance, Kb5, entropy, for_each_suite, gate, hash, params};
 use p3_challenger::{CanObserve, FieldChallenger, GrindingChallenger};
 use p3_commit::{ExtensionMmcs, OpenedValues};
+use p3_dft::{Radix2DitParallel, TwoAdicSubgroupDft};
 use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use p3_fri::prover::prove_fri;
 use p3_fri::{
     FriParameters, PcsProverTranscript, PcsShape, TwoAdicFriFolding, TwoAdicFriFoldingForMmcs,
 };
 use p3_matrix::Matrix;
+use p3_matrix::bitrev::BitReversibleMatrix;
 use p3_matrix::dense::RowMajorMatrix;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
 use pq_prover::{ProofChallenger, ProofCompression, ProofLeafHasher, ProofRng};
@@ -379,6 +390,160 @@ macro_rules! suite_tests {
                 assert_eq!(rows, queries, "{}: every row is the trace's", S::NAME);
                 cfg.verify(&key.verifier_key(), &inst.publics, &[], &unmasked.bytes)
                     .expect("the masks are no soundness matter");
+            }
+
+            /// A private tree's polynomials (coefficients, `T` rows) and what
+            /// the masks and the randomizer contribute to them.
+            struct Parts {
+                committed: RowMajorMatrix<F>,
+                random: RowMajorMatrix<F>,
+            }
+
+            /// The main, LogUp and quotient trees' parts, read off the
+            /// committed rows: `r` is the coefficients of `w + Z_H·r` from
+            /// `X^|H|` on, `t_i` those of chunk `i < d − 1` from `X^k̂` on.
+            fn parts(cfg: &Cfg, run: &Run) -> Vec<Parts> {
+                let dims = cfg.dims();
+                let chunks = dims.chunks * <EF as BasedVectorSpace<F>>::DIMENSION;
+                let trees = &run.draws.committed[main_tree(run)..];
+                trees
+                    .iter()
+                    .enumerate()
+                    .map(|(tree, rows)| {
+                        let w = rows.width();
+                        let rows = rows.clone().bit_reverse_rows().to_row_major_matrix();
+                        let mut committed =
+                            Radix2DitParallel::default().coset_idft_batch(rows, F::GENERATOR);
+                        committed.values.truncate(w << dims.log_degree);
+                        let c = &committed.values;
+                        let mut random = F::zero_vec(c.len());
+                        // Coefficient `from + j` of column `col` is the mask's
+                        // `j`-th, subtracted from coefficient `j` of column
+                        // `col + shift`.
+                        let mut masks = |from: usize, degree, columns, shift| {
+                            for j in 0..degree {
+                                for col in 0..columns {
+                                    let mask = c[(from + j) * w + col];
+                                    random[(from + j) * w + col] += mask;
+                                    random[j * w + col + shift] -= mask;
+                                }
+                            }
+                        };
+                        if tree + 1 < trees.len() {
+                            masks(1 << dims.log_h, dims.trace_mask, w, 0);
+                        } else {
+                            let k = w - chunks;
+                            masks(dims.chunk_span, dims.quotient_mask, chunks - k, k);
+                            for (to, from) in random.chunks_mut(w).zip(c.chunks(w)) {
+                                to[chunks..].copy_from_slice(&from[chunks..]);
+                            }
+                        }
+                        Parts {
+                            random: RowMajorMatrix::new(random, w),
+                            committed,
+                        }
+                    })
+                    .collect()
+            }
+
+            /// The columns, named, whose random part is the same in `a` and
+            /// in `b` at a point that `a` opens. Checks that `a`'s opened
+            /// values are its committed polynomials' at these points.
+            fn repeated(cfg: &Cfg, a: &Run, b: &Run) -> BTreeSet<(&'static str, usize)> {
+                let dims = cfg.dims();
+                let dft = Default::default();
+                let on_lde = |m| quotient::on_coset(&dft, m, dims.log_lde);
+                let chunks = dims.chunks * <EF as BasedVectorSpace<F>>::DIMENSION;
+                let (pa, pb) = (parts(cfg, a), parts(cfg, b));
+                let names = ["main", "LogUp", "quotient"];
+                assert_eq!(pa.len(), names.len());
+                let main = main_tree(a);
+                // The queries, as rows of the committed order: the
+                // randomizer tells the quotient tree's rows apart.
+                let last = a.proof.opened.len() - 1;
+                let queries: Vec<usize> = a.proof.input_openings[last]
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        a.draws.committed[last]
+                            .row_slices()
+                            .position(|r| r == &row[..])
+                            .expect("a committed row")
+                    })
+                    .collect();
+                let next = a.zeta * F::two_adic_generator(dims.log_h);
+                let mut repeated = BTreeSet::new();
+                for (tree, (pa, pb)) in pa.iter().zip(&pb).enumerate() {
+                    let mut compare = |x: &[EF], y: &[EF]| {
+                        assert_eq!(x.len(), y.len());
+                        for col in (0..x.len()).filter(|&col| x[col] == y[col]) {
+                            repeated.insert(match names[tree] {
+                                "quotient" if col >= chunks => ("randomizer", col - chunks),
+                                name => (name, col),
+                            });
+                        }
+                    };
+                    let opened = &a.proof.opened[main + tree];
+                    assert_eq!(opened.len(), if main + tree == last { 1 } else { 2 });
+                    for (values, point) in opened.iter().zip([a.zeta, next]) {
+                        let powers: Vec<EF> = point.powers().take(1 << dims.log_degree).collect();
+                        assert!(*values == pa.committed.columnwise_dot_product(&powers));
+                        compare(
+                            &pa.random.columnwise_dot_product(&powers),
+                            &pb.random.columnwise_dot_product(&powers),
+                        );
+                    }
+                    let rows = &a.proof.input_openings[main + tree].rows;
+                    let [committed, ra, rb] = [&pa.committed, &pa.random, &pb.random].map(on_lde);
+                    for (row, &query) in rows.iter().zip(&queries) {
+                        let at = |m: &RowMajorMatrix<F>| -> Vec<EF> {
+                            let row = m.row_slice(reversed(query, dims.log_lde)).expect("a row");
+                            row.iter().map(|&v| EF::from(v)).collect()
+                        };
+                        let row: Vec<EF> = row.iter().map(|&v| EF::from(v)).collect();
+                        assert!(row == at(&committed));
+                        compare(&at(&ra), &at(&rb));
+                    }
+                }
+                repeated
+            }
+
+            #[test]
+            fn masks_differ_between_proofs() {
+                let inst = hash::<S>();
+                let cfg = config(&inst);
+                let key = cfg.setup();
+                let dims = cfg.dims();
+                let k = <EF as BasedVectorSpace<F>>::DIMENSION;
+                assert!(
+                    dims.logup_width > 0 && dims.chunks > 1,
+                    "every kind of mask"
+                );
+                let columns = |name, n: usize| (0..n).map(move |col| (name, col));
+                let main: BTreeSet<_> = columns("main", dims.main_width).collect();
+
+                let a = run(&cfg, &key, &inst, 1, None);
+                let b = run(&cfg, &key, &inst, 2, None);
+                let same = repeated(&cfg, &a, &b);
+                assert!(same.is_empty(), "{}: repeated: {same:?}", S::NAME);
+
+                // The same entropy: the same proof, every column repeated.
+                let again = run(&cfg, &key, &inst, 1, None);
+                assert!(a.proof == again.proof && a.bytes == again.bytes);
+                let mut all = main.clone();
+                all.extend(columns("LogUp", dims.logup_width));
+                all.extend(columns("quotient", dims.chunks * k));
+                all.extend(columns("randomizer", k));
+                assert!(repeated(&cfg, &a, &again) == all, "{}: all", S::NAME);
+
+                // Different entropy, the same (zero) masks on the main trace:
+                // its columns alone repeat, though the openings are at other
+                // points.
+                let cheat = Some(Cheat::UnmaskedTrace);
+                let a = run(&cfg, &key, &inst, 1, cheat);
+                let b = run(&cfg, &key, &inst, 2, cheat);
+                assert_ne!(a.zeta, b.zeta);
+                assert!(repeated(&cfg, &a, &b) == main, "{}: main", S::NAME);
             }
 
             #[test]

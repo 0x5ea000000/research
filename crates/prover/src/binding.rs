@@ -227,7 +227,8 @@ pub fn circuit_digest<S: AirSuite>(circuit: &Circuit<S>) -> Digest<S::F> {
 mod tests {
     use p3_field::PrimeCharacteristicRing;
     use pq_primitives::{
-        GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, PROVER_B_PROTOCOLS, bytes_to_elems,
+        GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, PROVER_A2_PROTOCOL, PROVER_B_PROTOCOLS,
+        bytes_to_elems,
     };
 
     use super::*;
@@ -408,11 +409,12 @@ mod tests {
         }
     }
 
-    /// Spec §12.2: prover B absorbs its protocol string `b` between items 2
-    /// and 3, as `[|b|] ‖ bytes_to_elems(b)` with `|b|` the byte length. The
-    /// element after item 2 is therefore `13` in A (item 3's element count)
-    /// and `|b|` in B, and every B protocol string has `|b| ≠ 13`; the
-    /// strings are neither statement IDs nor suite names.
+    /// Spec §12.2, §13.2: provers B and A2 absorb their protocol string `b`
+    /// between items 2 and 3, as `[|b|] ‖ bytes_to_elems(b)` with `|b|` the
+    /// byte length. The element after item 2 is therefore `13` in A (item
+    /// 3's element count) and `|b|` in B and A2: no protocol string has
+    /// `|b| = 13`, and none of B's has the length of A2's. The strings are
+    /// distinct, and neither statement IDs nor suite names.
     fn protocol_strings_are_disjoint_from_statement_ids<S: Suite>() {
         let f = |x: usize| S::F::from_u64(x as u64);
         let names = [
@@ -426,11 +428,15 @@ mod tests {
             GlRpoP2::NAME,
             KbRpoP2::NAME,
         ];
-        for (i, b) in PROVER_B_PROTOCOLS.iter().enumerate() {
+        let protocols = [&PROVER_B_PROTOCOLS[..], &[PROVER_A2_PROTOCOL]].concat();
+        for (i, b) in protocols.iter().enumerate() {
             assert!(b.is_ascii());
             assert!(!names.contains(b), "{b} is a statement ID or suite name");
-            assert!(PROVER_B_PROTOCOLS[..i].iter().all(|o| o != b));
+            assert!(!protocols[..i].contains(b), "{b} names two protocols");
             assert_ne!(b.len(), ConfigParams::LEN, "{b}: |b| = 13");
+        }
+        for b in PROVER_B_PROTOCOLS {
+            assert_ne!(b.len(), PROVER_A2_PROTOCOL.len(), "{b}: |b| is A2's");
         }
         let cfg = config(5);
         let d = digest::<S>(100);
@@ -443,7 +449,7 @@ mod tests {
             let a = Binding::new::<S>(&id, &cfg, &d, &inputs).expect("binding");
             assert_eq!(&a.elems()[..prefix.len()], &prefix[..]);
             assert_eq!(a.elems()[prefix.len()], f(13));
-            for b in PROVER_B_PROTOCOLS {
+            for b in &protocols {
                 let mut b_start = prefix.clone();
                 push_bytes(&mut b_start, b.as_bytes());
                 assert_eq!(b_start[prefix.len()], f(b.len()));
