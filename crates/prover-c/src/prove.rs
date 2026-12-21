@@ -23,6 +23,7 @@ use crate::iopp::{self, FirstOracle, StageRandomness};
 use crate::outer::{self, Masks, Statement, interleave};
 use crate::proof::CProof;
 use crate::rng::Forks;
+use crate::stage::OutOfDraws;
 use crate::transcript;
 
 /// Why no proof was produced.
@@ -195,6 +196,8 @@ where
     }
 
     /// The variables for `publics` and `witness`, checked against every row.
+    /// The check is `R1cs::check`'s, made here on the products that the
+    /// reduction needs, so that they are computed once.
     fn assign(&self, publics: &[S::F], witness: &[S::F]) -> Result<Assigned<S::F>, ProveError> {
         let r1cs = &self.r1cs;
         let main = r1cs
@@ -247,9 +250,9 @@ where
             &mut transcript,
             hooks,
         )
-        .map_err(|_| Restart::LastChallenge)?;
+        .map_err(|OutOfDraws| Restart::LastChallenge)?;
         let iopp = iopp::prove(dims, first, claim, &mut transcript, &mut forks)
-            .map_err(|_| Restart::PadForm)?;
+            .map_err(|OutOfDraws| Restart::PadForm)?;
         let proof = CProof {
             cap,
             reduction,

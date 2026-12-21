@@ -17,7 +17,8 @@
 //!   `every_attempt_rejected_gives_no_proof`.
 //! - `an_independent_verifier_agrees`: the verifier of `common/reference.rs`
 //!   gives the same verdict, reason included, on the honest proofs and on
-//!   1 000 sampled mutations per suite (200 in debug builds).
+//!   1 000 sampled mutations per suite (200 in debug builds); `every_row_*`:
+//!   likewise on a circuit with every kind of row, 100 mutations (20).
 //! - `size_equals_the_calculators`.
 //!
 //! The parameters are taken by hand; no security claim is made on them.
@@ -30,7 +31,7 @@ mod reference;
 
 use std::collections::{BTreeMap, HashSet};
 
-use circuits::{Instance, PATH, entropy, path, small, statements};
+use circuits::{Instance, PATH, entropy, every_row, path, small, statements};
 use common::rng;
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
@@ -221,9 +222,11 @@ fn reordered_path<S: AirSuite>() -> Circuit<S> {
     b.build()
 }
 
-/// The configurations one value of §14.2's list away from `p`, by name. The
-/// two degrees `d_r1cs` and `d_s` are constants, and `n` moves with the
-/// lists.
+/// The configurations one value of §14.2's list away from `p`, by name. Five
+/// values are not changed alone: `d_r1cs` and `d_s` are constants, `k` is the
+/// degree of the type `EF`, a suite has one legal `salt_elems`, and `n` moves
+/// with the lists. `binding_is_the_specified_list` compares the whole list
+/// with the specified one, theirs included.
 fn neighbours(p: &CParams) -> Vec<(&'static str, CParams)> {
     let mut out = Vec::new();
     let mut with = |name, change: &dyn Fn(&mut CParams)| {
@@ -238,10 +241,13 @@ fn neighbours(p: &CParams) -> Vec<(&'static str, CParams)> {
     with("pow_batch", &|p| p.pow.batch += 1);
     with("pow_query", &|p| p.pow.query += 1);
     with("k_1", &|p| p.foldings[0] += 1);
+    with("k_2", &|p| p.foldings[1] += 1);
     with("k_3", &|p| p.foldings[2] -= 1);
     with("log_m_1", &|p| p.log_domains[0] += 1);
+    with("log_m_2", &|p| p.log_domains[1] += 1);
     with("log_m_3", &|p| p.log_domains[2] += 1);
     with("t_1", &|p| p.queries[0] -= 1);
+    with("t_2", &|p| p.queries[1] -= 1);
     with("t_3", &|p| p.queries[2] -= 1);
     with("n", &|p| {
         p.foldings.pop();
@@ -785,50 +791,40 @@ fn mutate(bytes: &mut Vec<u8>, r: &mut rand::rngs::StdRng) {
 /// Fewer in debug builds, where the reference's verifications are slow.
 const MUTATIONS: usize = if cfg!(debug_assertions) { 200 } else { 1000 };
 
-fn an_independent_verifier_agrees<S, EF>()
+/// Proves `inst` under each configuration and gives the proof, each public
+/// value changed and `count` mutations to both verifiers: one verdict, one
+/// reason. Returns how often each reason was given.
+fn both_verifiers<S, EF>(
+    inst: &Instance<S>,
+    configurations: Vec<(CParams, usize)>,
+) -> BTreeMap<String, usize>
 where
     S: AirSuite<F: TwoAdicField + Ord>,
     EF: BExt<S::F>,
 {
-    let inst = path::<S>(1);
     let system = System::<S>::new((inst.circuit)().r1cs().digest_input());
     let bytes = inst.byte_inputs();
     let mut r = rng(17);
-    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
-    let base = inst.config::<EF>().params().clone();
-    let one_stage = CParams {
-        foldings: vec![3],
-        log_domains: vec![base.log_domains[0]],
-        queries: vec![9],
-        ..base.clone()
-    };
-    let no_work = CParams {
-        pow: PowSites::default(),
-        ..base.clone()
-    };
-    for (p, count) in [
-        (base, MUTATIONS / 4),
-        (one_stage, MUTATIONS / 4),
-        (no_work, MUTATIONS / 2),
-    ] {
-        let cfg = CConfig::<S, EF>::new(PATH, (inst.circuit)(), p.clone()).expect("legal");
+    let mut reasons = BTreeMap::new();
+    for (p, count) in configurations {
+        let cfg = CConfig::<S, EF>::new(inst.id, (inst.circuit)(), p.clone()).expect("legal");
         let params = Params {
             aux: p.aux,
             salt: p.salt_elems,
             cap: p.cap_height,
             pow: [p.pow.zero, p.pow.ood, p.pow.batch, p.pow.query],
-            k: p.foldings.clone(),
-            log_m: p.log_domains.clone(),
-            t: p.queries.clone(),
+            k: p.foldings,
+            log_m: p.log_domains,
+            t: p.queries,
         };
         let proof = cfg
             .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(3))
             .expect("proves")
             .bytes;
+        let id = inst.id.name();
         let both = |publics: &[S::F], proof: &[u8]| {
             let ours = cfg.verify(publics, &bytes, proof).map_err(|e| reason(&e));
-            let theirs =
-                reference::verify::<S, EF>(&system, &params, PATH.name(), &bytes, publics, proof);
+            let theirs = reference::verify::<S, EF>(&system, &params, id, &bytes, publics, proof);
             assert_eq!(ours, theirs);
             ours
         };
@@ -847,13 +843,76 @@ where
             *reasons.entry(format!("{verdict:?}")).or_default() += 1;
         }
     }
-    println!("{}: {reasons:?}", S::NAME);
+    println!("{}, {}: {reasons:?}", S::NAME, inst.name);
+    reasons
+}
+
+fn an_independent_verifier_agrees<S, EF>()
+where
+    S: AirSuite<F: TwoAdicField + Ord>,
+    EF: BExt<S::F>,
+{
+    let inst = path::<S>(1);
+    let base = inst.config::<EF>().params().clone();
+    let one_stage = CParams {
+        foldings: vec![3],
+        log_domains: vec![base.log_domains[0]],
+        queries: vec![9],
+        ..base.clone()
+    };
+    let no_work = CParams {
+        pow: PowSites::default(),
+        ..base.clone()
+    };
+    let reasons = both_verifiers::<S, EF>(
+        &inst,
+        vec![
+            (base, MUTATIONS / 4),
+            (one_stage, MUTATIONS / 4),
+            (no_work, MUTATIONS / 2),
+        ],
+    );
     for kind in ["Decode", "Pow", "Merkle(1)", "Merkle(3)", "BaseCase"] {
         assert!(
             reasons.keys().any(|k| k.starts_with(kind)),
             "no mutation reaches {kind}"
         );
     }
+}
+
+/// The same on every kind of row: the path circuit has no byte check, no
+/// compression and no sponge of several blocks.
+fn an_independent_verifier_agrees_on_every_row<S, EF>()
+where
+    S: AirSuite<F: TwoAdicField + Ord>,
+    EF: BExt<S::F>,
+{
+    let inst = every_row::<S>();
+    let p = CParams {
+        pow: PowSites::default(),
+        ..inst.config::<EF>().params().clone()
+    };
+    both_verifiers::<S, EF>(&inst, vec![(p, MUTATIONS / 10)]);
+}
+
+#[test]
+fn every_row_gl_p2() {
+    an_independent_verifier_agrees_on_every_row::<GlP2, Gl3>();
+}
+
+#[test]
+fn every_row_gl_rpo() {
+    an_independent_verifier_agrees_on_every_row::<GlRpo, Gl3>();
+}
+
+#[test]
+fn every_row_kb_p2() {
+    an_independent_verifier_agrees_on_every_row::<KbP2, Kb5>();
+}
+
+#[test]
+fn every_row_kb_rpo() {
+    an_independent_verifier_agrees_on_every_row::<KbRpo, Kb5>();
 }
 
 /// The whole proof against the calculator's size model: every part that the

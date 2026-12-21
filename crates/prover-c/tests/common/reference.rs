@@ -1,8 +1,17 @@
-//! A plain verifier of prover C written from spec §14 alone: from the
-//! library it takes the fields, the proof hash with its duplex
-//! (`pq_primitives`) and the system's serialization, which it expands into
-//! explicit matrices. Everything is computed by the specification's
-//! formulas, without the crate's shortcuts.
+//! A plain verifier of prover C written from spec §14 alone. What it does not
+//! compute itself, and whose errors it would not see:
+//!
+//! - the fields and their extensions, the latter through prover B's trait
+//!   `BExt`;
+//! - from `pq_primitives`, the leaf hash, the compression, `bytes_to_elems`
+//!   and the reference duplex (`ProofTranscript`: absorption, samples, query
+//!   indices and the proof-of-work check);
+//! - the system's serialization (`R1cs::digest_input`), which the caller
+//!   gives and which it expands into explicit matrices;
+//! - from the test helpers (`common`), `eq` and `pow`.
+//!
+//! Nothing comes from the crate under test, and everything is computed by the
+//! specification's formulas, without the crate's shortcuts.
 //!
 //! Where §14 fixes no order between two checks it takes the crate's, so that
 //! the two give one reason: a stage's opening before the next proof of work,

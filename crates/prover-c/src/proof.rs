@@ -42,7 +42,9 @@ where
     }
 
     /// The proof of the configuration `dims` that `bytes` encode, every
-    /// length but the openings' from the configuration. It never panics.
+    /// length but the openings' from the configuration. For the lengths
+    /// [`Dims::new`] gives ([`crate::CConfig::dims`]) it never panics,
+    /// whatever the bytes; lengths set by hand are not checked.
     ///
     /// # Errors
     ///
