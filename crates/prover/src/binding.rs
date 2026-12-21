@@ -158,26 +158,13 @@ impl<F: PrimeField64> Binding<F> {
         circuit_digest: &Digest<F>,
         byte_inputs: &[&[u8]],
     ) -> Result<Self, ByteInputsError> {
-        let expected = statement.byte_lengths();
-        if byte_inputs.len() != expected.len()
-            || byte_inputs.iter().zip(expected).any(|(b, &n)| b.len() != n)
-        {
-            return Err(ByteInputsError {
-                expected: expected.to_vec(),
-                got: byte_inputs.iter().map(|b| b.len()).collect(),
-            });
-        }
-        assert_eq!(
-            circuit_digest.0.len(),
-            S::DIGEST_LEN,
-            "a circuit digest of D elements"
-        );
-        let mut elems = Self::statement_prefix::<S>(statement);
-        push_list(&mut elems, &config.values().map(element::<F>));
-        push_list(&mut elems, &circuit_digest.0);
-        for bytes in byte_inputs {
-            push_bytes(&mut elems, bytes);
-        }
+        let elems = binding_elems::<S>(
+            statement,
+            None,
+            &config.values(),
+            circuit_digest,
+            byte_inputs,
+        )?;
         Ok(Self { elems })
     }
 
@@ -195,6 +182,54 @@ impl<F: PrimeField64> Binding<F> {
     pub fn elems(&self) -> &[F] {
         &self.elems
     }
+}
+
+/// The layout of §2.6 O6 (module documentation): items 1–2, the protocol
+/// string `protocol` of a prover that has one (spec §14.2; prover A has
+/// none), the configuration list `config`, the circuit digest and the byte
+/// inputs. [`Binding::new`] is this function with prover A's list.
+///
+/// # Errors
+///
+/// Byte inputs of another count or length than the statement's, checked
+/// before anything is built.
+///
+/// # Panics
+///
+/// If `circuit_digest` is not `S::DIGEST_LEN` elements or a configuration
+/// value is not below `p`: neither may come from a verifier's input.
+pub fn binding_elems<S: Suite>(
+    statement: &StatementId,
+    protocol: Option<&str>,
+    config: &[usize],
+    circuit_digest: &Digest<S::F>,
+    byte_inputs: &[&[u8]],
+) -> Result<Vec<S::F>, ByteInputsError> {
+    let expected = statement.byte_lengths();
+    if byte_inputs.len() != expected.len()
+        || byte_inputs.iter().zip(expected).any(|(b, &n)| b.len() != n)
+    {
+        return Err(ByteInputsError {
+            expected: expected.to_vec(),
+            got: byte_inputs.iter().map(|b| b.len()).collect(),
+        });
+    }
+    assert_eq!(
+        circuit_digest.0.len(),
+        S::DIGEST_LEN,
+        "a circuit digest of D elements"
+    );
+    let mut elems = Binding::statement_prefix::<S>(statement);
+    if let Some(protocol) = protocol {
+        push_bytes(&mut elems, protocol.as_bytes());
+    }
+    let config: Vec<S::F> = config.iter().map(|&v| element(v)).collect();
+    push_list(&mut elems, &config);
+    push_list(&mut elems, &circuit_digest.0);
+    for bytes in byte_inputs {
+        push_bytes(&mut elems, bytes);
+    }
+    Ok(elems)
 }
 
 /// An integer below `p` as one element.
@@ -463,6 +498,11 @@ mod tests {
                 push_bytes(&mut b_start, b.as_bytes());
                 assert_eq!(b_start[prefix.len()], f(b.len()));
                 assert_ne!(b_start[prefix.len()], a.elems()[prefix.len()]);
+                // The rest is A's layout.
+                let whole =
+                    binding_elems::<S>(&id, Some(b), &cfg.values(), &d, &inputs).expect("binding");
+                assert_eq!(whole, [&b_start[..], &a.elems()[prefix.len()..]].concat());
+                assert!(binding_elems::<S>(&id, Some(b), &cfg.values(), &d, &[]).is_err());
             }
         }
     }

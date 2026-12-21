@@ -43,7 +43,9 @@ mod rng;
 pub mod statements;
 mod zk;
 
-pub use binding::{Binding, ByteInputsError, ConfigParams, StatementId, circuit_digest};
+pub use binding::{
+    Binding, ByteInputsError, ConfigParams, StatementId, binding_elems, circuit_digest,
+};
 pub use challenger::ProofChallenger;
 pub use proof_hash::{ProofCompression, ProofLeafHasher};
 pub use rng::{BulkRng, ProofRng, os_entropy};

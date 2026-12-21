@@ -1,8 +1,9 @@
 //! C's dependencies: from Plonky3 only crates prover B uses, unpatched at the
 //! workspace's revision, never a protocol crate; from prover A's crate only
-//! the generators and their entropy, statement IDs and the byte-input error;
-//! the test hooks behind a feature that is off by default; and never the calculator, whose figures C's lengths
-//! are compared with (`tests/config.rs`).
+//! the generators and their entropy, statement IDs, the binding's layout and
+//! the byte-input error; the test hooks behind a feature that is off by
+//! default; and never the calculator, whose figures C's lengths are compared
+//! with (`tests/config.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ const PQ_PROVER_ITEMS: &[&str] = &[
     "ByteInputsError",
     "ProofRng",
     "StatementId",
+    "binding_elems",
     "os_entropy",
 ];
 

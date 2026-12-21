@@ -16,7 +16,7 @@ pq-circuit.workspace = true
 # The proof hash, digests and the suites.
 pq-primitives.workspace = true
 # Only the items `tests/deps.rs` permits: the generators and the entropy,
-# statement IDs, the byte-input check.
+# statement IDs, the binding's layout with its byte-input check.
 pq-prover.workspace = true
 # B's Merkle trees, transcript, FFT wrapper, extensions, canonical encoding,
 # and the salt and proof-of-work rules.
