@@ -28,7 +28,6 @@ use crate::outer::{self, Masks, Statement, interleave};
 use crate::proof::CProof;
 use crate::rng::Forks;
 use crate::stage::OutOfDraws;
-use crate::transcript;
 
 /// Why no proof was produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +167,44 @@ where
         Ok((proven, draws))
     }
 
+    /// [`Self::prove_with_entropy`] with the challenges `challenges` in place
+    /// of the duplex's samples and the faults `faults`, which may set one
+    /// class of the attempt's randomness to zero (feature `test-config`).
+    ///
+    /// The challenges are the honest verifier's randomness of a
+    /// zero-knowledge test, which gives the same ones to the simulator
+    /// ([`Self::simulate`]) and to [`Self::verify_programmed`]. Proof of work
+    /// is drawn from the challenges too, so the configuration must grind
+    /// nowhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove_with_entropy`].
+    ///
+    /// # Panics
+    ///
+    /// If a grinding site has bits, or the challenges run out.
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn prove_programmed(
+        &self,
+        publics: &[S::F],
+        witness: &[S::F],
+        byte_inputs: &[&[u8]],
+        entropy: impl FnMut() -> Result<[u8; 32], String>,
+        challenges: &[S::F],
+        faults: &Faults,
+    ) -> Result<Proven, ProveError> {
+        assert_eq!(
+            self.dims.pow,
+            crate::config::PowSites::default(),
+            "a programmed transcript grinds nowhere"
+        );
+        let mut draws = Vec::new();
+        let mut hooks = Hooks::new(faults, &mut draws).with_program(challenges);
+        self.prove_hooked(publics, witness, byte_inputs, entropy, &mut hooks)
+    }
+
     /// A proof for the values `variables` of the constraint system's
     /// variables, **which it does not check**, with the change `cheat` of one
     /// message (feature `test-config`). Over an extension `T` of the base
@@ -182,7 +219,9 @@ where
     /// # Panics
     ///
     /// On another number of public values or variables, and for a change that
-    /// does not apply ([`Cheat`]).
+    /// does not apply ([`Cheat`]). Over an extension it also panics on
+    /// variables that violate a constraint, the claim it then checks on the
+    /// lifted rows failing: only over the base field are they unchecked.
     #[cfg(feature = "test-config")]
     #[doc(hidden)]
     pub fn prove_unchecked<T>(
@@ -310,16 +349,24 @@ where
     {
         let dims = &self.dims;
         let mut forks = Forks::new(&mut root, self.bulk, dims.stages.len());
-        let masks = Masks::<EF>::draw(&mut forks.reduction, dims.log_witness);
+        let mut masks = Masks::<EF>::draw(&mut forks.reduction, dims.log_witness);
+        hooks.reduction_masks(&mut masks);
         let head = &dims.stages[0];
         let aux = masks.aux_block(head.row.aux << head.log_fold);
-        let randomness = StageRandomness::first(dims, &mut forks);
-        let first =
-            FirstOracle::<S, EF>::commit(dims, assigned.main.clone(), aux, randomness, &mut forks);
+        let mut randomness = StageRandomness::first(dims, &mut forks);
+        hooks.stage_randomness(&mut randomness);
+        let first = FirstOracle::<S, EF>::commit_hooked(
+            dims,
+            assigned.main.clone(),
+            aux,
+            randomness,
+            &mut forks,
+            hooks,
+        );
         hooks.committed(&first);
 
         let cap = first.cap().clone();
-        let mut transcript = transcript::start::<S>(binding, publics);
+        let mut transcript = hooks.transcript::<S>(binding, publics);
         cap.iter().for_each(|d| transcript.observe_digest(d));
         let statement = Statement {
             r1cs: &self.r1cs,

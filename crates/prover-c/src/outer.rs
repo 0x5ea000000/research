@@ -29,7 +29,7 @@ use crate::stage::{Claim, LinearForm, OutOfDraws, bind, resample, sum_blocks};
 
 /// The terms `ŝ_e·pow_e` of the outer mask polynomial, and the coefficients
 /// sent of a round polynomial.
-const TERMS: usize = D_R1CS - 1;
+pub(crate) const TERMS: usize = D_R1CS - 1;
 
 /// The masks of the reduction (spec §14.6, *The first oracle*). Secret, so
 /// without `Debug`.
@@ -56,6 +56,20 @@ impl<EF: Field> Masks<EF> {
                 .map(|c| core::array::from_fn(|e| c[e]))
                 .collect(),
         }
+    }
+
+    /// The inner masks set to zero: no mask on the values `v_M` (feature
+    /// `test-config`), to show what a zero-knowledge test catches.
+    #[cfg(feature = "test-config")]
+    pub(crate) fn zero_inner(&mut self) {
+        self.inner = [EF::ZERO; 3];
+    }
+
+    /// The outer mask set to zero: no mask on the sumcheck's messages
+    /// (feature `test-config`).
+    #[cfg(feature = "test-config")]
+    pub(crate) fn zero_outer(&mut self) {
+        self.outer.iter_mut().for_each(|x| *x = [EF::ZERO; TERMS]);
     }
 
     /// The first oracle's auxiliary block of `len` coordinates: the masks'

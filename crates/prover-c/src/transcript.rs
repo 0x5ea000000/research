@@ -40,3 +40,17 @@ pub(crate) fn start<S: Suite>(binding: &[S::F], publics: &[S::F]) -> Transcript<
     transcript.observe_slice(publics);
     transcript
 }
+
+/// [`start`] with `challenges` served in place of every sample (feature
+/// `test-config`): the honest-verifier randomness that a test gives to the
+/// prover, to the simulator and to the verifier alike.
+#[cfg(feature = "test-config")]
+pub(crate) fn programmed<S: Suite>(
+    binding: &[S::F],
+    publics: &[S::F],
+    challenges: &[S::F],
+) -> Transcript<S> {
+    let mut transcript = Transcript::programmed(binding, challenges.to_vec());
+    transcript.observe_slice(publics);
+    transcript
+}

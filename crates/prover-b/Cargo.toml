@@ -46,6 +46,9 @@ parallel = ["p3-dft/parallel", "p3-matrix/parallel", "dep:rayon"]
 # The transcript's operation log (`Transcript::log`), for tests that compare
 # the prover's and the verifier's transcripts.
 log = []
+# `Transcript::programmed`: samples given in advance instead of drawn from
+# the duplex, for the zero-knowledge simulators of the tests.
+program = []
 # Per-phase wall-clock timers of the prover (`profile`), for the benchmarks;
 # the proof bytes do not depend on it.
 profile = []

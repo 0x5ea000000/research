@@ -97,9 +97,28 @@ where
         randomness: StageRandomness<S::F, EF>,
         forks: &mut Forks<S>,
     ) -> Self {
+        Self::commit_hooked(dims, main, aux, randomness, forks, &Hooks::<S::F>::none())
+    }
+
+    /// [`Self::commit`] with the test hooks `hooks`.
+    ///
+    /// # Panics
+    ///
+    /// If a length is not the first stage's.
+    pub(crate) fn commit_hooked(
+        dims: &Dims,
+        main: Vec<S::F>,
+        aux: Vec<S::F>,
+        randomness: StageRandomness<S::F, EF>,
+        forks: &mut Forks<S>,
+        hooks: &Hooks<'_, S::F>,
+    ) -> Self {
         let stage = &dims.stages[0];
-        let base_mask =
-            (dims.stages.len() == 1).then(|| mask_row(&stage.row, &mut forks.base_case));
+        let base_mask = (dims.stages.len() == 1).then(|| {
+            let mut g = mask_row(&stage.row, &mut forks.base_case);
+            hooks.base_row(&mut g);
+            g
+        });
         let StageRandomness { mask, seeds } = randomness;
         let rows = Rows {
             main,
@@ -107,13 +126,14 @@ where
             mask: mask.base_slots(),
             seed: seeds,
         };
-        let oracle = Oracle::commit(
+        let oracle = Oracle::commit_hooked(
             stage,
             rows,
             mask,
             base_mask.as_ref(),
             dims.salt_elems,
             &mut forks.salts,
+            hooks,
         );
         Self { oracle, base_mask }
     }
@@ -231,7 +251,7 @@ impl From<OutOfDraws> for VerifyError {
 
 /// The queried points with their folded columns, in draw order, repeats
 /// included. `folds` holds one value per leaf of `leaves`.
-fn query_columns<F: TwoAdicField, EF: Copy>(
+pub(crate) fn query_columns<F: TwoAdicField, EF: Copy>(
     stage: &Stage,
     queries: &[usize],
     leaves: &[usize],
@@ -312,8 +332,11 @@ where
         let tree = later.as_ref().map_or(&first.tree, |o| &o.tree);
 
         // The next oracle.
-        let pad: Vec<EF> = draw(&mut forks.pads[i], stage.pad);
-        let StageRandomness { mask, seeds } = StageRandomness::<EF, EF>::draw(next, i + 1, forks);
+        let mut pad: Vec<EF> = draw(&mut forks.pads[i], stage.pad);
+        hooks.pad(&mut pad);
+        let mut randomness = StageRandomness::<EF, EF>::draw(next, i + 1, forks);
+        hooks.stage_randomness(&mut randomness);
+        let StageRandomness { mask, seeds } = randomness;
         let rows = Rows {
             main: row.main.clone(),
             aux: next_aux(&row, &pad),
@@ -321,15 +344,18 @@ where
             seed: seeds,
         };
         if i + 2 == n {
-            base_mask = Some(mask_row(&next.row, &mut forks.base_case));
+            let mut g = mask_row(&next.row, &mut forks.base_case);
+            hooks.base_row(&mut g);
+            base_mask = Some(g);
         }
-        let oracle = Oracle::commit(
+        let oracle = Oracle::commit_hooked(
             next,
             rows,
             mask,
             base_mask.as_ref(),
             dims.salt_elems,
             &mut forks.salts,
+            hooks,
         );
         let cap = oracle.tree.cap().clone();
         cap.iter().for_each(|d| transcript.observe_digest(d));

@@ -1,26 +1,65 @@
 //! The test hooks: forced draws of the reduction's last challenge, forced
-//! restarts and the messages a cheating prover changes ([`Faults`]), and the
-//! record of what each attempt committed ([`Draws`]). They exist with the
-//! feature `test-config` only; without it every hook of [`Hooks`] does
-//! nothing, and those that take a message give it back.
+//! restarts, the messages a cheating prover changes and the class of its
+//! randomness it sets to zero ([`Faults`]), the verifier's randomness given
+//! in advance, and the record of what each attempt committed ([`Draws`]).
+//! They exist with the feature `test-config` only; without it every hook of
+//! [`Hooks`] does nothing, and those that take a message give it back.
 
 use core::marker::PhantomData;
 
 use p3_field::{Algebra, Field, TwoAdicField};
 use pq_primitives::Suite;
-use pq_prover_b::Transcript;
 use pq_prover_b::field::BExt;
 use pq_prover_b::merkle::MultiOpening;
+use pq_prover_b::{Mat, Transcript};
 
 #[cfg(feature = "test-config")]
 use crate::cheat::{self, Cheat, Part};
 use crate::code::Rows;
 use crate::config::{Dims, PowSites, Stage};
-use crate::iopp::FirstOracle;
+use crate::iopp::{FirstOracle, StageRandomness};
+#[cfg(feature = "test-config")]
+use crate::mask::StageMask;
+use crate::outer::Masks;
 use crate::proof::CProof;
 #[cfg(feature = "test-config")]
 use crate::prove::Proven;
 use crate::stage::{Claim, Folded, OutOfDomain};
+use crate::transcript;
+
+/// A class of an attempt's one-time randomness (spec §14.5). A test sets one
+/// class to zero, one at a time, to show that a zero-knowledge test catches
+/// its loss; a prover that releases a proof never does.
+#[cfg(feature = "test-config")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MaskClass {
+    /// The reduction's inner masks `ξ̄_A`, `ξ̄_B`, `ξ̄_C`.
+    Inner,
+    /// The reduction's outer mask `ξ`.
+    Outer,
+    /// Every stage's mask tuple `σ_i`.
+    StageMasks,
+    /// Every stage's seeds.
+    Seeds,
+    /// Every code switch's pad.
+    Pads,
+    /// The base-case mask row `g`.
+    BaseCase,
+    /// The Merkle salts.
+    Salts,
+}
+
+/// Every class, for a test that takes them one at a time.
+#[cfg(feature = "test-config")]
+pub const MASK_CLASSES: [MaskClass; 7] = [
+    MaskClass::Inner,
+    MaskClass::Outer,
+    MaskClass::StageMasks,
+    MaskClass::Seeds,
+    MaskClass::Pads,
+    MaskClass::BaseCase,
+    MaskClass::Salts,
+];
 
 /// Draws and restarts forced on given attempts, and what the prover changes.
 #[cfg(feature = "test-config")]
@@ -34,6 +73,8 @@ pub struct Faults {
     pub pad_form: Vec<usize>,
     /// The message that every attempt changes.
     pub cheat: Option<Cheat>,
+    /// The class of its randomness that every attempt sets to zero.
+    pub zeroed: Option<MaskClass>,
 }
 
 /// A released proof and every attempt's record.
@@ -112,6 +153,9 @@ pub(crate) struct Hooks<'a, F> {
     /// by coordinates, if the prover's witness is not over the base field.
     #[cfg(feature = "test-config")]
     pub(crate) extension_main: Option<Vec<F>>,
+    /// The challenges given in advance, in place of the duplex's.
+    #[cfg(feature = "test-config")]
+    program: Option<&'a [F]>,
     _marker: PhantomData<&'a F>,
 }
 
@@ -130,6 +174,8 @@ impl<'a, F: Field> Hooks<'a, F> {
             drawn: 0,
             #[cfg(feature = "test-config")]
             extension_main: None,
+            #[cfg(feature = "test-config")]
+            program: None,
             _marker: PhantomData,
         }
     }
@@ -141,6 +187,91 @@ impl<'a, F: Field> Hooks<'a, F> {
             faults: Some(faults),
             draws: Some(draws),
             ..Self::none()
+        }
+    }
+
+    /// These hooks with the challenges `challenges` in place of the duplex's
+    /// samples.
+    #[cfg(feature = "test-config")]
+    #[must_use]
+    pub(crate) fn with_program(mut self, challenges: &'a [F]) -> Self {
+        self.program = Some(challenges);
+        self
+    }
+
+    /// The transcript a proof starts from: the duplex of §1.5 over the
+    /// binding and the public values, or, with challenges given in advance,
+    /// one that serves them instead of sampling.
+    pub(crate) fn transcript<S: Suite<F = F>>(
+        &self,
+        binding: &[F],
+        publics: &[F],
+    ) -> Transcript<S> {
+        #[cfg(feature = "test-config")]
+        if let Some(challenges) = self.program {
+            return transcript::programmed::<S>(binding, publics, challenges);
+        }
+        transcript::start::<S>(binding, publics)
+    }
+
+    /// Whether the attempt sets the class `class` of its randomness to zero.
+    #[cfg(feature = "test-config")]
+    fn zeroes(&self, class: MaskClass) -> bool {
+        self.faults.is_some_and(|f| f.zeroed == Some(class))
+    }
+
+    /// The reduction's masks, zeroed by class.
+    pub(crate) fn reduction_masks<EF: Field>(&self, masks: &mut Masks<EF>) {
+        #[cfg(feature = "test-config")]
+        {
+            if self.zeroes(MaskClass::Inner) {
+                masks.zero_inner();
+            }
+            if self.zeroes(MaskClass::Outer) {
+                masks.zero_outer();
+            }
+        }
+    }
+
+    /// A stage's mask tuple and seeds, zeroed by class.
+    pub(crate) fn stage_randomness<T: Field, EF: Field>(
+        &self,
+        randomness: &mut StageRandomness<T, EF>,
+    ) {
+        #[cfg(feature = "test-config")]
+        {
+            if self.zeroes(MaskClass::StageMasks) {
+                randomness.mask = StageMask::zeroed(randomness.mask.log_rows());
+            }
+            if self.zeroes(MaskClass::Seeds) {
+                randomness.seeds.iter_mut().for_each(|x| *x = T::ZERO);
+            }
+        }
+    }
+
+    /// A code switch's pad, zeroed by class.
+    pub(crate) fn pad<EF: Field>(&self, pad: &mut [EF]) {
+        #[cfg(feature = "test-config")]
+        if self.zeroes(MaskClass::Pads) {
+            pad.iter_mut().for_each(|x| *x = EF::ZERO);
+        }
+    }
+
+    /// The base-case mask row, zeroed by class.
+    pub(crate) fn base_row<EF: Field>(&self, g: &mut Rows<EF>) {
+        #[cfg(feature = "test-config")]
+        if self.zeroes(MaskClass::BaseCase) {
+            for part in [&mut g.main, &mut g.aux, &mut g.mask, &mut g.seed] {
+                part.iter_mut().for_each(|x| *x = EF::ZERO);
+            }
+        }
+    }
+
+    /// A tree's salts, zeroed by class.
+    pub(crate) fn salts(&self, salts: &mut Mat<F>) {
+        #[cfg(feature = "test-config")]
+        if self.zeroes(MaskClass::Salts) {
+            salts.values.iter_mut().for_each(|x| *x = F::ZERO);
         }
     }
 

@@ -139,7 +139,7 @@ fn test_hooks_are_off_by_default() {
     let lines: Vec<&str> = manifest.lines().collect();
     assert!(lines.contains(&"default = [\"parallel\"]"));
     assert!(lines.contains(&"parallel = [\"dep:rayon\", \"pq-prover-b/parallel\"]"));
-    assert!(lines.contains(&"test-config = [\"pq-prover-b/log\"]"));
+    assert!(lines.contains(&"test-config = [\"pq-prover-b/log\", \"pq-prover-b/program\"]"));
 }
 
 #[test]

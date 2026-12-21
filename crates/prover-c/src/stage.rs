@@ -374,6 +374,31 @@ where
         salt_elems: usize,
         salt_rng: &mut ProofRng<S>,
     ) -> Self {
+        Self::commit_hooked(
+            stage,
+            rows,
+            mask,
+            g,
+            salt_elems,
+            salt_rng,
+            &Hooks::<S::F>::none(),
+        )
+    }
+
+    /// [`Self::commit`] with the test hooks `hooks`.
+    ///
+    /// # Panics
+    ///
+    /// If the rows are not the stage's.
+    pub(crate) fn commit_hooked(
+        stage: &Stage,
+        rows: Rows<T>,
+        mask: StageMask<EF>,
+        g: Option<&Rows<EF>>,
+        salt_elems: usize,
+        salt_rng: &mut ProofRng<S>,
+        hooks: &Hooks<'_, S::F>,
+    ) -> Self {
         assert!(
             rows.fits(&stage.row, 1 << stage.log_fold),
             "the stage's rows"
@@ -383,7 +408,8 @@ where
         if let Some(g) = g {
             mats.push(Arc::new(encode_rows(&stage.row, g, stage.log_domain)));
         }
-        let leaf_salts = salts(salt_rng, 1 << stage.log_domain, salt_elems);
+        let mut leaf_salts = salts(salt_rng, 1 << stage.log_domain, salt_elems);
+        hooks.salts(&mut leaf_salts);
         let (_, tree) = merkle::commit::<S>(&mats, Some(leaf_salts), stage.cap_height, None);
         Self { rows, mask, tree }
     }
