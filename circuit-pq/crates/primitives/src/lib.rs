@@ -24,8 +24,8 @@ pub use lottery::{lottery_constants, t0_constant, t1_constant, threshold, wins};
 pub use merkle::{Imt, ImtError, MerklePath, SparseTree, imt_leaf, path_root};
 pub use proof_hash::{
     PROVER_A2_PROTOCOL, PROVER_B_FRI, PROVER_B_PROTOCOLS, PROVER_B_STIR, PROVER_B_WHIR,
-    ProofTranscript, proof_compress, proof_leaf_hash, proof_rate, proof_rng_ctr_block,
-    proof_rng_ctr_stream, proof_rng_stream,
+    PROVER_C_PROTOCOL, ProofTranscript, proof_compress, proof_leaf_hash, proof_rate,
+    proof_rng_ctr_block, proof_rng_ctr_stream, proof_rng_stream,
 };
 pub use rpo::{
     CirculantRpo, GL_RPO_MDS_FIRST_ROW, KB_RPO_MDS_FIRST_ROW, KbRpoPermutation,

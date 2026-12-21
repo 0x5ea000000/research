@@ -158,26 +158,13 @@ impl<F: PrimeField64> Binding<F> {
         circuit_digest: &Digest<F>,
         byte_inputs: &[&[u8]],
     ) -> Result<Self, ByteInputsError> {
-        let expected = statement.byte_lengths();
-        if byte_inputs.len() != expected.len()
-            || byte_inputs.iter().zip(expected).any(|(b, &n)| b.len() != n)
-        {
-            return Err(ByteInputsError {
-                expected: expected.to_vec(),
-                got: byte_inputs.iter().map(|b| b.len()).collect(),
-            });
-        }
-        assert_eq!(
-            circuit_digest.0.len(),
-            S::DIGEST_LEN,
-            "a circuit digest of D elements"
-        );
-        let mut elems = Self::statement_prefix::<S>(statement);
-        push_list(&mut elems, &config.values().map(element::<F>));
-        push_list(&mut elems, &circuit_digest.0);
-        for bytes in byte_inputs {
-            push_bytes(&mut elems, bytes);
-        }
+        let elems = binding_elems::<S>(
+            statement,
+            None,
+            &config.values(),
+            circuit_digest,
+            byte_inputs,
+        )?;
         Ok(Self { elems })
     }
 
@@ -195,6 +182,54 @@ impl<F: PrimeField64> Binding<F> {
     pub fn elems(&self) -> &[F] {
         &self.elems
     }
+}
+
+/// The layout of §2.6 O6 (module documentation): items 1–2, the protocol
+/// string `protocol` of a prover that has one (spec §14.2; prover A has
+/// none), the configuration list `config`, the circuit digest and the byte
+/// inputs. [`Binding::new`] is this function with prover A's list.
+///
+/// # Errors
+///
+/// Byte inputs of another count or length than the statement's, checked
+/// before anything is built.
+///
+/// # Panics
+///
+/// If `circuit_digest` is not `S::DIGEST_LEN` elements or a configuration
+/// value is not below `p`: neither may come from a verifier's input.
+pub fn binding_elems<S: Suite>(
+    statement: &StatementId,
+    protocol: Option<&str>,
+    config: &[usize],
+    circuit_digest: &Digest<S::F>,
+    byte_inputs: &[&[u8]],
+) -> Result<Vec<S::F>, ByteInputsError> {
+    let expected = statement.byte_lengths();
+    if byte_inputs.len() != expected.len()
+        || byte_inputs.iter().zip(expected).any(|(b, &n)| b.len() != n)
+    {
+        return Err(ByteInputsError {
+            expected: expected.to_vec(),
+            got: byte_inputs.iter().map(|b| b.len()).collect(),
+        });
+    }
+    assert_eq!(
+        circuit_digest.0.len(),
+        S::DIGEST_LEN,
+        "a circuit digest of D elements"
+    );
+    let mut elems = Binding::statement_prefix::<S>(statement);
+    if let Some(protocol) = protocol {
+        push_bytes(&mut elems, protocol.as_bytes());
+    }
+    let config: Vec<S::F> = config.iter().map(|&v| element(v)).collect();
+    push_list(&mut elems, &config);
+    push_list(&mut elems, &circuit_digest.0);
+    for bytes in byte_inputs {
+        push_bytes(&mut elems, bytes);
+    }
+    Ok(elems)
 }
 
 /// An integer below `p` as one element.
@@ -228,7 +263,7 @@ mod tests {
     use p3_field::PrimeCharacteristicRing;
     use pq_primitives::{
         GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, PROVER_A2_PROTOCOL, PROVER_B_PROTOCOLS,
-        bytes_to_elems,
+        PROVER_C_PROTOCOL, bytes_to_elems,
     };
 
     use super::*;
@@ -409,12 +444,12 @@ mod tests {
         }
     }
 
-    /// Spec §12.2, §13.2: provers B and A2 absorb their protocol string `b`
-    /// between items 2 and 3, as `[|b|] ‖ bytes_to_elems(b)` with `|b|` the
-    /// byte length. The element after item 2 is therefore `13` in A (item
-    /// 3's element count) and `|b|` in B and A2: no protocol string has
-    /// `|b| = 13`, and none of B's has the length of A2's. The strings are
-    /// distinct, and neither statement IDs nor suite names.
+    /// Spec §12.2, §13.2, §14.2: provers B, A2 and C absorb their protocol
+    /// string `b` between items 2 and 3, as `[|b|] ‖ bytes_to_elems(b)` with
+    /// `|b|` the byte length. The element after item 2 is therefore `13` in A
+    /// (item 3's element count) and `|b|` in the others: no protocol string
+    /// has `|b| = 13`, and no two provers' strings have one length. The
+    /// strings are distinct, and neither statement IDs nor suite names.
     fn protocol_strings_are_disjoint_from_statement_ids<S: Suite>() {
         let f = |x: usize| S::F::from_u64(x as u64);
         let names = [
@@ -428,7 +463,11 @@ mod tests {
             GlRpoP2::NAME,
             KbRpoP2::NAME,
         ];
-        let protocols = [&PROVER_B_PROTOCOLS[..], &[PROVER_A2_PROTOCOL]].concat();
+        let protocols = [
+            &PROVER_B_PROTOCOLS[..],
+            &[PROVER_A2_PROTOCOL, PROVER_C_PROTOCOL],
+        ]
+        .concat();
         for (i, b) in protocols.iter().enumerate() {
             assert!(b.is_ascii());
             assert!(!names.contains(b), "{b} is a statement ID or suite name");
@@ -437,7 +476,12 @@ mod tests {
         }
         for b in PROVER_B_PROTOCOLS {
             assert_ne!(b.len(), PROVER_A2_PROTOCOL.len(), "{b}: |b| is A2's");
+            assert_ne!(b.len(), PROVER_C_PROTOCOL.len(), "{b}: |b| is C's");
         }
+        assert_eq!(
+            (PROVER_A2_PROTOCOL.len(), PROVER_C_PROTOCOL.len()),
+            (21, 20)
+        );
         let cfg = config(5);
         let d = digest::<S>(100);
         for (id, inputs) in [
@@ -454,6 +498,11 @@ mod tests {
                 push_bytes(&mut b_start, b.as_bytes());
                 assert_eq!(b_start[prefix.len()], f(b.len()));
                 assert_ne!(b_start[prefix.len()], a.elems()[prefix.len()]);
+                // The rest is A's layout.
+                let whole =
+                    binding_elems::<S>(&id, Some(b), &cfg.values(), &d, &inputs).expect("binding");
+                assert_eq!(whole, [&b_start[..], &a.elems()[prefix.len()..]].concat());
+                assert!(binding_elems::<S>(&id, Some(b), &cfg.values(), &d, &[]).is_err());
             }
         }
     }
