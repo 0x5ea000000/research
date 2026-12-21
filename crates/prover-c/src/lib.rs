@@ -24,12 +24,15 @@
 //! extensions, element encoding and salts are prover B's; the constraint
 //! system is `pq-circuit`'s (`Circuit::r1cs`).
 //!
-//! The test hooks (forced restarts and draws, the attempts' draws) are in
-//! `hooks`, inert without the feature `test-config`.
+//! The test hooks (forced restarts and draws, the attempts' draws, a prover
+//! that cheats: `cheat`) are in `hooks`, inert without the feature
+//! `test-config`.
 
 #![forbid(unsafe_code)]
 
 pub mod base_case;
+#[cfg(feature = "test-config")]
+mod cheat;
 pub mod code;
 pub mod config;
 mod hooks;
@@ -47,6 +50,7 @@ pub mod verify;
 #[cfg(feature = "test-config")]
 #[doc(hidden)]
 pub mod testing {
+    pub use crate::cheat::{Cheat, Part};
     pub use crate::hooks::{Draws, Faults};
 }
 

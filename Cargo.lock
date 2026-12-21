@@ -963,6 +963,7 @@ dependencies = [
  "pq-prover",
  "pq-prover-a2",
  "pq-prover-b",
+ "pq-prover-c",
  "pq-security",
  "pq-statements",
  "rayon",

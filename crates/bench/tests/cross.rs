@@ -1,16 +1,16 @@
-//! The five-prover cross-check (design §Verification): prover A
-//! (`pq-prover`, and the circuit it proves), prover A2 (`pq-prover-a2`) and
+//! The six-prover cross-check (design §Verification): prover A
+//! (`pq-prover`, and the circuit it proves), prover A2 (`pq-prover-a2`),
 //! prover B (`pq-prover-b`) with each of its candidates, FRI, STIR and WHIR,
-//! accept the same witnesses and reject the same mutations, on the six
-//! suites.
+//! and prover C (`pq-prover-c`) accept the same witnesses and reject the
+//! same mutations, on the six suites.
 //!
 //! - `honest_vectors_agree_and_proofs_not_interchangeable`: the committed
 //!   test vectors (`vectors/<suite>`: ZKTransfer, PoL, PoQ in its three
-//!   roles) prove and verify under A's, A2's, B-FRI's, B-STIR's and B-WHIR's
-//!   zero-knowledge provers, with the vectors' outputs; one exchange per
-//!   statement: every prover's proof given to every other prover's verifier
-//!   (A's as its `postcard` bytes, A2's and B's decoded as A's proof by A) is
-//!   rejected, never with a panic (spec §2.6 N6). Each prover has an
+//!   roles) prove and verify under A's, A2's, B-FRI's, B-STIR's, B-WHIR's
+//!   and C's zero-knowledge provers, with the vectors' outputs; one exchange
+//!   per statement: every prover's proof given to every other prover's
+//!   verifier (A's as its `postcard` bytes, the others' decoded as A's proof
+//!   by A) is rejected, never with a panic (spec §2.6 N6). Each prover has an
 //!   encoding of its own, so such a proof may be refused when it is decoded,
 //!   before the transcript's binding is tested: the test prints which check
 //!   refused it. The B candidates' proofs given to one another on every
@@ -42,14 +42,25 @@
 //!   `inventory_verdicts_agree`.
 //! - `b_inventory_verdicts_agree_on_kb6_full_sweep` (ignored, release): the
 //!   same with every sweep cell.
+//! - `c_inventory_verdicts_agree`: C's verdict, its verifier's on its proof
+//!   of the case's assignment, unchecked (`CConfig::prove_unchecked`), is the
+//!   circuit's own check on every case of the inventory that is public
+//!   values, witness values and replaced wires. The others edit the trace,
+//!   which C does not have: the sweeps, Link and Hold among them. No case is
+//!   left to a full sweep; debug builds run the byte-range cases only.
+//! - `c_proofs_do_not_cross_extensions`: a proof of C over one extension
+//!   given to C's verifier over another of the same field is rejected.
 //! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
 //!   (`gl-rpo-p2`, `kb-rpo-p2`) given to the same prover's verifier under
 //!   its RPO parent (`gl-rpo`, `kb-rpo`), and the other way round, is
 //!   rejected, never with a panic, for A, A2, B-FRI, B-STIR and B-WHIR; the
 //!   two suites share the statement, its vectors and the encoding, so each
-//!   proof must decode and be refused by a check on its content.
+//!   proof must decode and be refused by a check on its content. C's proofs
+//!   under another suite are in `pq-prover-c`'s `tests/prove.rs`
+//!   (`another_binding_is_rejected`).
 //!
-//! Every test but those on KB⁶ (kb-p2 alone) runs on the six suites; the mixed
+//! Every test but those on KB⁶ (kb-p2 alone) and on C's extensions (gl-p2 and
+//! kb-p2) runs on the six suites; the mixed
 //! suites read their parent's vectors.
 
 use std::collections::HashMap;
@@ -60,7 +71,7 @@ use std::time::Instant;
 
 use p3_field::TwoAdicField;
 use pq_air::AirSuite;
-use pq_circuit::mutations::{Case, inventory};
+use pq_circuit::mutations::{Case, CircuitRef, inventory, path_circuit, path_io, path_witness};
 use pq_circuit::statements::encoding::{
     PublicEncodingError, pol_public_values, pol_witness, poq_public_values, poq_witness,
     transfer_public_values, transfer_witness,
@@ -68,18 +79,20 @@ use pq_circuit::statements::encoding::{
 use pq_circuit::statements::pol::{PolVerifyError, pol_circuit};
 use pq_circuit::statements::poq::{PoqVerifyError, poq_circuit};
 use pq_circuit::statements::transfer::{TransferVerifyError, transfer_circuit};
-use pq_circuit::{Circuit, TestConfigSuite, VerifyError as AVerifyError, test_config};
-use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite};
+use pq_circuit::{Circuit, R1cs, TestConfigSuite, VerifyError as AVerifyError, test_config};
+use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, path_root};
 use pq_prover::statements::{ZkPol, ZkPoq, ZkTransfer};
 use pq_prover::{StatementId, ZkParams};
 use pq_prover_a2::{A2Key, A2Params, GlA2Config, KbA2Config, VerifyError};
-use pq_prover_b::field::{BExt, Gl3, Kb5, Kb6};
+use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::iopp::Iopp;
 use pq_prover_b::iopp::fri::FriParams;
 use pq_prover_b::iopp::stir::{self, Stir, StirParams};
 use pq_prover_b::iopp::whir::{self, Whir, WhirParams};
 use pq_prover_b::stark::{BParams, PowSites, Prepared};
 use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri, ProofShape, StatementVerifyError};
+use pq_prover_c::{CConfig, CParams, VerifyError as CVerifyError, config::PowSites as CPowSites};
+use pq_security::prover_c::{self as c_calculator, CPow, CShape};
 use pq_security::{BaseField, Extension, Grinding, HashConfig};
 use pq_statements::vectors::{PolCase, PoqCase, TransferCase, read_vectors};
 use rayon::prelude::*;
@@ -202,6 +215,48 @@ fn a2_params<S: AirSuite>(num_queries: usize, cap_height: usize) -> A2Params {
         cap_height,
         salt_elems: pq_prover::salt_elems::<S>(),
     }
+}
+
+/// C's configuration of the cross-check: blowup 2, 8 queries a stage, no
+/// proof of work, two stages or, from `2^14` variables on, three, their
+/// lengths the calculator's. Not a secure configuration either: a false
+/// statement is rejected at the base case, whatever the queries.
+fn c_config<S: AirSuite, EF: BExt<S::F>>(id: StatementId, circuit: &Circuit<S>) -> CConfig<S, EF>
+where
+    S::F: TwoAdicField + Ord,
+{
+    let shape = CShape::from_r1cs(&circuit.r1cs());
+    let foldings = if shape.log_witness < 14 {
+        vec![2, 2]
+    } else {
+        vec![5, 4, 3]
+    };
+    let queries = vec![8; foldings.len()];
+    let (cap_height, salt_elems) = (2, pq_prover_b::zk::salt_elems::<S::F>());
+    let hash = HashConfig::of_suite::<S>();
+    let ext = Extension {
+        field: hash.field,
+        degree: EF::DIMENSION,
+    };
+    let sized = c_calculator::CParams {
+        log_blowup: 1,
+        foldings: foldings.clone(),
+        queries: queries.clone(),
+        pow: CPow::default(),
+        cap_height,
+        salt: salt_elems,
+    };
+    let dims = c_calculator::dims_for(&shape, &sized, ext, &hash).expect("C's lengths");
+    let params = CParams {
+        aux: dims.stages[0].aux,
+        foldings,
+        log_domains: dims.stages.iter().map(|s| s.log_domain).collect(),
+        queries,
+        pow: CPowSites::default(),
+        cap_height,
+        salt_elems,
+    };
+    CConfig::new(id, circuit, params).expect("C's configuration")
 }
 
 /// A circuit shared by the provers of a case.
@@ -627,6 +682,73 @@ fn b_inventory_verdicts_agree_on_kb6_full_sweep() {
     b_inventory_agree_on_kb6(Sweep::Full);
 }
 
+/// A case's constraint system, and C on it.
+type Compiled<S, EF> = (R1cs<<S as Suite>::F>, CConfig<S, EF>);
+
+/// C on every inventory case that has a counterpart without a trace: its
+/// verdict is the circuit's own check, which is A's, A2's and B's verdict in
+/// [`inventory_agree`].
+fn c_inventory_agree<S: AirSuite, EF: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let release = !cfg!(debug_assertions);
+    let (mut total, mut accepted, mut edited) = (0, 0, 0);
+    for m in inventory::<S>() {
+        if !release && !in_debug(m.name) {
+            continue;
+        }
+        let t = Instant::now();
+        let cases = (m.cases)();
+        let (proven, others): (Vec<_>, Vec<_>) =
+            cases.iter().partition(|case| case.wire_inputs().is_some());
+        edited += others.len();
+        let mut prepared: HashMap<usize, Compiled<S, EF>> = HashMap::new();
+        let key = |c: &CircuitRef<S>| Arc::as_ptr(c) as *const () as usize;
+        for case in &proven {
+            prepared
+                .entry(key(case.circuit_ref()))
+                .or_insert_with(|| (case.circuit().r1cs(), c_config(CROSS, case.circuit())));
+        }
+        let ok = proven
+            .par_iter()
+            .filter(|case| {
+                let what = format!("{} {} {}", S::NAME, m.name, case.label);
+                let check = case.circuit().check(&case.trace(), &case.publics).is_ok();
+                let (r1cs, by_c) = &prepared[&key(case.circuit_ref())];
+                let (witness, overrides) = case.wire_inputs().expect("no trace edited");
+                let variables = r1cs
+                    .assign(&case.publics, witness, overrides)
+                    .expect("lengths");
+                let proof = by_c
+                    .prove_unchecked(&case.publics, &variables, &[], || Ok(entropy(1)), None)
+                    .unwrap_or_else(|e| panic!("{what}: C's unchecked prover failed: {e}"))
+                    .bytes;
+                let accepts = by_c.verify(&case.publics, &[], &proof).is_ok();
+                assert_eq!(accepts, check, "{what}: C's verdict, the circuit's check");
+                check
+            })
+            .count();
+        total += proven.len();
+        accepted += ok;
+        if !proven.is_empty() {
+            println!(
+                "{} {}: {} cases proven by C, {ok} accepted, {} edit the trace, {:.1} s",
+                S::NAME,
+                m.name,
+                proven.len(),
+                others.len(),
+                t.elapsed().as_secs_f64()
+            );
+        }
+    }
+    println!(
+        "{}: {total} cases proven by C, {accepted} accepted, {edited} edit the trace",
+        S::NAME
+    );
+    assert!(total > accepted && (accepted > 0 || !release));
+}
+
 // ---------------------------------------------------------------------------
 // Honest vectors, and proofs of one prover given to the other.
 
@@ -735,6 +857,19 @@ impl From<StatementVerifyError> for Refusal {
     }
 }
 
+impl From<CVerifyError> for Refusal {
+    fn from(e: CVerifyError) -> Self {
+        let words = e.to_string();
+        match e {
+            CVerifyError::Publics { .. } | CVerifyError::ByteInputs(_) => Self::Instance(words),
+            CVerifyError::Decode(_) => Self::Decode(words),
+            CVerifyError::Pow(_) | CVerifyError::OutOfDraws | CVerifyError::Stages(_) => {
+                Self::Proof(words)
+            }
+        }
+    }
+}
+
 /// The refusal of `verify`, which must be an `Err` and not panic.
 fn rejected<E: Into<Refusal>>(what: &str, verify: impl FnOnce() -> Result<(), E>) -> Refusal {
     match catch_unwind(AssertUnwindSafe(verify)) {
@@ -814,11 +949,11 @@ fn a_verdict_tells_the_instance_from_the_proof() {
 
 /// One statement case `c`: A (`a`), A2 (`a2`, with the case's public values,
 /// witness and byte inputs `io`, the outputs among the public values), B-FRI
-/// (`bf`), B-STIR (`bs`) and B-WHIR (`bw`) each prove and verify it, agree on
-/// its outputs, and each rejects the others' proofs (`label` names the
-/// case).
+/// (`bf`), B-STIR (`bs`), B-WHIR (`bw`) and C (`pc`, with `io` too) each prove
+/// and verify it, agree on its outputs, and each rejects the others' proofs
+/// (`label` names the case).
 macro_rules! exchange {
-    ($a:expr, $a2:expr, $io:expr, $bf:expr, $bs:expr, $bw:expr, $c:expr, $label:expr) => {{
+    ($a:expr, $a2:expr, $io:expr, $bf:expr, $bs:expr, $bw:expr, $pc:expr, $c:expr, $label:expr) => {{
         let (a, bf, bs, bw, c, label) = (&$a, &$bf, &$bs, &$bw, $c, $label);
         let (pa, out_a) = a.prove(&c.public, &c.witness).expect("A proves");
         a.verify(&c.public, &out_a, &pa).expect("A verifies");
@@ -837,19 +972,38 @@ macro_rules! exchange {
         let (publics, witness, inputs): A2Io<'_, <S as Suite>::F> = $io;
         let p2 = S::a2_prove(a2, &publics, &witness, &inputs);
         S::a2_verify(a2, &publics, &inputs, &p2).expect("A2 verifies");
+        let c_config: &CConfig<S, EF> = &$pc;
+        let pc = c_config
+            .prove_with_entropy(&publics, &witness, &inputs, || Ok(entropy(1)))
+            .expect("C proves")
+            .bytes;
+        let c_verify = |proof: &[u8]| c_config.verify(&publics, &inputs, proof);
+        c_verify(&pc).expect("C verifies");
+        for (from, proof) in [
+            ("A", &a_bytes),
+            ("A2", &p2),
+            ("B-FRI", &pf),
+            ("B-STIR", &ps),
+            ("B-WHIR", &pw),
+        ] {
+            rejects_foreign(&format!("{label}: {from}'s proof to C"), || c_verify(proof));
+        }
         for (from, proof) in [
             ("A", &a_bytes),
             ("B-FRI", &pf),
             ("B-STIR", &ps),
             ("B-WHIR", &pw),
+            ("C", &pc),
         ] {
             rejects_foreign(&format!("{label}: {from}'s proof to A2"), || {
                 S::a2_verify(a2, &publics, &inputs, proof)
             });
         }
-        rejects_foreign(&format!("{label}: A2's proof to A"), || {
-            a_verdict(&p2, |p| a.verify(&c.public, &c.outputs, p))
-        });
+        for (from, proof) in [("A2", &p2), ("C", &pc)] {
+            rejects_foreign(&format!("{label}: {from}'s proof to A"), || {
+                a_verdict(proof, |p| a.verify(&c.public, &c.outputs, p))
+            });
+        }
         let b_proofs: [(&str, &[u8]); 3] = [("B-FRI", &pf), ("B-STIR", &ps), ("B-WHIR", &pw)];
         let b_verify = |to: &str, proof: &[u8]| match to {
             "B-FRI" => bf.verify(&c.public, &c.outputs, proof),
@@ -863,6 +1017,7 @@ macro_rules! exchange {
             rejects_foreign(&format!("{label}: A2's proof to {to}"), || {
                 b_verify(to, &p2)
             });
+            rejects_foreign(&format!("{label}: C's proof to {to}"), || b_verify(to, &pc));
         }
         for (from, proof) in b_proofs {
             rejects_foreign(&format!("{label}: {from}'s proof to A"), || {
@@ -931,6 +1086,7 @@ macro_rules! vectors_tests {
                 bf,
                 BTransfer::<S, EF, Stir>::new(b.clone(), sp).expect("B-STIR"),
                 BTransfer::<S, EF, Whir>::new(b.clone(), wp).expect("B-WHIR"),
+                c_config::<S, EF>(StatementId::ZK_TRANSFER, &transfer_circuit::<S>()),
                 &v.transfer,
                 format!("{name} transfer")
             );
@@ -943,6 +1099,7 @@ macro_rules! vectors_tests {
                 bf,
                 BPol::<S, EF, Stir>::new(b.clone(), sp).expect("B-STIR"),
                 BPol::<S, EF, Whir>::new(b.clone(), wp).expect("B-WHIR"),
+                c_config::<S, EF>(StatementId::POL, &pol_circuit::<S>()),
                 &v.pol,
                 format!("{name} pol")
             );
@@ -953,9 +1110,10 @@ macro_rules! vectors_tests {
             let bs = BPoq::<S, EF, Stir>::new(b.clone(), sp).expect("B-STIR");
             let bw = BPoq::<S, EF, Whir>::new(b, wp).expect("B-WHIR");
             let a2 = a2(StatementId::POQ, poq_circuit::<S>());
+            let pc = c_config::<S, EF>(StatementId::POQ, &poq_circuit::<S>());
             for (role, c) in v.poq.iter().enumerate() {
                 let io = poq_io::<S>(c);
-                exchange!(a, a2, io, bf, bs, bw, c, format!("{name} poq {role}"));
+                exchange!(a, a2, io, bf, bs, bw, pc, c, format!("{name} poq {role}"));
             }
         }
     };
@@ -984,6 +1142,11 @@ macro_rules! suite {
             fn inventory_verdicts_agree_full_sweep() {
                 inventory_agree::<$s, $ef>(Sweep::Full);
             }
+
+            #[test]
+            fn c_inventory_verdicts_agree() {
+                c_inventory_agree::<$s, $ef>();
+            }
         }
     };
 }
@@ -994,6 +1157,47 @@ suite!(kb_p2, KbP2, Kb5, 24, 9, 5);
 suite!(kb_rpo, KbRpo, Kb5, 24, 9, 5);
 suite!(gl_rpo_p2, GlRpoP2, Gl3, 12, 4, 3);
 suite!(kb_rpo_p2, KbRpoP2, Kb5, 24, 9, 5);
+
+// ---------------------------------------------------------------------------
+// C over two extensions of one field.
+
+/// C's proof over `Src` of a Merkle path, and its verifier over `Target`: the
+/// proof verifies over `Src` and is rejected over `Target`.
+fn c_extension_does_not_cross<S: AirSuite, Src: BExt<S::F>, Target: BExt<S::F>>()
+where
+    S::F: TwoAdicField + Ord,
+{
+    let circuit = path_circuit::<S>(1).circuit;
+    let (sk, path, leaf) = path_io::<S>(1, 1, &[]);
+    let publics = path_root::<S>(&leaf, &path).0;
+    let witness = path_witness::<S>(&sk, &path);
+    let from = c_config::<S, Src>(CROSS, &circuit);
+    let to = c_config::<S, Target>(CROSS, &circuit);
+    let proof = from
+        .prove_with_entropy(&publics, &witness, &[], || Ok(entropy(1)))
+        .expect("C proves")
+        .bytes;
+    from.verify(&publics, &[], &proof).expect("C verifies");
+    let what = format!(
+        "{} path: C's proof of degree {} to C of degree {}",
+        S::NAME,
+        Src::DIMENSION,
+        Target::DIMENSION
+    );
+    rejects_foreign(&what, || to.verify(&publics, &[], &proof));
+}
+
+#[test]
+fn c_proofs_do_not_cross_extensions() {
+    c_extension_does_not_cross::<GlP2, Gl3, Gl5>();
+    c_extension_does_not_cross::<GlP2, Gl5, Gl3>();
+    c_extension_does_not_cross::<KbP2, Kb5, Kb6>();
+    c_extension_does_not_cross::<KbP2, Kb5, Kb8>();
+    c_extension_does_not_cross::<KbP2, Kb6, Kb5>();
+    c_extension_does_not_cross::<KbP2, Kb6, Kb8>();
+    c_extension_does_not_cross::<KbP2, Kb8, Kb5>();
+    c_extension_does_not_cross::<KbP2, Kb8, Kb6>();
+}
 
 // ---------------------------------------------------------------------------
 // A mixed suite and its RPO parent.

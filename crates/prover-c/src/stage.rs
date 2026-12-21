@@ -212,6 +212,25 @@ where
     T: Field,
     EF: BExt<S::F> + Algebra<T>,
 {
+    sumcheck_from(mask.sum(), first, rows, mask, claim, transcript)
+}
+
+/// [`prove_sumcheck`] with the mask sum `mask_sum`, `mask`'s but for the
+/// cheating prover of the tests.
+pub(crate) fn sumcheck_from<S, T, EF>(
+    mask_sum: EF,
+    first: bool,
+    rows: &Rows<T>,
+    mask: &StageMask<EF>,
+    claim: Claim<EF>,
+    transcript: &mut Transcript<S>,
+) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
+where
+    S: Suite,
+    S::F: TwoAdicField,
+    T: Field,
+    EF: BExt<S::F> + Algebra<T>,
+{
     // One round, on the message as committed or as folded so far.
     fn round<S, T, EF>(
         main: &[T],
@@ -237,7 +256,6 @@ where
         (sent, gamma, bind(main, gamma), bind(aux, gamma))
     }
 
-    let mask_sum = mask.sum();
     transcript.observe_ext(&mask_sum);
     let epsilon: EF = transcript.sample_ext();
     let Claim { mut form, value } = claim;

@@ -28,8 +28,8 @@ default = ["parallel"]
 # Multi-threaded linear forms, FFTs and hashing.
 parallel = ["dep:rayon", "pq-prover-b/parallel"]
 # Test-only entry points, hidden from the documentation: the prover with
-# forced restarts and the record of each attempt's draws (`prove_traced`),
-# the verifier with forced draws of the last reduction challenge
+# forced restarts and the record of each attempt's draws (`prove_traced`), a
+# prover that checks nothing and may cheat (`prove_unchecked`), the verifier with forced draws of the last reduction challenge
 # (`verify_with_last_draws`).
 test-config = []
 
@@ -48,5 +48,7 @@ pq-prover-b = { workspace = true, features = ["log"] }
 # (`tests/config.rs`, `tests/iopp.rs`); C's code never depends on it.
 pq-security.workspace = true
 rand = { workspace = true, features = ["std_rng"] }
+# The proof fuzzer runs its mutants in parallel (`tests/fuzz.rs`).
+rayon.workspace = true
 # The digests of the pinned proofs.
 sha2.workspace = true

@@ -9,12 +9,16 @@
 
 use core::fmt;
 
-use p3_field::TwoAdicField;
+#[cfg(feature = "test-config")]
+use p3_field::ExtensionField;
+use p3_field::{Algebra, Field, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::WitnessError;
 use pq_prover::{ByteInputsError, ProofRng, os_entropy};
 use pq_prover_b::field::BExt;
 
+#[cfg(feature = "test-config")]
+use crate::cheat::Cheat;
 use crate::config::{CConfig, MAX_ATTEMPTS};
 use crate::hooks::Hooks;
 #[cfg(feature = "test-config")]
@@ -85,11 +89,11 @@ pub struct Proven {
 }
 
 /// What every attempt proves: the main block of the first oracle's message
-/// and the interleaved tables of `Az`, `Bz`, `Cz`. Secret, so without
-/// `Debug`.
-struct Assigned<F> {
+/// and the interleaved tables of `Az`, `Bz`, `Cz`, over `F` but for the
+/// cheating prover of the tests. Secret, so without `Debug`.
+struct Assigned<F, T = F> {
     main: Vec<F>,
-    products: [Vec<F>; 3],
+    products: [Vec<T>; 3],
 }
 
 impl<S, EF> CConfig<S, EF>
@@ -164,22 +168,97 @@ where
         Ok((proven, draws))
     }
 
+    /// A proof for the values `variables` of the constraint system's
+    /// variables, **which it does not check**, with the change `cheat` of one
+    /// message (feature `test-config`). Over an extension `T` of the base
+    /// field the first oracle holds the variables' first coordinates, while
+    /// the reduction and the first stage run on the variables themselves.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove_with_entropy`], but for the satisfaction of the
+    /// system.
+    ///
+    /// # Panics
+    ///
+    /// On another number of public values or variables, and for a change that
+    /// does not apply ([`Cheat`]).
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn prove_unchecked<T>(
+        &self,
+        publics: &[S::F],
+        variables: &[T],
+        byte_inputs: &[&[u8]],
+        entropy: impl FnMut() -> Result<[u8; 32], String>,
+        cheat: Option<Cheat>,
+    ) -> Result<Proven, ProveError>
+    where
+        T: ExtensionField<S::F>,
+        EF: Algebra<T>,
+    {
+        assert_eq!(publics.len(), self.r1cs.num_public(), "public values");
+        assert_eq!(variables.len(), self.r1cs.num_witness(), "variables");
+        let binding = self.binding(byte_inputs).map_err(ProveError::ByteInputs)?;
+        let half = 1 << self.dims.log_witness;
+        let mut z = T::zero_vec(2 * half);
+        z[0] = T::ONE;
+        for (z, &x) in z[1..].iter_mut().zip(publics) {
+            *z = x.into();
+        }
+        z[half..half + variables.len()].copy_from_slice(variables);
+        let coordinates = |x: &T| x.as_basis_coefficients_slice().to_vec();
+        let main: Vec<S::F> = z[half..].iter().map(|x| coordinates(x)[0]).collect();
+        let faults = Faults {
+            cheat,
+            ..Faults::default()
+        };
+        let mut unused = Vec::new();
+        let mut hooks = Hooks::new(&faults, &mut unused);
+        if T::DIMENSION > 1 {
+            hooks.extension_main = Some(z[half..].iter().flat_map(coordinates).collect());
+        }
+        let assigned = Assigned {
+            products: self.r1cs.products(&z).map(|t| interleave(&t)),
+            main,
+        };
+        let witness = &assigned.main;
+        self.attempts(&assigned, publics, witness, &binding, entropy, &mut hooks)
+    }
+
     fn prove_hooked(
         &self,
         publics: &[S::F],
         witness: &[S::F],
         byte_inputs: &[&[u8]],
-        mut entropy: impl FnMut() -> Result<[u8; 32], String>,
+        entropy: impl FnMut() -> Result<[u8; 32], String>,
         hooks: &mut Hooks<'_, S::F>,
     ) -> Result<Proven, ProveError> {
         let binding = self.binding(byte_inputs).map_err(ProveError::ByteInputs)?;
         let assigned = self.assign(publics, witness)?;
+        self.attempts(&assigned, publics, witness, &binding, entropy, hooks)
+    }
+
+    /// Attempts until one is released.
+    fn attempts<T>(
+        &self,
+        assigned: &Assigned<S::F, T>,
+        publics: &[S::F],
+        witness: &[S::F],
+        binding: &[S::F],
+        mut entropy: impl FnMut() -> Result<[u8; 32], String>,
+        hooks: &mut Hooks<'_, S::F>,
+    ) -> Result<Proven, ProveError>
+    where
+        T: Field,
+        EF: Algebra<T>,
+    {
         let mut restarts = Vec::new();
         for attempt in 0..MAX_ATTEMPTS {
             let e = entropy().map_err(ProveError::Entropy)?;
-            let root = ProofRng::attempt_root(&binding, attempt as u64, publics, witness, &e);
+            let root = ProofRng::attempt_root(binding, attempt as u64, publics, witness, &e);
             hooks.start(attempt);
-            match self.attempt(&assigned, publics, &binding, root, hooks) {
+            match self.attempt(assigned, publics, binding, root, hooks) {
                 Ok(proof) => {
                     return Ok(Proven {
                         bytes: proof.to_bytes(),
@@ -217,14 +296,18 @@ where
 
     /// One attempt, from its own `root`: it draws all its randomness and
     /// commits its own first oracle, and drops both on a restart.
-    fn attempt(
+    fn attempt<T>(
         &self,
-        assigned: &Assigned<S::F>,
+        assigned: &Assigned<S::F, T>,
         publics: &[S::F],
         binding: &[S::F],
         mut root: ProofRng<S>,
         hooks: &mut Hooks<'_, S::F>,
-    ) -> Result<CProof<S, EF>, Restart> {
+    ) -> Result<CProof<S, EF>, Restart>
+    where
+        T: Field,
+        EF: Algebra<T>,
+    {
         let dims = &self.dims;
         let mut forks = Forks::new(&mut root, self.bulk, dims.stages.len());
         let masks = Masks::<EF>::draw(&mut forks.reduction, dims.log_witness);
@@ -251,7 +334,7 @@ where
             hooks,
         )
         .map_err(|OutOfDraws| Restart::LastChallenge)?;
-        let iopp = iopp::prove(dims, first, claim, &mut transcript, &mut forks)
+        let iopp = iopp::prove_hooked(dims, first, claim, &mut transcript, &mut forks, hooks)
             .map_err(|OutOfDraws| Restart::PadForm)?;
         let proof = CProof {
             cap,

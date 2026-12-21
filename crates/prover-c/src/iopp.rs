@@ -16,7 +16,7 @@
 
 use core::fmt;
 
-use p3_field::{BasedVectorSpace, TwoAdicField};
+use p3_field::{Algebra, BasedVectorSpace, Field, TwoAdicField};
 use pq_primitives::Suite;
 use pq_prover_b::Transcript;
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
@@ -26,12 +26,13 @@ use pq_prover_b::merkle::{self, Cap, MerkleError, MultiOpening};
 use crate::base_case::{self, BaseCase, mask_row};
 use crate::code::{Rows, domain_point};
 use crate::config::{Dims, Stage};
+use crate::hooks::Hooks;
 use crate::mask::StageMask;
 use crate::rng::{Forks, draw};
 use crate::stage::{
     Claim, Folded, Oracle, OutOfDomain, OutOfDraws, SumcheckMessages, column_elems, distinct,
-    fold_columns, next_aux, next_claim, ood_answer, prove_sumcheck, sample_out_of_domain,
-    sample_queries, verify_sumcheck,
+    fold_columns, next_aux, next_claim, ood_answer, sample_out_of_domain, sample_queries,
+    sumcheck_from, verify_sumcheck,
 };
 
 /// A stage's encoding randomness: its mask tuple and its seeds, row by row,
@@ -267,6 +268,44 @@ where
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
 {
+    prove_hooked(dims, first, claim, transcript, forks, &Hooks::none())
+}
+
+/// A stage's sumcheck messages, folded claim and folded row.
+type Reduced<EF> = (SumcheckMessages<EF>, Folded<EF>, Rows<EF>);
+
+/// [`prove`] with the test hooks `hooks`.
+pub(crate) fn prove_hooked<S, EF>(
+    dims: &Dims,
+    first: FirstOracle<S, EF>,
+    claim: Claim<EF>,
+    transcript: &mut Transcript<S>,
+    forks: &mut Forks<S>,
+    hooks: &Hooks<'_, S::F>,
+) -> Result<IoppProof<S, EF>, OutOfDraws>
+where
+    S: Suite,
+    S::F: TwoAdicField + Ord,
+    EF: BExt<S::F>,
+{
+    /// Steps a to c of stage `number` on the oracle of `rows` and `mask`.
+    fn reduce<S, T, EF>(
+        number: usize,
+        (rows, mask): (&Rows<T>, &StageMask<EF>),
+        claim: Claim<EF>,
+        transcript: &mut Transcript<S>,
+        hooks: &Hooks<'_, S::F>,
+    ) -> Reduced<EF>
+    where
+        S: Suite,
+        S::F: TwoAdicField,
+        T: Field,
+        EF: BExt<S::F> + Algebra<T>,
+    {
+        let mask_sum = hooks.stage_mask_sum(mask.sum(), number, &claim, rows, transcript);
+        sumcheck_from(mask_sum, number == 1, rows, mask, claim, transcript)
+    }
+
     let n = dims.stages.len();
     let FirstOracle {
         oracle: first,
@@ -276,16 +315,19 @@ where
     let mut switches = Vec::with_capacity(n - 1);
     // Oracle i for i ≥ 2, and the base-case mask row once it is committed.
     let mut later: Option<Oracle<S, EF, EF>> = None;
-    let fold = |later: &Option<Oracle<S, EF, EF>>, claim, transcript: &mut Transcript<S>| {
+    let fold = |number, later: &Option<Oracle<S, EF, EF>>, claim, transcript: &mut _| {
         if let Some(o) = later {
-            prove_sumcheck(false, &o.rows, &o.mask, claim, transcript)
+            reduce(number, (&o.rows, &o.mask), claim, transcript, hooks)
+        } else if let Some(rows) = hooks.extension_rows::<EF>(&first.rows) {
+            reduce(number, (&rows, &first.mask), claim, transcript, hooks)
         } else {
-            prove_sumcheck(true, &first.rows, &first.mask, claim, transcript)
+            reduce(number, (&first.rows, &first.mask), claim, transcript, hooks)
         }
     };
     for (i, next) in dims.stages.iter().skip(1).enumerate() {
         let stage = &dims.stages[i];
-        let (sumcheck, folded, row) = fold(&later, claim, transcript);
+        let (sumcheck, folded, row) = fold(i + 1, &later, claim, transcript);
+        let row = hooks.next_row(row, i + 1, &folded);
         let tree = later.as_ref().map_or(&first.tree, |o| &o.tree);
 
         // The next oracle.
@@ -315,6 +357,7 @@ where
         let ood_pow = transcript.grind(dims.pow.ood);
         let (point, pad_form) = sample_out_of_domain(stage.pad, transcript)?;
         let answer = ood_answer(&row, &pad, point, &pad_form);
+        let answer = hooks.answer(answer, i + 1, dims, (&folded, &row), transcript);
         transcript.observe_ext(&answer);
 
         // In domain.
@@ -322,6 +365,7 @@ where
         let queries = sample_queries(stage, transcript);
         let leaves = distinct(&queries);
         let opening = tree.open(&leaves);
+        let opening = hooks.columns(opening, i + 1, (stage, &leaves), &folded.gamma, &row);
         let folds =
             fold_columns(i == 0, &leaves, &opening, &folded.gamma).expect("the stage's columns");
 
@@ -350,10 +394,10 @@ where
         });
         later = Some(oracle);
     }
-    let (sumcheck, folded, row) = fold(&later, claim, transcript);
+    let (sumcheck, folded, row) = fold(n, &later, claim, transcript);
     let tree = later.as_ref().map_or(&first.tree, |o| &o.tree);
     let g = base_mask.as_ref().expect("drawn with oracle n");
-    let base = base_case::prove(dims, &folded, &row, g, tree, transcript);
+    let base = base_case::prove(dims, &folded, &row, g, tree, transcript, hooks);
     Ok(IoppProof {
         switches,
         last: LastStage { sumcheck, base },

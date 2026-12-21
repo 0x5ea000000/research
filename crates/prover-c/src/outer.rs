@@ -146,6 +146,12 @@ impl<'a, EF: Field> OuterRounds<'a, EF> {
         out
     }
 
+    /// `U^ξ(α)`, once every variable is bound.
+    fn value(&self) -> EF {
+        let terms = self.heads[1..].iter().zip(&self.powers[1..]);
+        self.heads[0] + terms.map(|(&s, &p)| s * p).sum::<EF>()
+    }
+
     /// Binds the current variable to `alpha`.
     fn bind(&mut self, alpha: EF) {
         let mut power = EF::ONE;
@@ -190,13 +196,13 @@ pub(crate) struct Statement<'a, F> {
 }
 
 /// The challenges before the round polynomials.
-struct Zerocheck<EF> {
-    epsilon: EF,
-    beta: Vec<EF>,
+pub(crate) struct Zerocheck<EF> {
+    pub(crate) epsilon: EF,
+    pub(crate) beta: Vec<EF>,
 }
 
 impl<EF: Field> Zerocheck<EF> {
-    fn sample<S: Suite>(nvar: usize, transcript: &mut Transcript<S>) -> Self
+    pub(crate) fn sample<S: Suite>(nvar: usize, transcript: &mut Transcript<S>) -> Self
     where
         EF: BExt<S::F>,
     {
@@ -291,15 +297,16 @@ fn last_product<EF: Field>(tables: [&[EF]; 3], inner: &[EF; 3]) -> [EF; 5] {
 type Proved<F, EF> = (Reduction<F, EF>, Claim<EF>);
 
 /// The prover's side. `products` are the interleaved tables of `Az`, `Bz` and `Cz`; the
-/// transcript has absorbed the first oracle's cap.
+/// transcript has absorbed the first oracle's cap. `T` is the base field but
+/// for the cheating prover of the tests.
 ///
 /// # Errors
 ///
 /// [`OutOfDraws`] when every draw of the last challenge was 0 or 1.
-pub(crate) fn prove<S, EF>(
+pub(crate) fn prove<S, T, EF>(
     dims: &Dims,
     statement: &Statement<'_, S::F>,
-    products: &[Vec<S::F>; 3],
+    products: &[Vec<T>; 3],
     masks: &Masks<EF>,
     transcript: &mut Transcript<S>,
     hooks: &mut Hooks<'_, S::F>,
@@ -307,10 +314,11 @@ pub(crate) fn prove<S, EF>(
 where
     S: Suite,
     S::F: TwoAdicField,
-    EF: BExt<S::F>,
+    T: Field,
+    EF: BExt<S::F> + Algebra<T>,
 {
     let nvar = dims.log_witness + 1;
-    let mask_sum = OuterRounds::sum(masks);
+    let mask_sum = hooks.mask_sum(OuterRounds::sum(masks), dims, products, transcript);
     transcript.observe_ext(&mask_sum);
     let zero_pow = transcript.grind(dims.pow.zero);
     let Zerocheck { epsilon, beta } = Zerocheck::sample(nvar, transcript);
@@ -367,6 +375,7 @@ where
     let a = alpha[nvar - 1];
     let tables = bound.expect("at least one round");
     let values = core::array::from_fn(|m| tables[m][0] + masks.inner[m] * (a.square() - a));
+    let values = hooks.values(values, || (target - outer.value()) * prefix.inverse());
     values.iter().for_each(|v| transcript.observe_ext(v));
     let batch_pow = transcript.grind(dims.pow.batch);
     let rho = transcript.sample_ext();

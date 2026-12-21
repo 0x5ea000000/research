@@ -38,9 +38,10 @@ required-features = ["profile-b"]
 
 [dev-dependencies]
 # The cross-check of the provers (`tests/cross.rs`): the circuit's mutation
-# inventory and Keccak test configuration, and A2 and B proving a given
-# (mutated) trace.
+# inventory and Keccak test configuration, A2 and B proving a given
+# (mutated) trace, and C an unchecked assignment.
 pq-circuit = { workspace = true, features = ["test-config"] }
 pq-prover-a2 = { workspace = true, features = ["test-config"] }
 pq-prover-b = { workspace = true, features = ["test-config"] }
+pq-prover-c = { workspace = true, features = ["test-config"] }
 rayon.workspace = true
