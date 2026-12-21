@@ -32,6 +32,8 @@ use p3_field::{ExtensionField, PrimeCharacteristicRing, PrimeField64};
 use pq_air::{AirSuite, RoundKind, matrix_of};
 use pq_primitives::inverse_mod;
 
+use super::int;
+
 /// A linear layer of width `W`, with its transpose.
 #[derive(Clone, Debug)]
 enum Layer<F> {
@@ -303,7 +305,7 @@ impl<F: PrimeField64> Permutation<F> {
             Alpha::Seven => 7,
         };
         let header = [self.width, d, alpha, self.layers.len(), self.steps.len()];
-        out.extend(header.map(F::from_usize));
+        out.extend(header.map(int::<F>));
         for layer in &self.layers {
             out.extend(layer.matrix(self.width));
         }
@@ -314,7 +316,7 @@ impl<F: PrimeField64> Permutation<F> {
                 Step::Power(lanes) => (2, *lanes),
                 Step::Root(lanes) => (3, *lanes),
             };
-            out.extend([kind, argument].map(F::from_usize));
+            out.extend([kind, argument].map(int::<F>));
             if let Step::Constants(c) = step {
                 out.extend(c);
             }

@@ -575,9 +575,13 @@ impl<F: PrimeField64> R1cs<F> {
     /// A wire is a pair: `[0, c]` a constant, `[1, i]` a public value,
     /// `[2, j]` a variable, `[3, D·call + e]` a digest element. A slot that
     /// a gate does not read is the constant 0.
+    ///
+    /// # Panics
+    ///
+    /// If an integer of it is not below `p`.
     pub fn digest_input(&self) -> Vec<F> {
         let program = &self.program;
-        let int = |x: usize| F::from_usize(x);
+        let int = int::<F>;
         let mut out = bytes_to_elems::<F>(VERSION);
         out.extend([
             int(self.num_constraints),
@@ -619,6 +623,13 @@ impl<F: PrimeField64> R1cs<F> {
         }
         out
     }
+}
+
+/// An integer of [`R1cs::digest_input`]. Panics unless `x < p`: two integers
+/// equal mod `p` would serialize alike.
+fn int<F: PrimeField64>(x: usize) -> F {
+    assert!((x as u64) < F::ORDER_U64, "circuit digest: {x} ≥ p");
+    F::from_usize(x)
 }
 
 /// The wires a call reads, in the order of [`R1cs::digest_input`].
@@ -705,5 +716,26 @@ impl<'a, F: PrimeField64, V: ExtensionField<F>> Walk<'a, F, V> {
         for i in 0..d {
             self.digest[i] = self.jive[i] + self.jive[d + i] + self.state[i] + self.state[d + i];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use p3_field::PrimeField64;
+    use p3_koala_bear::KoalaBear;
+
+    use super::int;
+
+    const P: usize = 0x7f00_0001;
+
+    #[test]
+    fn an_integer_below_the_order_is_serialized() {
+        assert_eq!(int::<KoalaBear>(P - 1).as_canonical_u64(), P as u64 - 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "circuit digest: 2130706433 ≥ p")]
+    fn an_integer_is_not_reduced() {
+        let _ = int::<KoalaBear>(P);
     }
 }
