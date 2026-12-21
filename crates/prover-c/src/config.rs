@@ -4,8 +4,12 @@
 //! The lengths are computed here from the specification;
 //! `tests/config.rs` compares them with the calculator's. Two entries of the
 //! list are constants ([`D_R1CS`], [`D_S`]), so their refusals cannot arise.
-//! One refusal of §14.6 is not made here: a composed security below 128 bits
-//! is the calculator's to decide (`pq-security`), as for prover B.
+//!
+//! A configuration accepted here is not thereby secure: its composed level
+//! depends on the soundness regime, which is no part of the configuration,
+//! so the calculator (`pq-security`) reports it and nothing here checks it.
+//! §14.6 forbids using a configuration below 128.00 bits; the verifier's is
+//! fixed in advance, never read from a proof.
 
 use core::fmt;
 
@@ -233,7 +237,8 @@ impl Dims {
     ///
     /// # Errors
     ///
-    /// The first refusal of §14.6's list.
+    /// The first refusal of §14.6's list that `params` meets. The security
+    /// level is not on that list and is not checked (module documentation).
     pub fn new<F, EF>(log_witness: usize, params: &CParams) -> Result<Self, Refusal>
     where
         F: TwoAdicField + PrimeField64,

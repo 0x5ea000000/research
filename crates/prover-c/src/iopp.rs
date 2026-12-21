@@ -4,8 +4,12 @@
 //!
 //! The caller binds the transcript: before [`prove`] and [`verify`] it has
 //! absorbed the first oracle's cap, and every value the claim depends on.
-//! The generators ([`Forks`]) serve one attempt: when a resampling runs out
-//! ([`OutOfDraws`]) the caller starts another with fresh ones.
+//! The first oracle and the generators ([`Forks`]) serve one attempt, and
+//! [`prove`] consumes the oracle: when a resampling runs out
+//! ([`OutOfDraws`]) the caller starts another attempt with fresh generators,
+//! and draws and commits a new first oracle from them. Two proofs on one
+//! oracle would share its masks, its seeds and, with one stage, the mask row
+//! that hides the disclosure.
 //!
 //! The proof's encoding is §14.4's, from item `µ̃_1` on; the cap of oracle 1
 //! is the caller's.
@@ -246,14 +250,14 @@ fn query_columns<F: TwoAdicField, EF: Copy>(
 /// # Errors
 ///
 /// [`OutOfDraws`]: the attempt is abandoned, and nothing of it may be
-/// released.
+/// released. A restart takes fresh generators and a new first oracle.
 ///
 /// # Panics
 ///
 /// If `first`, `claim` or `forks` is not of the configuration `dims`.
 pub fn prove<S, EF>(
     dims: &Dims,
-    first: &FirstOracle<S, EF>,
+    first: FirstOracle<S, EF>,
     claim: Claim<EF>,
     transcript: &mut Transcript<S>,
     forks: &mut Forks<S>,
@@ -264,23 +268,25 @@ where
     EF: BExt<S::F>,
 {
     let n = dims.stages.len();
+    let FirstOracle {
+        oracle: first,
+        mut base_mask,
+    } = first;
     let mut claim = claim;
     let mut switches = Vec::with_capacity(n - 1);
     // Oracle i for i ≥ 2, and the base-case mask row once it is committed.
     let mut later: Option<Oracle<S, EF, EF>> = None;
-    let mut base_mask = first.base_mask.clone();
     let fold = |later: &Option<Oracle<S, EF, EF>>, claim, transcript: &mut Transcript<S>| {
         if let Some(o) = later {
             prove_sumcheck(false, &o.rows, &o.mask, claim, transcript)
         } else {
-            let o = &first.oracle;
-            prove_sumcheck(true, &o.rows, &o.mask, claim, transcript)
+            prove_sumcheck(true, &first.rows, &first.mask, claim, transcript)
         }
     };
     for (i, next) in dims.stages.iter().skip(1).enumerate() {
         let stage = &dims.stages[i];
         let (sumcheck, folded, row) = fold(&later, claim, transcript);
-        let tree = later.as_ref().map_or(&first.oracle.tree, |o| &o.tree);
+        let tree = later.as_ref().map_or(&first.tree, |o| &o.tree);
 
         // The next oracle.
         let pad: Vec<EF> = draw(&mut forks.pads[i], stage.pad);
@@ -345,7 +351,7 @@ where
         later = Some(oracle);
     }
     let (sumcheck, folded, row) = fold(&later, claim, transcript);
-    let tree = later.as_ref().map_or(&first.oracle.tree, |o| &o.tree);
+    let tree = later.as_ref().map_or(&first.tree, |o| &o.tree);
     let g = base_mask.as_ref().expect("drawn with oracle n");
     let base = base_case::prove(dims, &folded, &row, g, tree, transcript);
     Ok(IoppProof {

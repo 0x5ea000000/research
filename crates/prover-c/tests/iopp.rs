@@ -14,7 +14,8 @@
 //!   leaf's contents and the salts;
 //! - `later_messages_follow_the_generators`: every later oracle, answer and
 //!   the disclosure recomputed from the generators and the challenges;
-//! - `each_proof_of_work_is_checked`;
+//! - `each_proof_of_work_is_checked`, `a_site_at_zero_bits_takes_only_zero`;
+//! - `large_witnesses`: a witness of `2^12` elements;
 //! - `size_equals_the_calculators`.
 
 mod common;
@@ -28,7 +29,7 @@ use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::merkle::{Cap, MerkleError};
 use pq_prover_b::transcript::{Op, Transcript};
 use pq_prover_c::code::{Rows, encode_rows, eval_row_at};
-use pq_prover_c::config::Dims;
+use pq_prover_c::config::{Dims, PowSites};
 use pq_prover_c::iopp::{
     FirstOracle, IoppProof, StageRandomness, VerifyError, decode, encode, prove, verify,
 };
@@ -49,7 +50,13 @@ const CASES: &[(usize, &[usize], &[usize])] = &[
     (10, &[4, 2, 1, 2], &[14, 12, 10, 10]),
     // ℓ_n = 1.
     (6, &[2, 3, 1], &[12, 12, 12]),
+    (12, &[2, 3], &[14, 12]),
 ];
+
+/// The last case, for `large_witnesses` alone: half the message and a row of
+/// stage 1 are both longer than the 1024 elements of one task of the
+/// parallel loops.
+const LARGE: usize = CASES.len() - 1;
 
 struct Instance<S: Suite, EF> {
     dims: Dims,
@@ -131,7 +138,7 @@ where
         let first = self.commit(&mut forks);
         let cap = first.cap().clone();
         let mut t = bound(&cap, &self.claim);
-        let proof = prove(&self.dims, &first, self.claim.clone(), &mut t, &mut forks)
+        let proof = prove(&self.dims, first, self.claim.clone(), &mut t, &mut forks)
             .expect("no resampling runs out");
         (cap, proof)
     }
@@ -164,10 +171,11 @@ where
     Ok(proof)
 }
 
-/// Runs `$f::<S, EF>(case)` for the five extensions and every case.
+/// Runs `$f::<S, EF>(case)` for the five extensions and every case but the
+/// large one.
 macro_rules! everywhere {
     ($f:ident) => {
-        for case in 0..CASES.len() {
+        for case in 0..LARGE {
             $f::<GlP2, Gl3>(case);
             $f::<GlRpo, Gl5>(case);
             $f::<KbP2, Kb5>(case);
@@ -177,21 +185,22 @@ macro_rules! everywhere {
     };
 }
 
+fn honest_claim<S: Suite, EF: BExt<S::F>>(case: usize)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = instance::<S, EF>(case);
+    let (cap, proof) = inst.prove();
+    assert_eq!(inst.verify(&cap, &proof), Ok(()), "case {case}");
+    let encoded = bytes(&proof);
+    let decoded = from_bytes::<S, EF>(&inst.dims, &encoded).expect("decodes");
+    assert_eq!(bytes(&decoded), encoded);
+    assert_eq!(inst.verify(&cap, &decoded), Ok(()), "case {case}");
+}
+
 #[test]
 fn honest_claims_are_accepted() {
-    fn run<S: Suite, EF: BExt<S::F>>(case: usize)
-    where
-        S::F: TwoAdicField + Ord,
-    {
-        let inst = instance::<S, EF>(case);
-        let (cap, proof) = inst.prove();
-        assert_eq!(inst.verify(&cap, &proof), Ok(()), "case {case}");
-        let encoded = bytes(&proof);
-        let decoded = from_bytes::<S, EF>(&inst.dims, &encoded).expect("decodes");
-        assert_eq!(bytes(&decoded), encoded);
-        assert_eq!(inst.verify(&cap, &decoded), Ok(()), "case {case}");
-    }
-    everywhere!(run);
+    everywhere!(honest_claim);
 }
 
 /// A false claim, proven by the honest prover: the sumcheck's checks are
@@ -241,7 +250,7 @@ fn a_wrong_oracle_is_rejected() {
             first.oracle.tree = other.commit(&mut other.forks()).oracle.tree;
             let cap = first.cap().clone();
             let mut t = bound::<S, EF>(&cap, &inst.claim);
-            let proof = prove(&inst.dims, &first, inst.claim.clone(), &mut t, &mut forks)
+            let proof = prove(&inst.dims, first, inst.claim.clone(), &mut t, &mut forks)
                 .expect("no resampling runs out");
             // With one stage the recomputed mask row differs from the
             // committed one; later the consistency claims are false.
@@ -566,77 +575,78 @@ fn summed<EF: Field>(
     mask(0) + mask(1) * x.iter().copied().sum::<EF>() + epsilon * claimed
 }
 
+fn naive_rounds<S: Suite, EF: BExt<S::F>>(case: usize)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = instance::<S, EF>(case);
+    let first = inst.commit(&mut inst.forks());
+    let k = inst.dims.stages[0].log_fold;
+    let mut t = Transcript::<S>::new(&[]);
+    let mut same = t.clone();
+    let (msg, folded, row) = prove_sumcheck::<S, S::F, EF>(
+        true,
+        &first.oracle.rows,
+        &first.oracle.mask,
+        inst.claim.clone(),
+        &mut t,
+    );
+    let verified = verify_sumcheck::<S, EF>(true, &msg, inst.claim.clone(), &mut same);
+    assert!(verified == folded, "both sides derive one claim");
+    // The challenges, from the messages alone.
+    let mut t = Transcript::<S>::new(&[]);
+    t.observe_ext(&msg.mask_sum);
+    let epsilon: EF = t.sample_ext();
+    let lift = |v: &[S::F]| -> Vec<EF> { v.iter().map(|&x| EF::from(x)).collect() };
+    let (main, aux) = (lift(&inst.main), lift(&inst.aux));
+    let form = &inst.claim.form;
+    let parts = [(&form.main[..], &main[..]), (&form.aux[..], &aux[..])];
+    let mask_rows = first.oracle.mask.rows();
+    let h = |x: &[EF]| summed(x, epsilon, parts, &mask_rows);
+    let mut gamma: Vec<EF> = Vec::new();
+    let mut target = msg.mask_sum + epsilon * inst.claim.value;
+    for (j, &[c0, c2]) in msg.rounds.iter().enumerate() {
+        let c1 = target - c0.double() - c2;
+        let at = |x: EF| c0 + x * (c1 + x * c2);
+        for x in 0..3 {
+            let x = EF::from_usize(x);
+            let naive: EF = (0..1usize << (k - j - 1))
+                .map(|a| {
+                    let tail = bits(a, k - j - 1).into_iter().map(EF::from_usize);
+                    let point: Vec<EF> = gamma.iter().copied().chain([x]).chain(tail).collect();
+                    h(&point)
+                })
+                .sum();
+            assert_eq!(at(x), naive, "case {case}, round {j}");
+        }
+        t.observe_ext(&c0);
+        t.observe_ext(&c2);
+        gamma.push(t.sample_ext());
+        target = at(gamma[j]);
+    }
+    assert_eq!(folded.gamma, gamma);
+    assert_eq!(folded.value, target);
+    assert_eq!(target, h(&gamma));
+    // The folds, and the claim's three parts.
+    let fold = |flat: &[EF]| naive_fold(flat, &gamma);
+    assert_eq!(row.main, fold(&main));
+    assert_eq!(row.aux, fold(&aux));
+    assert_eq!(row.mask, fold(&lift(&first.oracle.rows.mask)));
+    assert_eq!(row.seed, fold(&lift(&first.oracle.rows.seed)));
+    let scaled = |c: &[EF]| -> Vec<EF> { fold(c).into_iter().map(|x| x * epsilon).collect() };
+    assert_eq!(folded.form.main, scaled(&form.main));
+    assert_eq!(folded.form.aux, scaled(&form.aux));
+    assert_eq!(
+        folded.value,
+        dot::<EF, EF>(&folded.form.main, &row.main)
+            + dot::<EF, EF>(&folded.form.aux, &row.aux)
+            + dot::<EF, EF>(&folded.mask_form, &row.mask)
+    );
+}
+
 #[test]
 fn round_polynomials_and_folds_equal_a_naive_evaluation() {
-    fn run<S: Suite, EF: BExt<S::F>>(case: usize)
-    where
-        S::F: TwoAdicField + Ord,
-    {
-        let inst = instance::<S, EF>(case);
-        let first = inst.commit(&mut inst.forks());
-        let k = inst.dims.stages[0].log_fold;
-        let mut t = Transcript::<S>::new(&[]);
-        let mut same = t.clone();
-        let (msg, folded, row) = prove_sumcheck::<S, S::F, EF>(
-            true,
-            &first.oracle.rows,
-            &first.oracle.mask,
-            inst.claim.clone(),
-            &mut t,
-        );
-        let verified = verify_sumcheck::<S, EF>(true, &msg, inst.claim.clone(), &mut same);
-        assert!(verified == folded, "both sides derive one claim");
-        // The challenges, from the messages alone.
-        let mut t = Transcript::<S>::new(&[]);
-        t.observe_ext(&msg.mask_sum);
-        let epsilon: EF = t.sample_ext();
-        let lift = |v: &[S::F]| -> Vec<EF> { v.iter().map(|&x| EF::from(x)).collect() };
-        let (main, aux) = (lift(&inst.main), lift(&inst.aux));
-        let form = &inst.claim.form;
-        let parts = [(&form.main[..], &main[..]), (&form.aux[..], &aux[..])];
-        let mask_rows = first.oracle.mask.rows();
-        let h = |x: &[EF]| summed(x, epsilon, parts, &mask_rows);
-        let mut gamma: Vec<EF> = Vec::new();
-        let mut target = msg.mask_sum + epsilon * inst.claim.value;
-        for (j, &[c0, c2]) in msg.rounds.iter().enumerate() {
-            let c1 = target - c0.double() - c2;
-            let at = |x: EF| c0 + x * (c1 + x * c2);
-            for x in 0..3 {
-                let x = EF::from_usize(x);
-                let naive: EF = (0..1usize << (k - j - 1))
-                    .map(|a| {
-                        let tail = bits(a, k - j - 1).into_iter().map(EF::from_usize);
-                        let point: Vec<EF> = gamma.iter().copied().chain([x]).chain(tail).collect();
-                        h(&point)
-                    })
-                    .sum();
-                assert_eq!(at(x), naive, "case {case}, round {j}");
-            }
-            t.observe_ext(&c0);
-            t.observe_ext(&c2);
-            gamma.push(t.sample_ext());
-            target = at(gamma[j]);
-        }
-        assert_eq!(folded.gamma, gamma);
-        assert_eq!(folded.value, target);
-        assert_eq!(target, h(&gamma));
-        // The folds, and the claim's three parts.
-        let fold = |flat: &[EF]| naive_fold(flat, &gamma);
-        assert_eq!(row.main, fold(&main));
-        assert_eq!(row.aux, fold(&aux));
-        assert_eq!(row.mask, fold(&lift(&first.oracle.rows.mask)));
-        assert_eq!(row.seed, fold(&lift(&first.oracle.rows.seed)));
-        let scaled = |c: &[EF]| -> Vec<EF> { fold(c).into_iter().map(|x| x * epsilon).collect() };
-        assert_eq!(folded.form.main, scaled(&form.main));
-        assert_eq!(folded.form.aux, scaled(&form.aux));
-        assert_eq!(
-            folded.value,
-            dot::<EF, EF>(&folded.form.main, &row.main)
-                + dot::<EF, EF>(&folded.form.aux, &row.aux)
-                + dot::<EF, EF>(&folded.mask_form, &row.mask)
-        );
-    }
-    everywhere!(run);
+    everywhere!(naive_rounds);
 }
 
 /// Every message is observed, and every challenge sampled, in the order of
@@ -808,7 +818,7 @@ fn draws_and_leaves_follow_the_specification() {
         // The later trees' salts follow in the same stream, tree by tree.
         let mut t = bound(first.cap(), &inst.claim);
         let start = t.log().len();
-        let proof = prove(&inst.dims, &first, inst.claim.clone(), &mut t, &mut forks)
+        let proof = prove(&inst.dims, first, inst.claim.clone(), &mut t, &mut forks)
             .expect("no resampling runs out");
         let mut draws = t.log()[start..].iter().filter_map(|op| match op {
             Op::SampleIndex { index, .. } => Some(*index),
@@ -851,114 +861,123 @@ fn naive_fold<EF: Field>(flat: &[EF], gamma: &[EF]) -> Vec<EF> {
 /// and the challenges: each stage's mask sum, each out-of-domain answer
 /// (which holds the pad) and the disclosure (which holds the last stage's
 /// masks and seeds, and the base-case mask row).
+fn later_messages<S: Suite, EF: BExt<S::F>>(case: usize)
+where
+    S::F: TwoAdicField + Ord,
+{
+    let inst = instance::<S, EF>(case);
+    let n = inst.dims.stages.len();
+    let pow = inst.dims.pow;
+    let mut root = ProofRng::<S>::hedge(&random::<S::F, S::F>(&mut rng(99), 5));
+    let mut generators: Vec<ProofRng<S>> = (0..2 * n + 2)
+        .map(|_| ProofRng::bulk_from_rng(&mut root, BulkRng::ChaCha12))
+        .collect();
+    let (cap, proof) = inst.prove();
+    let first = inst.commit(&mut inst.forks());
+    let lift = |v: &[S::F]| -> Vec<EF> { v.iter().map(|&x| EF::from(x)).collect() };
+    let rows = &first.oracle.rows;
+    let mut parts = [&rows.main, &rows.aux, &rows.mask, &rows.seed].map(|p| lift(p));
+    let mut mask_sum = first.oracle.mask.sum();
+    let mut t = bound::<S, EF>(&cap, &inst.claim);
+    for (i, stage) in inst.dims.stages.iter().enumerate() {
+        let sumcheck = match proof.switches.get(i) {
+            Some(p) => &p.sumcheck,
+            None => &proof.last.sumcheck,
+        };
+        assert_eq!(sumcheck.mask_sum, mask_sum, "case {case}, stage {i}");
+        t.observe_ext(&sumcheck.mask_sum);
+        let _: EF = t.sample_ext();
+        let mut gamma: Vec<EF> = Vec::new();
+        for round in &sumcheck.rounds {
+            t.observe_ext(&round[0]);
+            t.observe_ext(&round[1]);
+            gamma.push(t.sample_ext());
+        }
+        let [main, aux, mask, seed] = parts.each_ref().map(|p| naive_fold(p, &gamma));
+        let Some(p) = proof.switches.get(i) else {
+            let base = &proof.last.base;
+            t.observe_ext(&base.masked_value);
+            assert!(t.check_pow(pow.batch, base.batch_pow));
+            let gamma: EF = t.sample_ext();
+            let d = &base.disclosure;
+            for (sent, row) in [
+                (&d.main, main),
+                (&d.aux, aux),
+                (&d.mask, mask),
+                (&d.seed, seed),
+            ] {
+                let g: Vec<EF> = draw(&mut generators[2 * n], row.len());
+                let want: Vec<EF> = g.iter().zip(&row).map(|(&g, &x)| g + x * gamma).collect();
+                assert_eq!(sent, &want, "case {case}");
+            }
+            continue;
+        };
+        p.cap.iter().for_each(|d| t.observe_digest(d));
+        assert!(t.check_pow(pow.ood, p.ood_pow));
+        let z: EF = t.sample_ext();
+        let beta: Vec<EF> = (0..stage.pad).map(|_| t.sample_ext()).collect();
+        let pad: Vec<EF> = draw(&mut generators[n + 1 + i], stage.pad);
+        let known = [main.clone(), aux, mask, seed].concat();
+        let answer: EF = known
+            .iter()
+            .enumerate()
+            .map(|(j, &c)| c * common::pow(z, j))
+            .sum::<EF>()
+            + dot::<EF, EF>(&beta, &pad);
+        assert_eq!(p.answer, answer, "case {case}, stage {i}");
+        t.observe_ext(&p.answer);
+        assert!(t.check_pow(pow.query, p.query_pow));
+        for _ in 0..stage.row.seed {
+            t.sample_index(stage.log_domain);
+        }
+        assert!(t.check_pow(pow.batch, p.batch_pow));
+        let _: EF = t.sample_ext();
+
+        let next = &inst.dims.stages[i + 1];
+        let rng = &mut generators[i + 2];
+        let sigma: Vec<EF> = draw(rng, 2 * (next.log_fold + 1));
+        let mask = StageMask::new(sigma.chunks(2).map(|c| [c[0], c[1]]).collect());
+        mask_sum = mask.sum();
+        parts = [
+            main.clone(),
+            [known[main.len()..].to_vec(), pad].concat(),
+            mask.slots(),
+            draw(rng, next.row.seed << next.log_fold),
+        ];
+    }
+}
+
 #[test]
 fn later_messages_follow_the_generators() {
-    fn run<S: Suite, EF: BExt<S::F>>(case: usize)
-    where
-        S::F: TwoAdicField + Ord,
-    {
-        let inst = instance::<S, EF>(case);
-        let n = inst.dims.stages.len();
-        let pow = inst.dims.pow;
-        let mut root = ProofRng::<S>::hedge(&random::<S::F, S::F>(&mut rng(99), 5));
-        let mut generators: Vec<ProofRng<S>> = (0..2 * n + 2)
-            .map(|_| ProofRng::bulk_from_rng(&mut root, BulkRng::ChaCha12))
-            .collect();
-        let (cap, proof) = inst.prove();
-        let first = inst.commit(&mut inst.forks());
-        let lift = |v: &[S::F]| -> Vec<EF> { v.iter().map(|&x| EF::from(x)).collect() };
-        let rows = &first.oracle.rows;
-        let mut parts = [&rows.main, &rows.aux, &rows.mask, &rows.seed].map(|p| lift(p));
-        let mut mask_sum = first.oracle.mask.sum();
-        let mut t = bound::<S, EF>(&cap, &inst.claim);
-        for (i, stage) in inst.dims.stages.iter().enumerate() {
-            let sumcheck = match proof.switches.get(i) {
-                Some(p) => &p.sumcheck,
-                None => &proof.last.sumcheck,
-            };
-            assert_eq!(sumcheck.mask_sum, mask_sum, "case {case}, stage {i}");
-            t.observe_ext(&sumcheck.mask_sum);
-            let _: EF = t.sample_ext();
-            let mut gamma: Vec<EF> = Vec::new();
-            for round in &sumcheck.rounds {
-                t.observe_ext(&round[0]);
-                t.observe_ext(&round[1]);
-                gamma.push(t.sample_ext());
-            }
-            let [main, aux, mask, seed] = parts.each_ref().map(|p| naive_fold(p, &gamma));
-            let Some(p) = proof.switches.get(i) else {
-                let base = &proof.last.base;
-                t.observe_ext(&base.masked_value);
-                assert!(t.check_pow(pow.batch, base.batch_pow));
-                let gamma: EF = t.sample_ext();
-                let d = &base.disclosure;
-                for (sent, row) in [
-                    (&d.main, main),
-                    (&d.aux, aux),
-                    (&d.mask, mask),
-                    (&d.seed, seed),
-                ] {
-                    let g: Vec<EF> = draw(&mut generators[2 * n], row.len());
-                    let want: Vec<EF> = g.iter().zip(&row).map(|(&g, &x)| g + x * gamma).collect();
-                    assert_eq!(sent, &want, "case {case}");
-                }
-                continue;
-            };
-            p.cap.iter().for_each(|d| t.observe_digest(d));
-            assert!(t.check_pow(pow.ood, p.ood_pow));
-            let z: EF = t.sample_ext();
-            let beta: Vec<EF> = (0..stage.pad).map(|_| t.sample_ext()).collect();
-            let pad: Vec<EF> = draw(&mut generators[n + 1 + i], stage.pad);
-            let known = [main.clone(), aux, mask, seed].concat();
-            let answer: EF = known
-                .iter()
-                .enumerate()
-                .map(|(j, &c)| c * common::pow(z, j))
-                .sum::<EF>()
-                + dot::<EF, EF>(&beta, &pad);
-            assert_eq!(p.answer, answer, "case {case}, stage {i}");
-            t.observe_ext(&p.answer);
-            assert!(t.check_pow(pow.query, p.query_pow));
-            for _ in 0..stage.row.seed {
-                t.sample_index(stage.log_domain);
-            }
-            assert!(t.check_pow(pow.batch, p.batch_pow));
-            let _: EF = t.sample_ext();
+    everywhere!(later_messages);
+}
 
-            let next = &inst.dims.stages[i + 1];
-            let rng = &mut generators[i + 2];
-            let sigma: Vec<EF> = draw(rng, 2 * (next.log_fold + 1));
-            let mask = StageMask::new(sigma.chunks(2).map(|c| [c[0], c[1]]).collect());
-            mask_sum = mask.sum();
-            parts = [
-                main.clone(),
-                [known[main.len()..].to_vec(), pad].concat(),
-                mask.slots(),
-                draw(rng, next.row.seed << next.log_fold),
-            ];
-        }
-    }
-    everywhere!(run);
+type Witness<S, EF> = fn(&mut IoppProof<S, EF>) -> &mut <S as Suite>::F;
+
+/// The proof-of-work sites of a proof of two stages, in protocol order.
+fn pow_sites<S: Suite, EF: BExt<S::F>>() -> [(usize, &'static str, Witness<S, EF>); 5]
+where
+    S::F: TwoAdicField,
+{
+    [
+        (1, "pow_ood", |p| &mut p.switches[0].ood_pow),
+        (1, "pow_query", |p| &mut p.switches[0].query_pow),
+        (1, "pow_batch", |p| &mut p.switches[0].batch_pow),
+        (2, "pow_batch", |p| &mut p.last.base.batch_pow),
+        (2, "pow_query", |p| &mut p.last.base.query_pow),
+    ]
 }
 
 /// Each site's witness, changed until its check fails, is rejected there.
 #[test]
 fn each_proof_of_work_is_checked() {
-    type Witness<S, EF> = fn(&mut IoppProof<S, EF>) -> &mut <S as Suite>::F;
     fn run<S: Suite, EF: BExt<S::F>>()
     where
         S::F: TwoAdicField + Ord,
     {
         let inst = instance::<S, EF>(1);
         let (cap, proof) = inst.prove();
-        let sites: [(usize, &'static str, Witness<S, EF>); 5] = [
-            (1, "pow_ood", |p| &mut p.switches[0].ood_pow),
-            (1, "pow_query", |p| &mut p.switches[0].query_pow),
-            (1, "pow_batch", |p| &mut p.switches[0].batch_pow),
-            (2, "pow_batch", |p| &mut p.last.base.batch_pow),
-            (2, "pow_query", |p| &mut p.last.base.query_pow),
-        ];
-        for (stage, site, witness) in sites {
+        for (stage, site, witness) in pow_sites::<S, EF>() {
             let refused = (1..64).any(|delta| {
                 let mut bad = proof.clone();
                 *witness(&mut bad) += S::F::from_u64(delta);
@@ -966,6 +985,48 @@ fn each_proof_of_work_is_checked() {
             });
             assert!(refused, "stage {stage}, {site}");
         }
+    }
+    run::<GlP2, Gl3>();
+    run::<KbP2, Kb5>();
+}
+
+/// At 0 bits a site's witness is `0` (spec §14.4) and nothing of it enters
+/// the transcript: only its own check can refuse another value.
+#[test]
+fn a_site_at_zero_bits_takes_only_zero() {
+    fn run<S: Suite, EF: BExt<S::F>>()
+    where
+        S::F: TwoAdicField + Ord,
+    {
+        let mut inst = instance::<S, EF>(1);
+        inst.dims.pow = PowSites::default();
+        let (cap, proof) = inst.prove();
+        assert_eq!(inst.verify(&cap, &proof), Ok(()));
+        for (stage, site, witness) in pow_sites::<S, EF>() {
+            let mut bad = proof.clone();
+            assert_eq!(*witness(&mut bad), S::F::ZERO);
+            *witness(&mut bad) = S::F::ONE;
+            assert_eq!(
+                inst.verify(&cap, &bad),
+                Err(VerifyError::Pow { stage, site })
+            );
+        }
+    }
+    run::<GlP2, Gl3>();
+    run::<KbP2, Kb5>();
+}
+
+/// A witness of `2^12` elements, where every parallel loop has more than one
+/// block.
+#[test]
+fn large_witnesses() {
+    fn run<S: Suite, EF: BExt<S::F>>()
+    where
+        S::F: TwoAdicField + Ord,
+    {
+        honest_claim::<S, EF>(LARGE);
+        naive_rounds::<S, EF>(LARGE);
+        later_messages::<S, EF>(LARGE);
     }
     run::<GlP2, Gl3>();
     run::<KbP2, Kb5>();
@@ -1044,7 +1105,7 @@ fn size_equals_the_calculators() {
             );
         }
     }
-    for case in 0..CASES.len() {
+    for case in 0..LARGE {
         run::<GlP2, Gl3>(Extension::GL3, case);
         run::<GlRpo, Gl5>(Extension::GL5, case);
         run::<KbP2, Kb5>(Extension::KB5, case);
@@ -1064,7 +1125,7 @@ fn same_generators_give_the_same_proof() {
         let first = inst.commit(&mut forks);
         let cap = first.cap().clone();
         let mut t = bound(&cap, &inst.claim);
-        let proof = prove(&inst.dims, &first, inst.claim.clone(), &mut t, &mut forks)
+        let proof = prove(&inst.dims, first, inst.claim.clone(), &mut t, &mut forks)
             .expect("no resampling runs out");
         assert_eq!(inst.verify(&cap, &proof), Ok(()));
         bytes(&proof)
