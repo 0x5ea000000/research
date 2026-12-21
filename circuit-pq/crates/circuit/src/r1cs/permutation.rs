@@ -29,7 +29,10 @@
 //! The S-boxes come step by step, lane by lane.
 
 use p3_field::{ExtensionField, PrimeCharacteristicRing, PrimeField64};
-use pq_air::{AirSuite, RoundKind};
+use pq_air::{AirSuite, RoundKind, matrix_of};
+use pq_primitives::inverse_mod;
+
+use super::int;
 
 /// A linear layer of width `W`, with its transpose.
 #[derive(Clone, Debug)]
@@ -122,21 +125,6 @@ fn dense<F: PrimeField64, V: ExtensionField<F>>(matrix: &[F], state: &mut [V], s
     }
 }
 
-/// The matrix, row by row, of a linear map of `F^width`: column `j` is the
-/// image of the unit vector `e_j`.
-fn matrix_of<F: PrimeField64>(width: usize, apply: impl Fn(&mut [F])) -> Vec<F> {
-    let mut matrix = F::zero_vec(width * width);
-    for j in 0..width {
-        let mut e = F::zero_vec(width);
-        e[j] = F::ONE;
-        apply(&mut e);
-        for (i, &x) in e.iter().enumerate() {
-            matrix[i * width + j] = x;
-        }
-    }
-    matrix
-}
-
 /// A step of a permutation.
 #[derive(Clone, Debug)]
 enum Step<F> {
@@ -219,17 +207,11 @@ impl<F: PrimeField64> Permutation<F> {
                 Step::Linear(_) | Step::Constants(_) => 0,
             })
             .sum();
-        // α·root = 1 + k·(p − 1) for one k < α.
-        let order = u128::from(F::ORDER_U64 - 1);
-        let root = (0..S::ALPHA)
-            .map(|k| 1 + u128::from(k) * order)
-            .find(|x| x.is_multiple_of(S::ALPHA.into()))
-            .expect("x^α is a permutation of the field")
-            / u128::from(S::ALPHA);
         Self {
             width: S::WIDTH,
             alpha,
-            root: u64::try_from(root).expect("below p − 1"),
+            root: inverse_mod(S::ALPHA, F::ORDER_U64 - 1)
+                .expect("x^α is a permutation of the field"),
             layers: layers.0.into_iter().map(|(_, layer)| layer).collect(),
             steps,
             cells: alpha.cells() * sboxes,
@@ -323,7 +305,7 @@ impl<F: PrimeField64> Permutation<F> {
             Alpha::Seven => 7,
         };
         let header = [self.width, d, alpha, self.layers.len(), self.steps.len()];
-        out.extend(header.map(F::from_usize));
+        out.extend(header.map(int::<F>));
         for layer in &self.layers {
             out.extend(layer.matrix(self.width));
         }
@@ -334,7 +316,7 @@ impl<F: PrimeField64> Permutation<F> {
                 Step::Power(lanes) => (2, *lanes),
                 Step::Root(lanes) => (3, *lanes),
             };
-            out.extend([kind, argument].map(F::from_usize));
+            out.extend([kind, argument].map(int::<F>));
             if let Step::Constants(c) = step {
                 out.extend(c);
             }

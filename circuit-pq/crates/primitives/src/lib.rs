@@ -29,7 +29,7 @@ pub use proof_hash::{
 };
 pub use rpo::{
     CirculantRpo, GL_RPO_MDS_FIRST_ROW, KB_RPO_MDS_FIRST_ROW, KbRpoPermutation,
-    gl_rpo_round_constants,
+    gl_rpo_round_constants, inverse_mod,
 };
 pub use sponge::dst_tag;
 pub use suite::{Digest, Dst, GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, Suite, permute_lanes};

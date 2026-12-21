@@ -71,6 +71,7 @@ use p3_rescue::{
 use p3_symmetric::Permutation;
 use pq_primitives::{
     GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2, KbRpoPermutation, Suite, gl_rpo_round_constants,
+    inverse_mod,
 };
 
 /// The kind of one round: what one row of the permutation AIR computes. See
@@ -159,7 +160,7 @@ pub(crate) fn apply_round_with<S: AirSuite>(kind: RoundKind, c: &[S::F], state: 
             S::linear_layer(kind, state);
             add_constants(state);
             // Evaluated once per suite, at compile time.
-            let root = const { inverse_exponent(S::ALPHA, S::F::ORDER_U64 - 1) };
+            let root = const { root_exponent::<S>() };
             state.iter_mut().for_each(|x| *x = x.exp_u64(root));
         }
     }
@@ -182,22 +183,10 @@ pub fn permute_by_rounds<S: AirSuite>(state: &mut [S::F]) {
     }
 }
 
-/// `e` with `α·e ≡ 1 (mod n)`, so that `(x^α)^e = x` on a field of order
-/// `n + 1`. Panics unless `gcd(α, n) = 1`.
-///
-/// `const` so that `apply_round` evaluates it once per suite, at compile time
-/// (the casts are lossless: `u64` into `i128`, and back from `[0, n)`).
-pub(crate) const fn inverse_exponent(alpha: u64, n: u64) -> u64 {
-    // Extended Euclid on (n, alpha), tracking the coefficient of alpha.
-    let (mut r0, mut r1) = (n as i128, alpha as i128);
-    let (mut t0, mut t1) = (0i128, 1i128);
-    while r1 != 0 {
-        let q = r0 / r1;
-        (r0, r1) = (r1, r0 - q * r1);
-        (t0, t1) = (t1, t0 - q * t1);
-    }
-    assert!(r0 == 1, "alpha must be invertible modulo p - 1");
-    t0.rem_euclid(n as i128) as u64
+/// `e` with `(x^α)^e = x` on the field of `S`. `const` so that `apply_round`
+/// evaluates it once per suite, at compile time.
+pub(crate) const fn root_exponent<S: AirSuite>() -> u64 {
+    inverse_mod(S::ALPHA, S::F::ORDER_U64 - 1).expect("alpha must be invertible modulo p - 1")
 }
 
 /// Poseidon2 round kinds: `half_full` full, then partial, then `half_full`
@@ -256,28 +245,31 @@ fn as_array<R, const W: usize>(state: &mut [R]) -> &mut [R; W] {
         .expect("linear_layer: state length must equal WIDTH")
 }
 
-/// The matrix of a linear map of `F^W`, column `j` being the image of the
-/// unit vector `e_j`: read from the native MDS, not copied.
-fn matrix_of<F: Field, const W: usize>(apply: impl Fn(&mut [F; W])) -> Vec<[F; W]> {
-    let mut rows = vec![[F::ZERO; W]; W];
-    for j in 0..W {
-        let mut e = [F::ZERO; W];
+/// The matrix, row by row, of the linear map `apply` of `F^width`: column `j`
+/// is the image of the unit vector `e_j`.
+pub fn matrix_of<F: Field>(width: usize, apply: impl Fn(&mut [F])) -> Vec<F> {
+    let mut matrix = F::zero_vec(width * width);
+    for j in 0..width {
+        let mut e = F::zero_vec(width);
         e[j] = F::ONE;
         apply(&mut e);
-        for (row, &v) in rows.iter_mut().zip(&e) {
-            row[j] = v;
+        for (i, &x) in e.iter().enumerate() {
+            matrix[i * width + j] = x;
         }
     }
-    rows
+    matrix
 }
 
-/// `state ← matrix · state` over any ring with a map from `F`.
+/// `state ← matrix · state` over any ring with a map from `F`, the matrix
+/// `W × W`, row by row.
 fn apply_matrix<F: Field, R: PrimeCharacteristicRing + From<F>, const W: usize>(
-    matrix: &[[F; W]],
+    matrix: &[F],
     state: &mut [R],
 ) {
+    debug_assert_eq!(matrix.len(), W * W);
     let state = as_array::<R, W>(state);
-    let out: Vec<R> = matrix
+    let (rows, _) = matrix.as_chunks::<W>();
+    let out: Vec<R> = rows
         .iter()
         .map(|row| {
             row.iter()
@@ -402,12 +394,15 @@ impl AirSuite for GlRpo {
         kind: RoundKind,
         state: &mut [R],
     ) {
-        static MDS: OnceLock<Vec<[Goldilocks; 12]>> = OnceLock::new();
+        static MDS: OnceLock<Vec<Goldilocks>> = OnceLock::new();
         match kind {
-            RoundKind::RpoForward | RoundKind::RpoInverse => apply_matrix(
-                MDS.get_or_init(|| matrix_of(|s| MdsMatrixRpoGoldilocks.permute_mut(s))),
-                state,
-            ),
+            RoundKind::RpoForward | RoundKind::RpoInverse => {
+                // Read from the native MDS, not copied.
+                let mds = MDS.get_or_init(|| {
+                    matrix_of(12, |s| MdsMatrixRpoGoldilocks.permute_mut(as_array(s)))
+                });
+                apply_matrix::<_, _, 12>(mds, state);
+            }
             _ => wrong_kind(Self::NAME, kind),
         }
     }
@@ -430,9 +425,8 @@ impl AirSuite for KbRpo {
     fn concluding_inverse() -> Option<&'static [KoalaBear]> {
         static INVERSE: OnceLock<Vec<KoalaBear>> = OnceLock::new();
         Some(INVERSE.get_or_init(|| {
-            let m =
-                matrix_of(|s: &mut [KoalaBear; 24]| MdsMatrixKoalaBear::default().permute_mut(s));
-            crate::permutation::invert(m.iter().map(|r| r.to_vec()).collect())
+            let mds = kb_rpo_mds();
+            crate::permutation::invert(mds.chunks_exact(24).map(<[_]>::to_vec).collect())
                 .into_iter()
                 .flatten()
                 .collect()
@@ -452,12 +446,11 @@ impl AirSuite for KbRpo {
         kind: RoundKind,
         state: &mut [R],
     ) {
-        static MDS: OnceLock<Vec<[KoalaBear; 24]>> = OnceLock::new();
+        static MDS: OnceLock<Vec<KoalaBear>> = OnceLock::new();
         match kind {
-            RoundKind::RpoForward | RoundKind::RpoInverse => apply_matrix(
-                MDS.get_or_init(|| matrix_of(|s| MdsMatrixKoalaBear::default().permute_mut(s))),
-                state,
-            ),
+            RoundKind::RpoForward | RoundKind::RpoInverse => {
+                apply_matrix::<_, _, 24>(MDS.get_or_init(kb_rpo_mds), state);
+            }
             _ => wrong_kind(Self::NAME, kind),
         }
     }
@@ -497,30 +490,16 @@ macro_rules! statement_air {
 statement_air!(GlRpoP2 => GlRpo);
 statement_air!(KbRpoP2 => KbRpo);
 
+/// The MDS matrix of kb-rpo, row by row: read from the native one, not copied.
+fn kb_rpo_mds() -> Vec<KoalaBear> {
+    matrix_of(24, |s| {
+        MdsMatrixKoalaBear::default().permute_mut(as_array::<_, 24>(s));
+    })
+}
+
 /// The native kb-rpo permutation, for its round constants (it holds the
 /// `(2·8 + 1)·24` of them, the concluding step's last).
 fn kb_rpo() -> &'static KbRpoPermutation {
     static PERM: OnceLock<KbRpoPermutation> = OnceLock::new();
     PERM.get_or_init(KbRpoPermutation::new)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::inverse_exponent;
-
-    #[test]
-    fn inverse_exponent_inverts() {
-        let gl = 0xffff_ffff_0000_0000; // p - 1 = 2^64 - 2^32
-        let e = inverse_exponent(7, gl);
-        assert_eq!((u128::from(e) * 7) % u128::from(gl), 1);
-        let kb = 0x7f00_0000; // p - 1 = 2^31 - 2^24
-        let e = inverse_exponent(3, kb);
-        assert_eq!((u128::from(e) * 3) % u128::from(kb), 1);
-    }
-
-    #[test]
-    #[should_panic(expected = "invertible")]
-    fn inverse_exponent_rejects_a_common_factor() {
-        inverse_exponent(3, 0xffff_ffff_0000_0000);
-    }
 }

@@ -148,8 +148,14 @@ fn log2_sum(xs: &[f64]) -> f64 {
 /// `2^log_d`, its `k = 2^log_d − 1`), at the radius `gamma`; `+∞` where the
 /// theorem does not apply.
 pub(crate) fn bchks25_log2(log_n: usize, log_d: usize, gamma: f64) -> f64 {
-    let n = (log_n as f64).exp2();
-    let rho = ((log_d as f64).exp2() - 1.0) / n;
+    bchks25_log2_at((log_n as f64).exp2(), (log_d as f64).exp2(), gamma)
+}
+
+/// [`bchks25_log2`] at a real length and dimension: `n` points and a code of
+/// dimension `d` (its `k = d − 1`), which prover C's stages have as real
+/// numbers.
+pub(crate) fn bchks25_log2_at(n: f64, d: f64, gamma: f64) -> f64 {
+    let rho = (d - 1.0) / n;
     if rho <= 0.0 {
         return f64::INFINITY;
     }

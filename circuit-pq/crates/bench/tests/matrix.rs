@@ -559,6 +559,13 @@ fn records_round_trip_and_resume() {
 /// One row per suite, extension and regime, ZKTransfer and PoL in turn,
 /// proven and verified with a key rebuilt from the circuit by a
 /// configuration built afresh (`ZkConfig::verify`, inside `measure`).
+///
+/// The size model is an expectation over the query positions, which each
+/// proof draws afresh (operating-system entropy): the queries share more or
+/// fewer Merkle nodes. Over 50 proofs of each of these rows, the model's
+/// relative error has a mean within 0.4 %, a standard deviation of 0.7 to
+/// 1.9 % and a largest value of 4.3 %. The limit, 10 %, is five of the
+/// largest standard deviations.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_rows_verify_with_a_fresh_key() {
@@ -600,7 +607,7 @@ fn sampled_rows_verify_with_a_fresh_key() {
             let model = row.model_bytes();
             let err = (model - b.total) / b.total;
             assert!(
-                err.abs() < 0.05,
+                err.abs() < 0.1,
                 "{:?}: model {model}, measured {}",
                 row.spec,
                 b.total

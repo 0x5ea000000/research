@@ -635,8 +635,14 @@ impl Ctx {
 /// `η = ρ·log2(e/ρ)/log2|F|` (DG25, ePrint 2025/2010, §1.5), as `p3-security`'s
 /// `conjectured_error` charges each query.
 pub(crate) fn random_words_alpha(log_inv_rate: usize, modulus_bits: usize) -> f64 {
-    let rho = (-(log_inv_rate as f64)).exp2();
-    let eta = (core::f64::consts::LOG2_E + log_inv_rate as f64) * rho / modulus_bits as f64;
+    random_words_alpha_at(log_inv_rate as f64, modulus_bits)
+}
+
+/// [`random_words_alpha`] at a real rate `ρ = 2^{−log_inv_rate}`, which
+/// prover C's stages have (their row length is no power of two).
+pub(crate) fn random_words_alpha_at(log_inv_rate: f64, modulus_bits: usize) -> f64 {
+    let rho = (-log_inv_rate).exp2();
+    let eta = (core::f64::consts::LOG2_E + log_inv_rate) * rho / modulus_bits as f64;
     rho + eta
 }
 

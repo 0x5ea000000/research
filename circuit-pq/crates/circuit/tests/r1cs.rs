@@ -14,6 +14,10 @@
 //! - Every case of the mutation inventory made of public values, witness
 //!   values and replaced wires gets the AIR's verdict.
 //! - The sizes of the three statements are pinned.
+//! - On a toy field, every mask of the first stage of spec §14 is
+//!   enumerated: its sumcheck messages are uniform over the transcripts
+//!   the verifier's checks allow, and masks confined to the base field
+//!   are not.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -154,14 +158,15 @@ struct Kinds<S: AirSuite> {
     num_witness: usize,
 }
 
-/// `a·b`, `a + b`, a byte check, then the two-level Merkle path of a
-/// two-permutation leaf that absorbs a constant; the root is public. No gate
-/// repeats the boolean row of the levels' bits.
+/// `a·b`, `a + b`, a byte check, then a two-permutation hash that absorbs a
+/// constant, its compression with a witness digest, and the two-level Merkle
+/// path of that leaf; the root is public. No gate repeats the boolean row of
+/// the levels' bits.
 fn kinds<S: AirSuite>() -> Kinds<S> {
     let d = S::DIGEST_LEN;
     let mut b = CircuitBuilder::<S>::new();
     let root = b.public(d);
-    let witness: Vec<Wire> = (0..5 + 2 * d + (S::WIDTH - d))
+    let witness: Vec<Wire> = (0..5 + 3 * d + (S::WIDTH - d))
         .map(|_| b.witness())
         .collect();
     let (head, tail) = witness.split_at(5);
@@ -169,9 +174,10 @@ fn kinds<S: AirSuite>() -> Kinds<S> {
     b.add(head[0], head[1]);
     b.range_byte(head[2]);
     let seven = b.constant(S::F::from_u64(7));
-    let mut input = tail[2 * d..].to_vec();
+    let mut input = tail[3 * d..].to_vec();
     input.extend([head[0], head[1], head[2], seven]);
-    let leaf = b.hash(Dst::NoteCmV1, &input);
+    let hash = b.hash(Dst::NoteCmV1, &input);
+    let leaf = b.compress(&hash.digest, &tail[2 * d..3 * d]);
     let siblings = [tail[..d].to_vec(), tail[d..2 * d].to_vec()];
     let out = b.merkle_root(&leaf, &siblings, &head[3..5]);
     for (&p, &h) in root.iter().zip(&out.digest) {
@@ -588,7 +594,7 @@ impl<F: PrimeField64> Expanded<F> {
 
 /// The vectors of the statements, outputs included, satisfy the system. With
 /// `every_public`, one public value changed is refused, but for those that
-/// no constraint fixes.
+/// no constraint fixes, which the AIR leaves free too.
 fn honest_vectors_satisfy<S: AirSuite>(every_public: bool) {
     for mut h in statements::<S>() {
         let assignment = h.assignment();
@@ -603,6 +609,9 @@ fn honest_vectors_satisfy<S: AirSuite>(every_public: bool) {
             h.publics[i] += S::F::ONE;
             if h.r1cs.check(&h.publics, &assignment).is_ok() {
                 free.push(i);
+                let trace = h.circuit.trace(&h.publics, &h.witness).expect("trace");
+                let air = h.circuit.check(&trace, &h.publics);
+                assert_eq!(air, Ok(()), "{}: public {i} is free here only", h.name);
             }
             h.publics[i] -= S::F::ONE;
         }
@@ -727,9 +736,10 @@ fn every_variable_is_bound<S: AirSuite>() {
 }
 
 /// 2 000 sampled variables of each statement, and 2 000 of those that are
-/// wires (the rest, most of them, are cells of permutations). An honest witness may leave a
-/// hint free (the inverse of `x − y` where `x = y`): a variable that is free
-/// here is a wire whose cells are free in the AIR too, by the same change.
+/// wires (the rest, most of them, are cells of permutations). An honest
+/// witness may leave a hint free (the inverse of `x − y` where `x = y`): a
+/// variable that is free here is a wire whose cells are free in the AIR too,
+/// by the same change.
 fn every_statement_variable_is_bound<S: AirSuite>() {
     let mut rng = SmallRng::seed_from_u64(3);
     for h in &statements::<S>() {
@@ -829,7 +839,7 @@ fn every_row_matters<S: AirSuite>() {
                 cell,
                 root,
                 step: step @ (permutation, _),
-            } if matches!(permutation, 0 | 3) && steps.insert(step) => {
+            } if matches!(permutation, 0 | 4) && steps.insert(step) => {
                 for at in 0..e.per_sbox() {
                     let mut z = honest.clone();
                     forge_sbox(&e, &mut z, (row, cell, root), at, &mut rng);
@@ -945,9 +955,10 @@ fn transposed_is_the_adjoint<S: AirSuite, EF: ExtensionField<S::F>>() {
 // The mutation inventory
 
 /// Every inventory case that is public values, witness values and replaced
-/// wires gets the AIR's verdict. The others edit the trace and have no
-/// counterpart: `edited` of them, the single-wire sweeps' and the rest.
-fn wire_mutations_agree<S: AirSuite>(edited: [usize; 2]) {
+/// wires, `compared` of them, gets the AIR's verdict. The others edit the
+/// trace and have no counterpart: `edited` of them, the single-wire sweeps'
+/// and the rest.
+fn wire_mutations_agree<S: AirSuite>(compared: usize, edited: [usize; 2]) {
     let (mut agreed, mut accepted, mut skipped) = (0, 0, [0, 0]);
     for mutation in inventory::<S>() {
         let mut compiled: Option<(CircuitRef<S>, R1cs<S::F>)> = None;
@@ -983,6 +994,7 @@ fn wire_mutations_agree<S: AirSuite>(edited: [usize; 2]) {
         skipped[1]
     );
     assert!(accepted > 0 && agreed > accepted);
+    assert_eq!(agreed, compared, "{}: cases compared", S::NAME);
     assert_eq!(skipped, edited, "{}: cases without a counterpart", S::NAME);
 }
 
@@ -1015,7 +1027,7 @@ fn r1cs_sizes<S: AirSuite>(expected: [[usize; 3]; 3]) {
 }
 
 macro_rules! suite_tests {
-    ($module:ident, $suite:ty, $ext:ty, edited: $edited:expr, sizes: $sizes:expr) => {
+    ($module:ident, $suite:ty, $ext:ty, compared: $compared:expr, edited: $edited:expr, sizes: $sizes:expr) => {
         mod $module {
             use super::*;
 
@@ -1068,7 +1080,7 @@ macro_rules! suite_tests {
 
             #[test]
             fn wire_mutations_agree() {
-                super::wire_mutations_agree::<S>($edited);
+                super::wire_mutations_agree::<S>($compared, $edited);
             }
 
             #[test]
@@ -1093,12 +1105,12 @@ const KB_RPO: [[usize; 3]; 3] = [
     [130814, 131697, 18],
 ];
 
-suite_tests!(gl_p2, GlP2, Gl3, edited: [3877, 28], sizes: GL_P2);
-suite_tests!(gl_rpo, GlRpo, Gl3, edited: [3877, 28], sizes: GL_RPO);
-suite_tests!(kb_p2, KbP2, Kb5, edited: [5721, 27], sizes: KB_P2);
-suite_tests!(kb_rpo, KbRpo, Kb5, edited: [5721, 27], sizes: KB_RPO);
-suite_tests!(gl_rpo_p2, GlRpoP2, Gl3, edited: [3877, 28], sizes: GL_RPO);
-suite_tests!(kb_rpo_p2, KbRpoP2, Kb5, edited: [5721, 27], sizes: KB_RPO);
+suite_tests!(gl_p2, GlP2, Gl3, compared: 112, edited: [3877, 28], sizes: GL_P2);
+suite_tests!(gl_rpo, GlRpo, Gl3, compared: 112, edited: [3877, 28], sizes: GL_RPO);
+suite_tests!(kb_p2, KbP2, Kb5, compared: 165, edited: [5721, 27], sizes: KB_P2);
+suite_tests!(kb_rpo, KbRpo, Kb5, compared: 165, edited: [5721, 27], sizes: KB_RPO);
+suite_tests!(gl_rpo_p2, GlRpoP2, Gl3, compared: 112, edited: [3877, 28], sizes: GL_RPO);
+suite_tests!(kb_rpo_p2, KbRpoP2, Kb5, compared: 165, edited: [5721, 27], sizes: KB_RPO);
 
 /// A digest element follows from the call's inputs: no prover chooses it.
 #[test]
@@ -1111,4 +1123,449 @@ fn a_digest_wire_is_not_replaced() {
         &h.witness,
         &[(p.root.digest[0], Goldilocks::ONE)],
     );
+}
+
+/// The masks of the first stage of prover C (spec §14), on a toy instance.
+///
+/// The first oracle holds base elements, so §14 writes every extension-field
+/// mask coordinate as its `k` base coordinates. The obligation that covers:
+/// the messages of the first stage's sumcheck must still be uniform over the
+/// transcripts the verifier's checks allow, whatever message the oracle
+/// encodes, so that nothing of the witness survives in them.
+///
+/// Here the base field is `GF(3)`, the extension is `GF(3)[t]/(t² + 1)` of
+/// degree two, a row holds two main and one auxiliary coordinate, and every
+/// mask is enumerated for the folding parameters one and two. Two messages
+/// that make the same claim must give the very same distribution of
+/// transcripts, and that distribution must be the uniform one on the set the
+/// checks allow.
+///
+/// `a_mask_confined_to_the_base_field_leaks` is the control: with each mask
+/// coordinate drawn from the base field alone, instead of from the
+/// extension, the reachable transcripts are only part of that set and the
+/// part depends on the message.
+mod stage_one_masks {
+    use std::collections::{HashMap, HashSet};
+
+    /// The toy base field is `GF(BASE)`.
+    const BASE: u8 = 3;
+    /// Main-block coordinates of a row.
+    const MAIN: usize = 2;
+    /// Auxiliary-block coordinates of a row.
+    const AUX: usize = 1;
+
+    /// An element `a + b·t` of `GF(3)[t]/(t² + 1)`, in the basis `1, t`.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+    struct Ef {
+        a: u8,
+        b: u8,
+    }
+
+    impl Ef {
+        const ZERO: Self = Self { a: 0, b: 0 };
+        const ONE: Self = Self { a: 1, b: 0 };
+
+        /// The base element `a`, i.e. its image in the extension.
+        fn base(a: u8) -> Self {
+            Self { a: a % BASE, b: 0 }
+        }
+
+        fn new(a: u8, b: u8) -> Self {
+            Self {
+                a: a % BASE,
+                b: b % BASE,
+            }
+        }
+
+        fn add(self, o: Self) -> Self {
+            Self {
+                a: (self.a + o.a) % BASE,
+                b: (self.b + o.b) % BASE,
+            }
+        }
+
+        fn sub(self, o: Self) -> Self {
+            Self {
+                a: (self.a + BASE - o.a) % BASE,
+                b: (self.b + BASE - o.b) % BASE,
+            }
+        }
+
+        /// `(a + b·t)·(c + d·t) = (a·c − b·d) + (a·d + b·c)·t`, as `t² = −1`.
+        fn mul(self, o: Self) -> Self {
+            let re = (self.a * o.a + BASE * BASE - self.b * o.b) % BASE;
+            let im = (self.a * o.b + self.b * o.a) % BASE;
+            Self { a: re, b: im }
+        }
+
+        /// The index of the element, `0 .. 9`.
+        fn index(self) -> u64 {
+            u64::from(self.a) + u64::from(BASE) * u64::from(self.b)
+        }
+    }
+
+    /// Every element of the extension, in index order.
+    fn all_ef() -> Vec<Ef> {
+        (0..BASE)
+            .flat_map(|b| (0..BASE).map(move |a| Ef::new(a, b)))
+            .collect()
+    }
+
+    /// A transcript as one integer: its slots in base nine.
+    fn pack(slots: &[Ef]) -> u64 {
+        slots.iter().fold(0, |acc, e| acc * 9 + e.index())
+    }
+
+    /// The public part of the stage: the claim's coefficients on the main
+    /// block (`c`) and on the auxiliary block (`d`), the sumcheck's batching
+    /// randomness `eps` and its challenges `gamma`.
+    struct Instance {
+        fold: usize,
+        c: Vec<Ef>,
+        d: Vec<Ef>,
+        eps: Ef,
+        gamma: Vec<Ef>,
+    }
+
+    impl Instance {
+        fn rows(&self) -> usize {
+            1 << self.fold
+        }
+
+        /// The coefficients of the claim on the message `(f ‖ v)`.
+        fn coefficients(&self) -> Vec<Ef> {
+            self.c.iter().chain(self.d.iter()).copied().collect()
+        }
+    }
+
+    /// A message of the oracle: the main block of every row, then the
+    /// auxiliary block of every row, as base-field digits.
+    type Message = Vec<u8>;
+
+    /// A fixed stream of extension elements, so that the instance is the
+    /// same on every run.
+    fn pseudo(seed: &mut u64) -> Ef {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let v = (*seed >> 33) % 9;
+        Ef::new((v % 3) as u8, (v / 3) as u8)
+    }
+
+    fn instance(fold: usize) -> Instance {
+        let rows = 1usize << fold;
+        let mut seed = 1;
+        Instance {
+            fold,
+            c: (0..rows * MAIN).map(|_| pseudo(&mut seed)).collect(),
+            d: (0..rows * AUX).map(|_| pseudo(&mut seed)).collect(),
+            eps: Ef::new(2, 1),
+            gamma: (0..fold).map(|_| pseudo(&mut seed)).collect(),
+        }
+    }
+
+    /// `eq(b, x)` for the hypercube point `b`, its first bit the most
+    /// significant, as §14 indexes the rows.
+    fn eq(b: usize, fold: usize, x: &[Ef]) -> Ef {
+        let mut acc = Ef::ONE;
+        for (u, &xu) in x.iter().enumerate().take(fold) {
+            let bit = (b >> (fold - 1 - u)) & 1;
+            acc = acc.mul(if bit == 1 { xu } else { Ef::ONE.sub(xu) });
+        }
+        acc
+    }
+
+    /// The hypercube point `b` as a point of the extension.
+    fn vertex(b: usize, fold: usize) -> Vec<Ef> {
+        (0..fold)
+            .map(|u| Ef::base(((b >> (fold - 1 - u)) & 1) as u8))
+            .collect()
+    }
+
+    /// The mask polynomial of `sigma` at `x`, with masking degree three:
+    /// `ŝ_0(x) + ŝ_1(x)·(x_1 + … + x_k)`, where
+    /// `ŝ_e(x) = Σ_{i=0}^{k} σ_{i,e}·x_{i+1}···x_k`.
+    fn mask_poly(sigma: &[[Ef; 2]], x: &[Ef]) -> Ef {
+        let k = x.len();
+        let mut suffix = vec![Ef::ONE; k + 1];
+        for i in (0..k).rev() {
+            suffix[i] = x[i].mul(suffix[i + 1]);
+        }
+        let mut hat = [Ef::ZERO; 2];
+        for (i, pair) in sigma.iter().enumerate().take(k + 1) {
+            for e in 0..2 {
+                hat[e] = hat[e].add(pair[e].mul(suffix[i]));
+            }
+        }
+        let sum = x.iter().fold(Ef::ZERO, |acc, &xu| acc.add(xu));
+        hat[0].add(hat[1].mul(sum))
+    }
+
+    /// The claim's part of the stage polynomial at `x`: the main block's
+    /// `Σ_p (Σ_b c[(b,p)]·eq(b,x))·(Σ_b f[(b,p)]·eq(b,x))`, then the
+    /// auxiliary block's.
+    fn claim_poly(inst: &Instance, msg: &Message, x: &[Ef]) -> Ef {
+        let rows = inst.rows();
+        let weights: Vec<Ef> = (0..rows).map(|b| eq(b, inst.fold, x)).collect();
+        let mut acc = Ef::ZERO;
+        for (block, (coeffs, width)) in [(&inst.c, MAIN), (&inst.d, AUX)].into_iter().enumerate() {
+            let offset = block * rows * MAIN;
+            for p in 0..width {
+                let mut left = Ef::ZERO;
+                let mut right = Ef::ZERO;
+                for (b, &w) in weights.iter().enumerate() {
+                    left = left.add(coeffs[b * width + p].mul(w));
+                    right = right.add(Ef::base(msg[offset + b * width + p]).mul(w));
+                }
+                acc = acc.add(left.mul(right));
+            }
+        }
+        acc
+    }
+
+    /// The claim `⟨c, f⟩ + ⟨d, v⟩` of a message.
+    fn claim(inst: &Instance, msg: &Message) -> Ef {
+        inst.coefficients()
+            .iter()
+            .zip(msg)
+            .fold(Ef::ZERO, |acc, (&co, &m)| acc.add(co.mul(Ef::base(m))))
+    }
+
+    /// The messages of the stage's sumcheck: the mask sum `µ̃`, then, for each
+    /// round, the round polynomial's values at `0`, `1` and `2`. A polynomial
+    /// of degree at most two is those three values.
+    fn transcript(inst: &Instance, msg: &Message, sigma: &[[Ef; 2]]) -> Vec<Ef> {
+        let fold = inst.fold;
+        let mut out = Vec::with_capacity(1 + 3 * fold);
+        let mut mask_sum = Ef::ZERO;
+        for b in 0..(1usize << fold) {
+            mask_sum = mask_sum.add(mask_poly(sigma, &vertex(b, fold)));
+        }
+        out.push(mask_sum);
+        for round in 0..fold {
+            let tail = fold - 1 - round;
+            for value in 0..BASE {
+                let mut acc = Ef::ZERO;
+                for a in 0..(1usize << tail) {
+                    let mut x = inst.gamma[..round].to_vec();
+                    x.push(Ef::base(value));
+                    x.extend((0..tail).map(|u| Ef::base(((a >> u) & 1) as u8)));
+                    let whole = mask_poly(sigma, &x).add(inst.eps.mul(claim_poly(inst, msg, &x)));
+                    acc = acc.add(whole);
+                }
+                out.push(acc);
+            }
+        }
+        out
+    }
+
+    /// The value at `x` of the polynomial of degree at most two whose values
+    /// at `0`, `1`, `2` are `y`. Every Lagrange denominator is `2` in
+    /// `GF(3)`, and `2` is its own inverse there.
+    fn eval(y: [Ef; 3], x: Ef) -> Ef {
+        let two = Ef::base(2);
+        let (x1, x2) = (x.sub(Ef::ONE), x.sub(two));
+        let t0 = y[0].mul(x1).mul(x2);
+        let t1 = y[1].mul(x).mul(x2);
+        let t2 = y[2].mul(x).mul(x1);
+        two.mul(t0.add(t1).add(t2))
+    }
+
+    /// Every transcript the verifier's checks accept for this claim:
+    /// `ĥ_1(0) + ĥ_1(1) = µ̃ + claim·eps`, then
+    /// `ĥ_j(0) + ĥ_j(1) = ĥ_{j−1}(γ_{j−1})`.
+    fn allowed(inst: &Instance, value: Ef) -> HashSet<u64> {
+        fn extend(
+            inst: &Instance,
+            round: usize,
+            target: Ef,
+            partial: &mut Vec<Ef>,
+            out: &mut HashSet<u64>,
+        ) {
+            if round == inst.fold {
+                out.insert(pack(partial));
+                return;
+            }
+            for first in all_ef() {
+                for last in all_ef() {
+                    let middle = target.sub(first);
+                    partial.extend_from_slice(&[first, middle, last]);
+                    let next = eval([first, middle, last], inst.gamma[round]);
+                    extend(inst, round + 1, next, partial, out);
+                    partial.truncate(partial.len() - 3);
+                }
+            }
+        }
+
+        let mut out = HashSet::new();
+        for mask_sum in all_ef() {
+            let target = mask_sum.add(value.mul(inst.eps));
+            extend(inst, 0, target, &mut vec![mask_sum], &mut out);
+        }
+        out
+    }
+
+    /// Every transcript the prover can send, with its multiplicity, over all
+    /// masks. `width` is the number of base coordinates drawn per mask
+    /// coordinate: `2` is §14's rule, `1` the control that keeps the masks in
+    /// the base field.
+    fn enumerate(inst: &Instance, msg: &Message, width: usize) -> HashMap<u64, u64> {
+        let pairs = 2 * (inst.fold + 1);
+        let zero = vec![[Ef::ZERO; 2]; inst.fold + 1];
+        let constant = transcript(inst, msg, &zero);
+
+        // The transcript is linear in the mask, so one response per base
+        // coordinate of the mask gives every transcript by addition.
+        let mut contribution = Vec::with_capacity(pairs * width);
+        for slot in 0..pairs {
+            for coordinate in 0..width {
+                let mut sigma = zero.clone();
+                sigma[slot / 2][slot % 2] = if coordinate == 0 {
+                    Ef::ONE
+                } else {
+                    Ef::new(0, 1)
+                };
+                let unit = transcript(inst, msg, &sigma);
+                let step: Vec<Ef> = unit
+                    .iter()
+                    .zip(&constant)
+                    .map(|(&u, &c)| u.sub(c))
+                    .collect();
+                let twice: Vec<Ef> = step.iter().map(|&s| s.add(s)).collect();
+                contribution.push([step, twice]);
+            }
+        }
+
+        let digits = pairs * width;
+        let mut odometer = vec![0usize; digits];
+        let mut counts: HashMap<u64, u64> = HashMap::new();
+        loop {
+            let mut slots = constant.clone();
+            for (position, &digit) in odometer.iter().enumerate() {
+                if digit != 0 {
+                    let add = &contribution[position][digit - 1];
+                    for (acc, &step) in slots.iter_mut().zip(add) {
+                        *acc = acc.add(step);
+                    }
+                }
+            }
+            *counts.entry(pack(&slots)).or_default() += 1;
+
+            let mut carry = 0;
+            while carry < digits {
+                odometer[carry] += 1;
+                if odometer[carry] < BASE as usize {
+                    break;
+                }
+                odometer[carry] = 0;
+                carry += 1;
+            }
+            if carry == digits {
+                break;
+            }
+        }
+        counts
+    }
+
+    /// Two different messages that make the same claim and differ as
+    /// polynomials, so that only the masks can hide them apart.
+    fn two_messages(inst: &Instance) -> (Message, Message) {
+        let len = inst.rows() * (MAIN + AUX);
+        let mut seed = 99;
+        let first: Message = (0..len).map(|_| pseudo(&mut seed).a).collect();
+        let coefficients = inst.coefficients();
+        let support = len.min(6);
+        let probes: Vec<Vec<Ef>> = [Ef::new(1, 2), Ef::new(2, 0)]
+            .iter()
+            .map(|&e| vec![e; inst.fold])
+            .collect();
+        for code in 1..3usize.pow(support as u32) {
+            let mut rest = code;
+            let mut second = first.clone();
+            let mut shift = Ef::ZERO;
+            for (position, slot) in second.iter_mut().enumerate().take(support) {
+                let digit = (rest % 3) as u8;
+                rest /= 3;
+                *slot = (*slot + digit) % BASE;
+                shift = shift.add(coefficients[position].mul(Ef::base(digit)));
+            }
+            if shift != Ef::ZERO {
+                continue;
+            }
+            let moved = probes
+                .iter()
+                .any(|x| claim_poly(inst, &first, x) != claim_poly(inst, &second, x));
+            if moved {
+                return (first, second);
+            }
+        }
+        panic!("no second message with the same claim");
+    }
+
+    /// The masks of §14 hide the message: the transcripts are uniform over
+    /// the set the verifier's checks allow, and two messages with the same
+    /// claim give the same distribution.
+    #[test]
+    fn the_masks_hide_the_message() {
+        for fold in [1usize, 2] {
+            let inst = instance(fold);
+            let (first, second) = two_messages(&inst);
+            assert_ne!(first, second, "fold {fold}: the messages must differ");
+            let value = claim(&inst, &first);
+            assert_eq!(value, claim(&inst, &second), "fold {fold}: one claim");
+
+            let allowed = allowed(&inst, value);
+            assert_eq!(allowed.len(), 9usize.pow(1 + 2 * fold as u32));
+
+            let counts = enumerate(&inst, &first, 2);
+            let reached: HashSet<u64> = counts.keys().copied().collect();
+            assert!(
+                reached.is_subset(&allowed),
+                "fold {fold}: {} transcripts the checks refuse",
+                reached.difference(&allowed).count()
+            );
+            assert_eq!(
+                reached.len(),
+                allowed.len(),
+                "fold {fold}: allowed transcripts the prover never sends"
+            );
+
+            let total: u64 = counts.values().sum();
+            assert_eq!(total, 3u64.pow(4 * (fold as u32 + 1)));
+            let each = total / allowed.len() as u64;
+            assert!(
+                counts.values().all(|&n| n == each),
+                "fold {fold}: the transcripts are not equally often"
+            );
+
+            assert_eq!(
+                counts,
+                enumerate(&inst, &second, 2),
+                "fold {fold}: the distribution depends on the message"
+            );
+        }
+    }
+
+    /// The control: a mask coordinate drawn from the base field alone
+    /// reaches only part of the allowed set, and the part it reaches depends
+    /// on the message. This is what the `k` base coordinates of §14 buy.
+    #[test]
+    fn a_mask_confined_to_the_base_field_leaks() {
+        for fold in [1usize, 2] {
+            let inst = instance(fold);
+            let (first, second) = two_messages(&inst);
+            let value = claim(&inst, &first);
+            let allowed = allowed(&inst, value);
+
+            let reached: HashSet<u64> = enumerate(&inst, &first, 1).keys().copied().collect();
+            let other: HashSet<u64> = enumerate(&inst, &second, 1).keys().copied().collect();
+
+            assert!(reached.is_subset(&allowed), "fold {fold}: still consistent");
+            assert!(
+                reached.len() < allowed.len(),
+                "fold {fold}: the base field is enough"
+            );
+            assert_ne!(reached, other, "fold {fold}: the message does not show");
+        }
+    }
 }

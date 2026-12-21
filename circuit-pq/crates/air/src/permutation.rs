@@ -109,11 +109,11 @@ use std::marker::PhantomData;
 use std::ops::Range;
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
-use p3_field::{Field, PrimeCharacteristicRing, PrimeField64};
+use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::Matrix;
 use p3_matrix::dense::RowMajorMatrix;
 
-use crate::rounds::{AirSuite, RoundKind, apply_round_with, inverse_exponent};
+use crate::rounds::{AirSuite, RoundKind, apply_round_with, root_exponent};
 
 /// How a suite's permutation is laid out in rows (module documentation).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -614,7 +614,7 @@ impl<S: AirSuite> PermutationAir<S> {
                         .collect()
                 };
                 let c = Self::rpo_round_constants(0);
-                let root = inverse_exponent(S::ALPHA, S::F::ORDER_U64 - 1);
+                let root = root_exponent::<S>();
                 let t: Vec<S::F> = state
                     .iter()
                     .zip(&c[w..])

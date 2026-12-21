@@ -86,6 +86,14 @@ pub(crate) fn varint(n: usize) -> f64 {
     bytes as f64
 }
 
+/// The expected distinct leaves of `q` uniform indices into `2^log_leaves`:
+/// `L·(1 − (1 − 1/L)^q)`, the one formula of the size models that deduplicate
+/// opened leaves (prover B's and prover C's).
+pub(crate) fn distinct(log_leaves: usize, q: usize) -> f64 {
+    let l = (log_leaves as f64).exp2();
+    l * (1.0 - (1.0 - 1.0 / l).powf(q as f64))
+}
+
 /// The expected number of digests of a pruned multi-opening of `q` uniform
 /// queries in a binary tree of height `t` below a cap of height `cap`:
 /// [`pq_prover_b::merkle::expected_siblings`], the one formula of both

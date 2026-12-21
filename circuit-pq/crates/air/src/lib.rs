@@ -13,4 +13,4 @@ mod rounds;
 
 pub use hash::{HashAir, HashCall, HashCallShape, ModeSelector, PermutationWitness};
 pub use permutation::{Layout as PermutationLayout, PermutationAir};
-pub use rounds::{AirSuite, RoundKind, apply_round, permute_by_rounds};
+pub use rounds::{AirSuite, RoundKind, apply_round, matrix_of, permute_by_rounds};
