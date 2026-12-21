@@ -4357,10 +4357,12 @@ of §12.5 and the challenge-field table of §12.2. The statement identifiers are
 §2.6 O6: an A proof, a B proof and a C proof of one statement prove the same relation
 under the same identifier.
 
-This section is normative and is written before C's prover and verifier exist: it says
-what a prover and a verifier of C do, not what any program does today. The R1CS form of
-the circuits (*The constraint system* below) is the only part that code already builds
-(`crates/circuit`, the `r1cs` module).
+This section is normative: it says what a prover and a verifier of C do, not what any
+program does today. Code already builds two parts of it: the R1CS form of the circuits
+(*The constraint system* below; `crates/circuit`, the `r1cs` module), and the stages with
+the base case, as a proof of a linear claim on a committed first oracle
+(`crates/prover-c`). The binding, the reduction, and the prover and verifier of a statement
+are not built yet.
 
 ### 14.2 Binding
 
@@ -5035,5 +5037,13 @@ than the suite's `SALT_ELEMS`; a grinding site whose bits `g` give `⌊(p − 1)
 + 13)`, the reduction's masks not fitting the auxiliary block; `r_ood,i < 1` for some `i <
 n`; `m_i < deg_i` for some `i`; `log_m_i` beyond the two-adicity of `F`, and on KoalaBear
 `log_m_i > 24` (query indices, §1.5); the salt rule `⌊SALT_ELEMS·log2 p⌋ ≥ 128 + log2(m_1 +
-… + m_n)` failing; a composed security below 128.00 bits. The calculator
-(`pq-security`) refuses exactly the configurations C refuses.
+… + m_n)` failing. The calculator (`pq-security`) refuses, of the configurations it can
+express, exactly those C refuses; it derives `a_1` and the `log_m_i` itself, so it expresses
+only some of them.
+
+*Security level (normative).* A configuration whose composed security is below 128.00 bits,
+never rounded up, in the regime it is stated for must not be used. This is not one of the
+refusals above: the level depends on the soundness regime, which is no part of the
+configuration (§14.2), so the calculator reports it, and neither the prover nor the
+verifier checks it. The verifier therefore uses a configuration fixed in advance, never one
+taken from a proof or chosen by the prover.
