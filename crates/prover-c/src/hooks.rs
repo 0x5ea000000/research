@@ -20,7 +20,7 @@ use crate::iopp::FirstOracle;
 use crate::proof::CProof;
 #[cfg(feature = "test-config")]
 use crate::prove::Proven;
-use crate::stage::{Claim, Folded};
+use crate::stage::{Claim, Folded, OutOfDomain};
 
 /// Draws and restarts forced on given attempts, and what the prover changes.
 #[cfg(feature = "test-config")]
@@ -55,6 +55,44 @@ pub struct Draws<F> {
     pub salts: Vec<Vec<F>>,
     /// The encoding of a proof that was never released.
     pub proof: Option<Vec<u8>>,
+}
+
+/// The challenges that a hook foresaw for the message it made up, if it made
+/// one up; nothing without the feature `test-config`.
+#[must_use]
+pub(crate) struct Foreseen<S: Suite, EF> {
+    #[cfg(feature = "test-config")]
+    forecast: Option<cheat::Forecast<S, EF>>,
+    _marker: PhantomData<(fn() -> S, EF)>,
+}
+
+#[cfg_attr(not(feature = "test-config"), allow(unused_variables))]
+impl<S: Suite, EF: BExt<S::F>> Foreseen<S, EF> {
+    fn nothing() -> Self {
+        Self {
+            #[cfg(feature = "test-config")]
+            forecast: None,
+            _marker: PhantomData,
+        }
+    }
+
+    /// `challenges`, before `transcript` observes the message.
+    #[cfg(feature = "test-config")]
+    fn new(transcript: &Transcript<S>, challenges: Vec<EF>) -> Self {
+        Self {
+            forecast: Some(cheat::Forecast::new(transcript, challenges)),
+            ..Self::nothing()
+        }
+    }
+
+    /// Checks what was foreseen, now that `transcript` has just given the
+    /// real challenges `drawn`.
+    pub(crate) fn check(self, transcript: &Transcript<S>, drawn: &[EF]) {
+        #[cfg(feature = "test-config")]
+        if let Some(forecast) = self.forecast {
+            forecast.check(transcript, drawn);
+        }
+    }
 }
 
 /// The test hooks of a prover or a verifier: none without the feature
@@ -185,7 +223,7 @@ impl<'a, F: Field> Hooks<'a, F> {
         dims: &Dims,
         products: &[Vec<T>; 3],
         transcript: &Transcript<S>,
-    ) -> EF
+    ) -> (EF, Foreseen<S, EF>)
     where
         S: Suite<F = F>,
         T: Field,
@@ -193,33 +231,38 @@ impl<'a, F: Field> Hooks<'a, F> {
     {
         #[cfg(feature = "test-config")]
         if self.cheat() == Some(Cheat::MaskSum) {
-            return sum + cheat::violation::<S, T, EF>(dims, products, transcript.clone());
+            let (sum, challenges) = cheat::mask_sum(sum, dims, products, transcript.clone());
+            return (sum, Foreseen::new(transcript, challenges));
         }
-        sum
+        (sum, Foreseen::nothing())
     }
 
-    /// `v_A`, `v_B`, `v_C`; the zerocheck's claim is true for
-    /// `v_A·v_B − v_C = product()`.
+    /// `v_A`, `v_B`, `v_C`; `claim` gives the last round's value,
+    /// `U^ξ(α)` and `ε·eq(β, α)`, the terms of the zerocheck's claim.
     pub(crate) fn values<EF: Field>(
         &self,
         values: [EF; 3],
-        product: impl FnOnce() -> EF,
+        claim: impl FnOnce() -> [EF; 3],
     ) -> [EF; 3] {
         #[cfg(feature = "test-config")]
         if self.cheat() == Some(Cheat::Values) {
-            let [a, b, _] = values;
-            return [a, b, a * b - product()];
+            let [target, mask, weight] = claim();
+            return cheat::values(values, target, mask, weight);
         }
         values
     }
 
     /// The first oracle's rows as extension elements, its main block the
-    /// prover's, if that is not over the base field.
-    pub(crate) fn extension_rows<EF: BExt<F>>(&self, rows: &Rows<F>) -> Option<Rows<EF>> {
+    /// prover's, if that is not over the base field; `claim` is true of them.
+    pub(crate) fn extension_rows<EF: BExt<F>>(
+        &self,
+        rows: &Rows<F>,
+        claim: &Claim<EF>,
+    ) -> Option<Rows<EF>> {
         #[cfg(feature = "test-config")]
         if let Some(main) = &self.extension_main {
             let lift = |part: &[F]| part.iter().map(|&x| EF::from(x)).collect();
-            return Some(Rows {
+            let rows = Rows {
                 main: main
                     .chunks_exact(EF::DIMENSION)
                     .map(|c| EF::from_basis_coefficients_fn(|i| c[i]))
@@ -227,7 +270,9 @@ impl<'a, F: Field> Hooks<'a, F> {
                 aux: lift(&rows.aux),
                 mask: lift(&rows.mask),
                 seed: lift(&rows.seed),
-            });
+            };
+            assert_eq!(cheat::form_on(claim, &rows), claim.value);
+            return Some(rows);
         }
         None
     }
@@ -241,7 +286,7 @@ impl<'a, F: Field> Hooks<'a, F> {
         claim: &Claim<EF>,
         rows: &Rows<T>,
         transcript: &Transcript<S>,
-    ) -> EF
+    ) -> (EF, Foreseen<S, EF>)
     where
         S: Suite<F = F>,
         T: Field,
@@ -249,10 +294,10 @@ impl<'a, F: Field> Hooks<'a, F> {
     {
         #[cfg(feature = "test-config")]
         if self.cheat() == Some(Cheat::StageMaskSum(stage)) {
-            let epsilon: EF = transcript.clone().sample_ext();
-            return sum + epsilon * cheat::claim_gap(claim, rows);
+            let (sum, epsilon) = cheat::stage_mask_sum(sum, claim, rows, transcript.clone());
+            return (sum, Foreseen::new(transcript, vec![epsilon]));
         }
-        sum
+        (sum, Foreseen::nothing())
     }
 
     /// The row that stage `stage`'s code switch commits, the folded one.
@@ -275,30 +320,38 @@ impl<'a, F: Field> Hooks<'a, F> {
         row
     }
 
-    /// Stage `stage`'s `y_i`, before `transcript` observes it.
+    /// Stage `number`'s `y_i`, before `transcript` observes it: `ood` holds the
+    /// honest one, for the committed `row` and `pad`.
     pub(crate) fn answer<S, EF>(
         &self,
-        answer: EF,
-        stage: usize,
+        ood: OutOfDomain<EF>,
+        number: usize,
         dims: &Dims,
-        (folded, row): (&Folded<EF>, &Rows<EF>),
+        folded: &Folded<EF>,
+        message: (&Rows<EF>, &[EF]),
         transcript: &Transcript<S>,
-    ) -> EF
+    ) -> (OutOfDomain<EF>, Foreseen<S, EF>)
     where
         S: Suite<F = F>,
+        F: TwoAdicField,
         EF: BExt<F>,
     {
         #[cfg(feature = "test-config")]
         match self.cheat() {
-            Some(Cheat::Answer(i)) if i == stage => return answer + EF::ONE,
-            Some(Cheat::FittedAnswer(i)) if i == stage => {
-                let at = &dims.stages[stage - 1];
-                let rho: EF = cheat::foreseen_batching(at, &dims.pow, transcript.clone());
-                return answer + (folded.on(row) - folded.value) * rho.inverse();
+            Some(Cheat::Answer(i)) if i == number => {
+                let answer = ood.answer + EF::ONE;
+                return (OutOfDomain { answer, ..ood }, Foreseen::nothing());
+            }
+            Some(Cheat::FittedAnswer(i)) if i == number => {
+                let (stage, unbound) = (&dims.stages[number - 1], transcript.clone());
+                let (answer, rho) =
+                    cheat::answer(stage, &dims.pow, folded, message, ood.clone(), unbound);
+                let foreseen = Foreseen::new(transcript, vec![rho]);
+                return (OutOfDomain { answer, ..ood }, foreseen);
             }
             _ => {}
         }
-        answer
+        (ood, Foreseen::nothing())
     }
 
     /// Stage `number`'s opening at `leaves`, `row` being the row committed
@@ -326,27 +379,26 @@ impl<'a, F: Field> Hooks<'a, F> {
         opening
     }
 
-    /// `μ_⋆`, before `transcript` observes it.
+    /// `μ_⋆`, before `transcript` observes it: `value`, the folded claim's form
+    /// on the mask row of `rows`, which holds the folded row too.
     pub(crate) fn masked_value<S, EF>(
         &self,
         value: EF,
         pow: &PowSites,
         folded: &Folded<EF>,
-        row: &Rows<EF>,
+        rows: (&Rows<EF>, &Rows<EF>),
         transcript: &Transcript<S>,
-    ) -> EF
+    ) -> (EF, Foreseen<S, EF>)
     where
         S: Suite<F = F>,
         EF: BExt<F>,
     {
         #[cfg(feature = "test-config")]
         if self.cheat() == Some(Cheat::MaskedValue) {
-            let mut transcript = transcript.clone();
-            transcript.grind(pow.batch);
-            let gamma: EF = transcript.sample_ext();
-            return value + gamma * (folded.on(row) - folded.value);
+            let (value, gamma) = cheat::masked_value(pow, folded, rows, transcript.clone());
+            return (value, Foreseen::new(transcript, vec![gamma]));
         }
-        value
+        (value, Foreseen::nothing())
     }
 
     /// The disclosed row, on which the folded claim's form must be `target`.

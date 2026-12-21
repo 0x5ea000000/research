@@ -19,6 +19,7 @@ use pq_prover_b::{Mat, Transcript};
 
 use crate::code::{Rows, encode_rows, eq_table, fold_rows};
 use crate::config::{MAX_DRAWS, RowLayout, Stage};
+use crate::hooks::Hooks;
 use crate::mask::{MaskRounds, StageMask};
 
 /// Elements handled by one task of a parallel loop.
@@ -194,7 +195,9 @@ fn next_target<EF: Field>([c0, c2]: [EF; 2], target: EF, x: EF) -> EF {
 
 /// The prover's steps a to c on an oracle of `rows` masked by `mask`
 /// (`first`: the base-field first oracle): the messages, the folded claim
-/// and the folded row `(f̄, v̄, s̄, r̄)`.
+/// and the folded row `(f̄, v̄, s̄, r̄)`. For callers that run a sumcheck alone,
+/// as the tests do; the protocol's prover calls the same code with its test
+/// hooks.
 ///
 /// # Panics
 ///
@@ -212,18 +215,18 @@ where
     T: Field,
     EF: BExt<S::F> + Algebra<T>,
 {
-    sumcheck_from(mask.sum(), first, rows, mask, claim, transcript)
+    let number = if first { 1 } else { 2 };
+    prove_sumcheck_hooked(number, rows, mask, claim, transcript, &Hooks::none())
 }
 
-/// [`prove_sumcheck`] with the mask sum `mask_sum`, `mask`'s but for the
-/// cheating prover of the tests.
-pub(crate) fn sumcheck_from<S, T, EF>(
-    mask_sum: EF,
-    first: bool,
+/// [`prove_sumcheck`] of stage `number`, with the test hooks `hooks`.
+pub(crate) fn prove_sumcheck_hooked<S, T, EF>(
+    number: usize,
     rows: &Rows<T>,
     mask: &StageMask<EF>,
     claim: Claim<EF>,
     transcript: &mut Transcript<S>,
+    hooks: &Hooks<'_, S::F>,
 ) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
 where
     S: Suite,
@@ -256,8 +259,10 @@ where
         (sent, gamma, bind(main, gamma), bind(aux, gamma))
     }
 
+    let (mask_sum, foreseen) = hooks.stage_mask_sum(mask.sum(), number, &claim, rows, transcript);
     transcript.observe_ext(&mask_sum);
     let epsilon: EF = transcript.sample_ext();
+    foreseen.check(transcript, &[epsilon]);
     let Claim { mut form, value } = claim;
     form.scale(epsilon);
     let mut target = mask_sum + value * epsilon;
@@ -288,7 +293,7 @@ where
         seed: fold_rows(&rows.seed, &eq),
     };
     let folded = Folded {
-        mask_form: mask_form::<S::F, EF>(first, &gamma),
+        mask_form: mask_form::<S::F, EF>(number == 1, &gamma),
         gamma,
         form,
         value: target,

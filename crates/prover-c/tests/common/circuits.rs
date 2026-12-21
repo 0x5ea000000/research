@@ -45,7 +45,7 @@ impl<S: AirSuite<F: TwoAdicField + Ord>> Instance<S> {
     pub fn config<EF: BExt<S::F>>(&self) -> CConfig<S, EF> {
         let circuit = (self.circuit)();
         let p = small::<S::F>(EF::DIMENSION, circuit.r1cs().log_witness());
-        CConfig::new(self.id, circuit, p).expect("legal")
+        CConfig::new(self.id, &circuit, p).expect("legal")
     }
 }
 

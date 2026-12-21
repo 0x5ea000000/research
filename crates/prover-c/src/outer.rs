@@ -251,7 +251,7 @@ pub(crate) fn interleave<T: Copy>(table: &[T]) -> Vec<T> {
 
 /// `Σ_a w[a]·(A·B − C)(X, a)` for the tables `[A, B, C]`, linear in their
 /// leading variable `X`: the coefficients of degrees 0, 1 and 2.
-fn product_round<T, EF>(tables: [&[T]; 3], weights: &[EF]) -> [EF; 3]
+pub(crate) fn product_round<T, EF>(tables: [&[T]; 3], weights: &[EF]) -> [EF; 3]
 where
     T: Field,
     EF: Field + Algebra<T>,
@@ -318,10 +318,11 @@ where
     EF: BExt<S::F> + Algebra<T>,
 {
     let nvar = dims.log_witness + 1;
-    let mask_sum = hooks.mask_sum(OuterRounds::sum(masks), dims, products, transcript);
+    let (mask_sum, foreseen) = hooks.mask_sum(OuterRounds::sum(masks), dims, products, transcript);
     transcript.observe_ext(&mask_sum);
     let zero_pow = transcript.grind(dims.pow.zero);
     let Zerocheck { epsilon, beta } = Zerocheck::sample(nvar, transcript);
+    foreseen.check(transcript, &beta);
 
     let mut target = mask_sum;
     let mut outer = OuterRounds::new(masks);
@@ -375,7 +376,7 @@ where
     let a = alpha[nvar - 1];
     let tables = bound.expect("at least one round");
     let values = core::array::from_fn(|m| tables[m][0] + masks.inner[m] * (a.square() - a));
-    let values = hooks.values(values, || (target - outer.value()) * prefix.inverse());
+    let values = hooks.values(values, || [target, outer.value(), prefix]);
     values.iter().for_each(|v| transcript.observe_ext(v));
     let batch_pow = transcript.grind(dims.pow.batch);
     let rho = transcript.sample_ext();
@@ -742,6 +743,9 @@ mod tests {
             alpha.push(a);
         }
         assert_eq!(target, summed(&alpha));
+        let mut outer = OuterRounds::new(&run.masks);
+        alpha.iter().for_each(|&a| outer.bind(a));
+        assert_eq!(outer.value(), outer_at(&run.masks, &alpha));
         assert_eq!(proof.values, values(&alpha));
     }
 

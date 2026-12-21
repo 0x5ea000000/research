@@ -159,7 +159,7 @@ where
     ];
     let digests = statements.map(|(id, circuit)| {
         let p = small::<S::F>(EF::DIMENSION, circuit.r1cs().log_witness());
-        let cfg = CConfig::<S, EF>::new(id, circuit, p).expect("legal");
+        let cfg = CConfig::<S, EF>::new(id, &circuit, p).expect("legal");
         let digest = &cfg.circuit_digest().0;
         digest
             .iter()
@@ -301,7 +301,7 @@ where
     assert_eq!(binding, whole(&p));
     let mut seen = HashSet::from([format!("{binding:?}")]);
     for (name, q) in neighbours(&p) {
-        let other = CConfig::<S, EF>::new(PATH, (inst.circuit)(), q.clone()).expect(name);
+        let other = CConfig::<S, EF>::new(PATH, &(inst.circuit)(), q.clone()).expect(name);
         let binding = other.binding(&inst.byte_inputs()).expect("lengths");
         assert_eq!(binding, whole(&q), "{name}");
         assert!(seen.insert(format!("{binding:?}")), "{name}");
@@ -324,8 +324,9 @@ where
         pow: PowSites::default(),
         ..small::<S::F>(EF::DIMENSION, log_witness + 1)
     };
-    let config = |id, circuit, p: &CParams| CConfig::<S, EF>::new(id, circuit, p.clone());
-    let cfg = config(PATH, (inst.circuit)(), &p).expect("legal");
+    let config =
+        |id, circuit: &Circuit<S>, p: &CParams| CConfig::<S, EF>::new(id, circuit, p.clone());
+    let cfg = config(PATH, &(inst.circuit)(), &p).expect("legal");
     let proof = cfg
         .prove_with_entropy(
             &inst.publics,
@@ -342,18 +343,18 @@ where
     assert_eq!(verdict(&cfg, &inst.publics, &bytes), Ok(()));
 
     let id = StatementId::new("logos-pq/test/path/v2", &[16, 16]);
-    let other = config(id, (inst.circuit)(), &p).expect("legal");
+    let other = config(id, &(inst.circuit)(), &p).expect("legal");
     assert!(verdict(&other, &inst.publics, &bytes).is_err(), "statement");
-    let other = config(PATH, reordered_path::<S>(), &p).expect("legal");
+    let other = config(PATH, &reordered_path::<S>(), &p).expect("legal");
     assert_eq!(other.dims(), cfg.dims());
     assert_ne!(other.circuit_digest(), cfg.circuit_digest());
     assert!(verdict(&other, &inst.publics, &bytes).is_err(), "circuit");
-    let other = CConfig::<O, EF>::new(PATH, path_circuit::<O>(1).circuit, p.clone())
+    let other = CConfig::<O, EF>::new(PATH, &path_circuit::<O>(1).circuit, p.clone())
         .expect("legal")
         .verify(&inst.publics, &bytes, &proof);
     assert!(other.is_err(), "suite");
     for (name, q) in neighbours(&p) {
-        let other = config(PATH, (inst.circuit)(), &q).expect(name);
+        let other = config(PATH, &(inst.circuit)(), &q).expect(name);
         assert!(verdict(&other, &inst.publics, &bytes).is_err(), "{name}");
     }
     for i in 0..inst.publics.len() {
@@ -433,7 +434,7 @@ where
     let inst = path::<S>(1);
     let mut p = inst.config::<EF>().params().clone();
     p.pow = PowSites::default();
-    let cfg = CConfig::<S, EF>::new(PATH, (inst.circuit)(), p).expect("legal");
+    let cfg = CConfig::<S, EF>::new(PATH, &(inst.circuit)(), p).expect("legal");
     let bytes = inst.byte_inputs();
     let good = cfg
         .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(1))
@@ -493,7 +494,7 @@ where
     for bits in [0, 3] {
         let mut p = inst.config::<EF>().params().clone();
         (p.pow.zero, p.pow.batch) = (bits, bits);
-        let cfg = CConfig::<S, EF>::new(PATH, (inst.circuit)(), p).expect("legal");
+        let cfg = CConfig::<S, EF>::new(PATH, &(inst.circuit)(), p).expect("legal");
         let good = cfg
             .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(1))
             .expect("proves")
@@ -807,7 +808,7 @@ where
     let mut r = rng(17);
     let mut reasons = BTreeMap::new();
     for (p, count) in configurations {
-        let cfg = CConfig::<S, EF>::new(inst.id, (inst.circuit)(), p.clone()).expect("legal");
+        let cfg = CConfig::<S, EF>::new(inst.id, &(inst.circuit)(), p.clone()).expect("legal");
         let params = Params {
             aux: p.aux,
             salt: p.salt_elems,
@@ -967,7 +968,7 @@ fn an_illegal_configuration_is_refused() {
     let inst = path::<GlP2>(1);
     let p = inst.config::<Gl3>().params().clone();
     let refusal = |p: CParams| {
-        CConfig::<GlP2, Gl3>::new(PATH, (inst.circuit)(), p)
+        CConfig::<GlP2, Gl3>::new(PATH, &(inst.circuit)(), p)
             .err()
             .expect("refused")
     };

@@ -29,9 +29,11 @@ default = ["parallel"]
 parallel = ["dep:rayon", "pq-prover-b/parallel"]
 # Test-only entry points, hidden from the documentation: the prover with
 # forced restarts and the record of each attempt's draws (`prove_traced`), a
-# prover that checks nothing and may cheat (`prove_unchecked`), the verifier with forced draws of the last reduction challenge
-# (`verify_with_last_draws`).
-test-config = []
+# prover that checks nothing and may cheat (`prove_unchecked`), the verifier
+# with forced draws of the last reduction challenge
+# (`verify_with_last_draws`). The cheating prover checks itself on the
+# transcript's operation log.
+test-config = ["pq-prover-b/log"]
 
 [dev-dependencies]
 # The crate's own tests build it with its test entry points.

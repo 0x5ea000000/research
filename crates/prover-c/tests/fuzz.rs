@@ -93,7 +93,7 @@ where
             pow: PowSites::default(),
             ..inst.config::<EF>().params().clone()
         };
-        let cfg = CConfig::<S, EF>::new(inst.id, (inst.circuit)(), p).expect("legal");
+        let cfg = CConfig::<S, EF>::new(inst.id, &(inst.circuit)(), p).expect("legal");
         let bytes = inst.byte_inputs();
         let proof = cfg
             .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(1))
@@ -127,7 +127,7 @@ macro_rules! suite {
             }
 
             #[test]
-            #[ignore = "the proof fuzzer (an hour for the six suites on 32 threads): release builds, run on demand"]
+            #[ignore = "the proof fuzzer (an hour on 32 threads): release, run on demand"]
             fn every_mutant_rejected_without_panic() {
                 let effort = Effort {
                     flips: 20_000,

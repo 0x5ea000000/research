@@ -44,7 +44,7 @@ pub fn mask_row<S: Suite, EF: BExt<S::F>>(row: &RowLayout, rng: &mut ProofRng<S>
 }
 
 /// `g + γ·row`, part by part.
-fn combine<EF: Field>(g: &Rows<EF>, row: &Rows<EF>, gamma: EF) -> Rows<EF> {
+pub(crate) fn combine<EF: Field>(g: &Rows<EF>, row: &Rows<EF>, gamma: EF) -> Rows<EF> {
     let add = |g: &[EF], x: &[EF]| g.iter().zip(x).map(|(&g, &x)| g + x * gamma).collect();
     Rows {
         main: add(&g.main, &row.main),
@@ -78,10 +78,12 @@ where
     EF: BExt<S::F>,
 {
     let (stage, pow) = (dims.last(), &dims.pow);
-    let masked_value = hooks.masked_value(folded.on(g), pow, folded, row, transcript);
+    let (masked_value, foreseen) =
+        hooks.masked_value(folded.on(g), pow, folded, (g, row), transcript);
     transcript.observe_ext(&masked_value);
     let batch_pow = transcript.grind(pow.batch);
     let gamma: EF = transcript.sample_ext();
+    foreseen.check(transcript, &[gamma]);
     let disclosure = hooks.disclosure(
         combine(g, row, gamma),
         folded,

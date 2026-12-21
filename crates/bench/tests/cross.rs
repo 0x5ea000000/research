@@ -45,9 +45,11 @@
 //! - `c_inventory_verdicts_agree`: C's verdict, its verifier's on its proof
 //!   of the case's assignment, unchecked (`CConfig::prove_unchecked`), is the
 //!   circuit's own check on every case of the inventory that is public
-//!   values, witness values and replaced wires. The others edit the trace,
-//!   which C does not have: the sweeps, Link and Hold among them. No case is
-//!   left to a full sweep; debug builds run the byte-range cases only.
+//!   values, witness values and replaced wires, and on an honest control. It
+//!   refuses each time at the base case, where a false statement ends. The
+//!   other cases edit the trace, which C does not have: the sweeps, Link and
+//!   Hold among them. No case is left to a full sweep; debug builds run the
+//!   control and the byte-range cases only.
 //! - `c_proofs_do_not_cross_extensions`: a proof of C over one extension
 //!   given to C's verifier over another of the same field is rejected.
 //! - `mixed_suite_proofs_do_not_cross`: a PoL proof under a mixed suite
@@ -60,8 +62,8 @@
 //!   (`another_binding_is_rejected`).
 //!
 //! Every test but those on KB⁶ (kb-p2 alone) and on C's extensions (gl-p2 and
-//! kb-p2) runs on the six suites; the mixed
-//! suites read their parent's vectors.
+//! kb-p2) runs on the six suites; the mixed suites read their parent's
+//! vectors.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -69,9 +71,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use p3_field::TwoAdicField;
+use p3_field::{PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
-use pq_circuit::mutations::{Case, CircuitRef, inventory, path_circuit, path_io, path_witness};
+use pq_circuit::mutations::{
+    Case, CircuitRef, Mutation, Verdict, inventory, path_circuit, path_io, path_witness,
+    range_circuit,
+};
 use pq_circuit::statements::encoding::{
     PublicEncodingError, pol_public_values, pol_witness, poq_public_values, poq_witness,
     transfer_public_values, transfer_witness,
@@ -91,7 +96,9 @@ use pq_prover_b::iopp::stir::{self, Stir, StirParams};
 use pq_prover_b::iopp::whir::{self, Whir, WhirParams};
 use pq_prover_b::stark::{BParams, PowSites, Prepared};
 use pq_prover_b::{BPol, BPoq, BTransfer, Batching, Fri, ProofShape, StatementVerifyError};
-use pq_prover_c::{CConfig, CParams, VerifyError as CVerifyError, config::PowSites as CPowSites};
+use pq_prover_c::{
+    CConfig, CParams, VerifyError as CVerifyError, config::PowSites as CPowSites, iopp,
+};
 use pq_security::prover_c::{self as c_calculator, CPow, CShape};
 use pq_security::{BaseField, Extension, Grinding, HashConfig};
 use pq_statements::vectors::{PolCase, PoqCase, TransferCase, read_vectors};
@@ -685,19 +692,33 @@ fn b_inventory_verdicts_agree_on_kb6_full_sweep() {
 /// A case's constraint system, and C on it.
 type Compiled<S, EF> = (R1cs<<S as Suite>::F>, CConfig<S, EF>);
 
+/// The control of [`c_inventory_agree`]: a byte, on the circuit of the
+/// inventory's byte-range cases.
+fn a_byte<S: AirSuite>() -> Vec<Case<S>> {
+    let circuit: CircuitRef<S> = Arc::new(range_circuit::<S>(None));
+    let byte = S::F::from_u64(255);
+    let case = Case::with_overrides("255", &circuit, &[], &[byte], &[], Verdict::Accepted);
+    vec![case]
+}
+
 /// C on every inventory case that has a counterpart without a trace: its
 /// verdict is the circuit's own check, which is A's, A2's and B's verdict in
-/// [`inventory_agree`].
+/// [`inventory_agree`], and its reason the base case.
 fn c_inventory_agree<S: AirSuite, EF: BExt<S::F>>()
 where
     S::F: TwoAdicField + Ord,
 {
     let release = !cfg!(debug_assertions);
     let (mut total, mut accepted, mut edited) = (0, 0, 0);
-    for m in inventory::<S>() {
-        if !release && !in_debug(m.name) {
-            continue;
-        }
+    let control = Mutation {
+        name: "a byte",
+        statement: "range",
+        cases: a_byte::<S>,
+    };
+    let inventory = inventory::<S>()
+        .into_iter()
+        .filter(|m| release || in_debug(m.name));
+    for m in std::iter::once(control).chain(inventory) {
         let t = Instant::now();
         let cases = (m.cases)();
         let (proven, others): (Vec<_>, Vec<_>) =
@@ -724,8 +745,12 @@ where
                     .prove_unchecked(&case.publics, &variables, &[], || Ok(entropy(1)), None)
                     .unwrap_or_else(|e| panic!("{what}: C's unchecked prover failed: {e}"))
                     .bytes;
-                let accepts = by_c.verify(&case.publics, &[], &proof).is_ok();
-                assert_eq!(accepts, check, "{what}: C's verdict, the circuit's check");
+                let base_case = CVerifyError::Stages(iopp::VerifyError::BaseCase);
+                assert_eq!(
+                    by_c.verify(&case.publics, &[], &proof),
+                    if check { Ok(()) } else { Err(base_case) },
+                    "{what}: C's verdict, the circuit's check"
+                );
                 check
             })
             .count();
@@ -746,7 +771,7 @@ where
         "{}: {total} cases proven by C, {accepted} accepted, {edited} edit the trace",
         S::NAME
     );
-    assert!(total > accepted && (accepted > 0 || !release));
+    assert!(total > accepted && accepted > 0);
 }
 
 // ---------------------------------------------------------------------------

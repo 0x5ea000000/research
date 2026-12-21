@@ -16,7 +16,7 @@
 
 use core::fmt;
 
-use p3_field::{Algebra, BasedVectorSpace, Field, TwoAdicField};
+use p3_field::{BasedVectorSpace, TwoAdicField};
 use pq_primitives::Suite;
 use pq_prover_b::Transcript;
 use pq_prover_b::encode::{DecodeError, Reader, Writer};
@@ -31,8 +31,8 @@ use crate::mask::StageMask;
 use crate::rng::{Forks, draw};
 use crate::stage::{
     Claim, Folded, Oracle, OutOfDomain, OutOfDraws, SumcheckMessages, column_elems, distinct,
-    fold_columns, next_aux, next_claim, ood_answer, sample_out_of_domain, sample_queries,
-    sumcheck_from, verify_sumcheck,
+    fold_columns, next_aux, next_claim, ood_answer, prove_sumcheck_hooked, sample_out_of_domain,
+    sample_queries, verify_sumcheck,
 };
 
 /// A stage's encoding randomness: its mask tuple and its seeds, row by row,
@@ -246,7 +246,9 @@ fn query_columns<F: TwoAdicField, EF: Copy>(
         .collect()
 }
 
-/// Proves `claim` on the message of `first`.
+/// Proves `claim` on the message of `first`: the masked WHIR alone, as the
+/// tests run it. The prover of a statement ([`crate::CConfig::prove`]) calls
+/// the same code with its test hooks.
 ///
 /// # Errors
 ///
@@ -271,9 +273,6 @@ where
     prove_hooked(dims, first, claim, transcript, forks, &Hooks::none())
 }
 
-/// A stage's sumcheck messages, folded claim and folded row.
-type Reduced<EF> = (SumcheckMessages<EF>, Folded<EF>, Rows<EF>);
-
 /// [`prove`] with the test hooks `hooks`.
 pub(crate) fn prove_hooked<S, EF>(
     dims: &Dims,
@@ -288,24 +287,6 @@ where
     S::F: TwoAdicField + Ord,
     EF: BExt<S::F>,
 {
-    /// Steps a to c of stage `number` on the oracle of `rows` and `mask`.
-    fn reduce<S, T, EF>(
-        number: usize,
-        (rows, mask): (&Rows<T>, &StageMask<EF>),
-        claim: Claim<EF>,
-        transcript: &mut Transcript<S>,
-        hooks: &Hooks<'_, S::F>,
-    ) -> Reduced<EF>
-    where
-        S: Suite,
-        S::F: TwoAdicField,
-        T: Field,
-        EF: BExt<S::F> + Algebra<T>,
-    {
-        let mask_sum = hooks.stage_mask_sum(mask.sum(), number, &claim, rows, transcript);
-        sumcheck_from(mask_sum, number == 1, rows, mask, claim, transcript)
-    }
-
     let n = dims.stages.len();
     let FirstOracle {
         oracle: first,
@@ -317,11 +298,11 @@ where
     let mut later: Option<Oracle<S, EF, EF>> = None;
     let fold = |number, later: &Option<Oracle<S, EF, EF>>, claim, transcript: &mut _| {
         if let Some(o) = later {
-            reduce(number, (&o.rows, &o.mask), claim, transcript, hooks)
-        } else if let Some(rows) = hooks.extension_rows::<EF>(&first.rows) {
-            reduce(number, (&rows, &first.mask), claim, transcript, hooks)
+            prove_sumcheck_hooked(number, &o.rows, &o.mask, claim, transcript, hooks)
+        } else if let Some(rows) = hooks.extension_rows(&first.rows, &claim) {
+            prove_sumcheck_hooked(number, &rows, &first.mask, claim, transcript, hooks)
         } else {
-            reduce(number, (&first.rows, &first.mask), claim, transcript, hooks)
+            prove_sumcheck_hooked(number, &first.rows, &first.mask, claim, transcript, hooks)
         }
     };
     for (i, next) in dims.stages.iter().skip(1).enumerate() {
@@ -356,9 +337,13 @@ where
         // Out of domain.
         let ood_pow = transcript.grind(dims.pow.ood);
         let (point, pad_form) = sample_out_of_domain(stage.pad, transcript)?;
-        let answer = ood_answer(&row, &pad, point, &pad_form);
-        let answer = hooks.answer(answer, i + 1, dims, (&folded, &row), transcript);
-        transcript.observe_ext(&answer);
+        let ood = OutOfDomain {
+            point,
+            answer: ood_answer(&row, &pad, point, &pad_form),
+            pad_form,
+        };
+        let (ood, foreseen) = hooks.answer(ood, i + 1, dims, &folded, (&row, &pad), transcript);
+        transcript.observe_ext(&ood.answer);
 
         // In domain.
         let query_pow = transcript.grind(dims.pow.query);
@@ -372,14 +357,11 @@ where
         // Batching.
         let batch_pow = transcript.grind(dims.pow.batch);
         let rho = transcript.sample_ext();
+        foreseen.check(transcript, &[rho]);
         claim = next_claim(
             &stage.row,
             &folded,
-            &OutOfDomain {
-                point,
-                pad_form,
-                answer,
-            },
+            &ood,
             &query_columns::<S::F, EF>(stage, &queries, &leaves, &folds),
             rho,
         );
@@ -387,7 +369,7 @@ where
             sumcheck,
             cap,
             ood_pow,
-            answer,
+            answer: ood.answer,
             query_pow,
             batch_pow,
             opening,

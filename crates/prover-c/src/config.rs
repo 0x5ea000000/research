@@ -15,7 +15,6 @@
 //! and circuit digest with these parameters. There is no key, nothing being
 //! preprocessed.
 
-use core::borrow::Borrow;
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -444,10 +443,10 @@ where
     /// documentation).
     pub fn new(
         statement: StatementId,
-        circuit: impl Borrow<Circuit<S>>,
+        circuit: &Circuit<S>,
         params: CParams,
     ) -> Result<Self, Refusal> {
-        let r1cs = circuit.borrow().r1cs();
+        let r1cs = circuit.r1cs();
         let dims = Dims::new::<S::F, EF>(r1cs.log_witness(), &params)?;
         Ok(Self {
             statement,

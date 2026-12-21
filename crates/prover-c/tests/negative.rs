@@ -8,7 +8,8 @@
 //! it true again by changing one message:
 //!
 //! - `a_violated_constraint`: no change; the disclosed row does not satisfy
-//!   the folded claim.
+//!   the folded claim. `every_kind_of_row_violated`: likewise, for each kind of
+//!   row of the constraint system.
 //! - `false_values`: `v_C` hides the violation from the zerocheck.
 //! - `false_mask_sums`: `µ̃`, or a stage's `µ̃_i`, makes up for the violation
 //!   under the challenge that would follow the honest sum.
@@ -37,6 +38,10 @@
 //! point of the domain, a coset without 0, so every query sees it. The
 //! entropy is fixed besides: every run makes the same proofs.
 //!
+//! The verifier would refuse a change that misses its aim too, and for the same
+//! reason. So the prover asserts that each change makes its claim true, under
+//! the challenges that an unobserved message would give.
+//!
 //! The other checks of the verifier are tested where their messages are:
 //! `tests/iopp.rs` and `tests/prove.rs`.
 
@@ -44,11 +49,13 @@
 mod circuits;
 mod common;
 
+use std::collections::BTreeSet;
+
 use circuits::{Instance, entropy, every_row, path};
 use common::params;
 use p3_field::{Algebra, ExtensionField, Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
-use pq_circuit::{Circuit, CircuitBuilder};
+use pq_circuit::{Circuit, CircuitBuilder, R1cs, Wire};
 use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
 use pq_prover::StatementId;
 use pq_prover_b::BExt;
@@ -96,7 +103,7 @@ where
             .r1cs()
             .assign(&inst.publics, &inst.witness, &[])
             .expect("lengths");
-        let cfg = CConfig::new(inst.id, circuit, p).expect("legal");
+        let cfg = CConfig::new(inst.id, &circuit, p).expect("legal");
         assert_eq!(cfg.dims().stages.len(), stages);
         Self {
             cfg,
@@ -189,16 +196,150 @@ fn a_violated_constraint() {
                 S::NAME
             );
         }
-        // Every kind of row violated: a sample of the variables, each
-        // changed alone, which no other variable follows.
-        let mut run = Run::<S, EF>::new(every_row::<S>(), 3);
+    }
+    everywhere!(run);
+}
+
+/// The kinds of rows of the constraint system (spec §14.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Product,
+    Linear,
+    ByteBit,
+    ByteSum,
+    MerkleBit,
+    MerkleSwap,
+    Sbox,
+}
+
+const KINDS: [Kind; 7] = [
+    Kind::Product,
+    Kind::Linear,
+    Kind::ByteBit,
+    Kind::ByteSum,
+    Kind::MerkleBit,
+    Kind::MerkleSwap,
+    Kind::Sbox,
+];
+
+/// The kind of each row of `every_row`'s system, in §14.6's order: the
+/// product, the sum, the byte check, the root's gates, then the calls: a
+/// sponge of two blocks, a compression, two Merkle levels.
+fn kinds<S: AirSuite>(rows: usize) -> Vec<Kind> {
+    let d = S::DIGEST_LEN;
+    let mut out = vec![Kind::Product, Kind::Linear];
+    out.extend([Kind::ByteBit; 8]);
+    out.push(Kind::ByteSum);
+    out.extend(vec![Kind::Linear; d]);
+    let sboxes = rows - out.len() - 2 * (1 + d);
+    assert!(sboxes.is_multiple_of(5), "five permutations");
+    let cells = sboxes / 5;
+    out.extend(vec![Kind::Sbox; 3 * cells]);
+    for _ in 0..2 {
+        out.push(Kind::MerkleBit);
+        out.extend(vec![Kind::MerkleSwap; d]);
+        out.extend(vec![Kind::Sbox; cells]);
+    }
+    out
+}
+
+/// The public root of `every_row`'s variables, whatever they are: the value
+/// for which its gates, the rows from `first` on, hold.
+fn root_of<S: AirSuite>(system: &R1cs<S::F>, first: usize, variables: &[S::F]) -> Vec<S::F> {
+    let d = S::DIGEST_LEN;
+    // The row's value is linear in its public element.
+    let at = |x: S::F| {
+        let [_, _, c] = system.products(&system.z(&vec![x; d], variables));
+        c[first..first + d].to_vec()
+    };
+    let (zero, one) = (at(S::F::ZERO), at(S::F::ONE));
+    let values = zero.iter().zip(&one);
+    values.map(|(&c, &e)| c * (c - e).inverse()).collect()
+}
+
+/// Every kind of row violated, each alone but one: the public root follows
+/// the change, so that its gates cannot refuse in the row's place. A left
+/// input of a Merkle level is an input of the level's permutation too, so
+/// S-boxes fail with its row.
+#[test]
+fn every_kind_of_row_violated() {
+    fn run<S, EF>()
+    where
+        S: AirSuite<F: TwoAdicField + Ord>,
+        EF: BExt<S::F>,
+    {
+        let f = S::F::from_u64;
+        let d = S::DIGEST_LEN;
+        let inst = every_row::<S>();
+        let mut witness = inst.witness.clone();
+        let mut run = Run::<S, EF>::new(inst, 3);
         let system = (every_row::<S>().circuit)().r1cs();
-        for j in (0..run.variables.len()).step_by(run.variables.len() / 12) {
-            run.variables[j] += S::F::ONE;
-            assert!(system.check(&run.publics, &run.variables).is_err());
-            assert_eq!(run.verdict(), Err(BASE_CASE), "{}: {j}", S::NAME);
-            run.variables[j] -= S::F::ONE;
+        let kinds = kinds::<S>(system.num_constraints());
+        let honest = run.variables.clone();
+        assert_eq!(run.verdict(), Ok(()), "the control");
+
+        // The variables: the witness, the product and the sum, the byte's
+        // bits, the cells of the calls.
+        let product = witness.len();
+        let bits = product + 2;
+        let cells = kinds.iter().filter(|k| **k == Kind::Sbox).count() / 5;
+        assert_eq!(honest.len(), bits + 8 + 5 * cells + 2 * d);
+        let left = honest.len() - cells - d;
+
+        let assign = |witness: &[S::F], overrides: &[(Wire, S::F)]| {
+            system
+                .assign(&vec![S::F::ZERO; d], witness, overrides)
+                .expect("lengths")
+        };
+        // One wire increased by one, and what is computed from it.
+        let forged = |j: usize| {
+            let wire = system.variable_wire(j).expect("a wire");
+            assign(&witness, &[(wire, honest[j] + f(1))])
+        };
+        let edited = |edits: &[(usize, S::F)]| {
+            let mut variables = honest.clone();
+            edits.iter().for_each(|&(j, x)| variables[j] = x);
+            variables
+        };
+        let last = honest.len() - 1;
+        let mut changes: Vec<(Vec<S::F>, &[Kind])> = vec![
+            (forged(product), &[Kind::Product]),
+            (forged(product + 1), &[Kind::Linear]),
+            // The bits 2 and 3 of the byte 200 are 0 and 1: 1·8 is 2·4.
+            (
+                edited(&[(bits + 2, f(2)), (bits + 3, f(0))]),
+                &[Kind::ByteBit],
+            ),
+            (
+                edited(&[(left, honest[left] + f(1))]),
+                &[Kind::MerkleSwap, Kind::Sbox],
+            ),
+            // The last S-box's output, which only the root reads.
+            (edited(&[(last, honest[last] + f(1))]), &[Kind::Sbox]),
+        ];
+        // The checked byte, then the second path bit.
+        for (at, value, kind) in [(1, 256, &[Kind::ByteSum]), (3, 2, &[Kind::MerkleBit])] {
+            let old = std::mem::replace(&mut witness[at], f(value));
+            changes.push((assign(&witness, &[]), kind));
+            witness[at] = old;
         }
+
+        let root = kinds.iter().rposition(|k| *k == Kind::Linear);
+        let first = root.expect("the root's gates") + 1 - d;
+        let mut reached = BTreeSet::new();
+        for (variables, want) in changes {
+            run.publics = root_of::<S>(&system, first, &variables);
+            let [a, b, c] = system.products(&system.z(&run.publics, &variables));
+            let violated: BTreeSet<Kind> = (0..kinds.len())
+                .filter(|&i| a[i] * b[i] != c[i])
+                .map(|i| kinds[i])
+                .collect();
+            assert_eq!(violated, want.iter().copied().collect(), "{}", S::NAME);
+            reached.extend(violated);
+            run.variables = variables;
+            assert_eq!(run.verdict(), Err(BASE_CASE), "{}, {want:?}", S::NAME);
+        }
+        assert_eq!(reached, KINDS.into_iter().collect());
     }
     everywhere!(run);
 }
@@ -399,7 +540,7 @@ fn a_witness_outside_the_base_field() {
             let p = params::<S::F>(EF::DIMENSION, system.log_witness(), foldings, queries, 1);
             let id = StatementId::new("logos-pq/test/root/v1", &[]);
             let run = Run::<S, EF> {
-                cfg: CConfig::new(id, circuit(), p).expect("legal"),
+                cfg: CConfig::new(id, &circuit(), p).expect("legal"),
                 publics: Vec::new(),
                 variables: Vec::new(),
                 bytes: Vec::new(),
