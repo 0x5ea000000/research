@@ -20,9 +20,12 @@
 //! - `fresh_between_proofs_and_attempts`: no mask, seed, pad, base-case row
 //!   or salt is drawn twice between the stages of one attempt, between an
 //!   attempt and its restart, or between two proofs.
+//! - `pads_are_drawn_and_fresh`: the pads the prover's code switches use are
+//!   those their own fork draws, and fresh — the one class the comparisons
+//!   above do not see.
 //! - `a_zeroed_class_is_caught`: with one class of the prover's randomness
-//!   set to zero, one at a time, which of the instruments above fails. It
-//!   prints the table and is the evidence that the tests can fail.
+//!   set to zero, one at a time, which of the two comparisons fails, asserted
+//!   class by class: the evidence that the tests can fail.
 //!
 //! What these tests do **not** show (spec §14.6, *What is CFW's and what is
 //! C's own*): Theorem 12.2's proof is a sketch, the base-field first oracle
@@ -62,8 +65,9 @@ const BUCKETS: usize = 16;
 /// χ² with 15 degrees of freedom: `P[χ² > 68.03] = 10⁻⁸`, for a histogram
 /// against the uniform distribution and for two histograms of equal size
 /// against each other. Every comparison of this file uses this one threshold
-/// and there are fewer than 1 000 of them, so its false-alarm probability is
-/// below `10⁻⁵`; and since every seed here is fixed, no run differs from
+/// and there are at most 34 × 39 = 1 326 of them (34 pairs of sets, 13
+/// classes, three statistics each), so its false-alarm probability is below
+/// `1.4·10⁻⁵`; and since every seed here is fixed, no run differs from
 /// another.
 const CRITICAL: f64 = 68.03;
 
@@ -135,15 +139,6 @@ impl<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>> Case<S, EF> {
             challenges,
             leaves,
         }
-    }
-
-    /// A query count three above what a row of the first oracle holds besides
-    /// its seed (`2k + a_1`, the main block being the witness, which the case
-    /// fixes): only then can the affine hull of one row's opened values fall
-    /// when its seed goes.
-    fn first_queries(log_witness: usize, fold: usize, k: usize) -> usize {
-        let aux = (k * (5 * log_witness + 13)).div_ceil(1 << fold);
-        2 * k + aux + 3
     }
 
     fn dims(&self) -> &Dims {
@@ -222,8 +217,8 @@ fn entropy(seed: u64, i: u64) -> impl FnMut() -> Result<[u8; 32], String> {
 
 /// The challenges of one proof, in the order §14.6 draws them, every one
 /// uniform but the query indices, which are `0, 1, …` so that each stage
-/// opens that many distinct points: what one row's opened values reach is
-/// then of full rank only through its seed. A fixed honest-verifier
+/// opens that many distinct points, every query adding a column to the hull.
+/// A fixed honest-verifier
 /// randomness is what zero knowledge is stated for; the prover, the simulator
 /// and the verifier are given this one. The stream ends with slack, so that
 /// a challenge drawn again (§14.6, *Restarts*) never runs it out.
@@ -329,20 +324,18 @@ fn classes<S: Suite, EF: BExt<S::F>>(proof: &CProof<S, EF>) -> Vec<(&'static str
     ]
 }
 
-/// The messages whose affine hull the tests compare: every class, but of an
-/// opened column only its first value — row `0`'s at that point, which is
-/// what its seed makes uniform — and of a tree only the first leaf's salt, so
+/// The messages whose affine hull the tests compare: every class, the opened
+/// columns whole, but of a tree only the first leaf's salt — the salts are
+/// drawn apart from everything else, and their χ² already sees them — so
 /// that a few hundred proofs reach the hull.
 fn hull_vector<S: Suite, EF: BExt<S::F>>(proof: &CProof<S, EF>) -> Vec<S::F> {
     let mut out = Vec::new();
     for (name, values) in classes(proof) {
-        match name {
-            "opened columns" | "salts" => {}
-            _ => out.extend(values),
+        if name != "salts" {
+            out.extend(values);
         }
     }
     for opening in openings(proof) {
-        out.extend(opening.rows.iter().map(|r| r[0]));
         if let Some(salt) = opening.salts.first() {
             out.extend(salt.first().copied());
         }
@@ -423,19 +416,34 @@ fn hulls<F: Field>(a: &[Vec<F>], b: &[Vec<F>]) -> [usize; 3] {
 /// are the same.
 #[derive(Debug, Default)]
 struct Verdict {
-    /// The classes whose χ² is above the threshold, with the statistic.
-    failed: Vec<(String, f64)>,
+    /// The classes whose χ² is above the threshold: the class, the
+    /// statistic's name (`left` and `right` against the uniform
+    /// distribution, `between` the two sets against each other) and its
+    /// value.
+    failed: Vec<(&'static str, &'static str, f64)>,
     /// The hulls' dimensions, and whether they agree.
     hulls: [usize; 3],
 }
 
 impl Verdict {
+    fn same_hull(&self) -> bool {
+        self.hulls[0] == self.hulls[1] && self.hulls[1] == self.hulls[2]
+    }
+
+    /// Both sets are uniform class by class, and agree with each other.
     fn agrees(&self) -> bool {
-        self.failed.is_empty() && self.hulls[0] == self.hulls[1] && self.hulls[1] == self.hulls[2]
+        self.failed.is_empty() && self.same_hull()
+    }
+
+    /// The two sets agree with each other, whatever their own laws: the
+    /// statement between two witnesses, which a class set to zero alike for
+    /// both, without regard to the witness, leaves true.
+    fn agrees_between(&self) -> bool {
+        self.failed.iter().all(|&(_, what, _)| what != "between") && self.same_hull()
     }
 
     fn report(&self, what: &str) -> String {
-        let hull = if self.hulls[0] == self.hulls[1] && self.hulls[1] == self.hulls[2] {
+        let hull = if self.same_hull() {
             format!("hull {}", self.hulls[0])
         } else {
             format!("hulls {:?}", self.hulls)
@@ -443,7 +451,7 @@ impl Verdict {
         let classes: Vec<String> = self
             .failed
             .iter()
-            .map(|(c, x)| format!("{c} {x:.0}"))
+            .map(|(c, what, x)| format!("{c} ({what}) {x:.0}"))
             .collect();
         format!(
             "{what}: {hull}, χ² over the threshold: [{}]",
@@ -494,21 +502,19 @@ fn compare<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>(
             ("between", chi2_two(a, b)),
         ] {
             if x > CRITICAL {
-                verdict.failed.push((format!("{name} ({what})"), x));
+                verdict.failed.push((name, what, x));
             }
         }
     }
     verdict
 }
 
-/// The cases: one stage that folds every variable, and two stages. The query
-/// count of the first is what the seeds' rank asks for.
+/// The cases: one stage that folds every variable, and two stages with a
+/// code switch.
 fn cases<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() -> Vec<Case<S, EF>> {
     let log_witness = pair_circuit::<S>().r1cs().log_witness();
-    let k = EF::DIMENSION;
-    let t = Case::<S, EF>::first_queries(log_witness, log_witness, k);
     vec![
-        Case::new(&[log_witness], &[t], 0),
+        Case::new(&[log_witness], &[8], 0),
         Case::new(&[2, 2], &[4, 3], 1),
     ]
 }
@@ -589,8 +595,10 @@ fn two_witnesses<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() {
             case.name,
             verdict.report("two witnesses")
         );
+        // The statement is that the two witnesses agree; that each set is
+        // uniform class by class is `real_and_simulated_agree`'s.
         assert!(
-            verdict.agrees(),
+            verdict.agrees_between(),
             "{}: {}",
             case.name,
             verdict.report("two witnesses")
@@ -605,11 +613,16 @@ fn two_witnesses_agree() {
     two_witnesses::<KbP2, Kb5>();
 }
 
-/// With one class of the prover's randomness set to zero, which instrument
-/// catches it: the evidence that these tests can fail. A class no instrument
-/// catches is reported as such.
-fn zeroed_classes<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() -> Vec<MaskClass> {
-    let mut caught: HashMap<MaskClass, bool> = MASK_CLASSES.iter().map(|&c| (c, false)).collect();
+/// One row of the zeroing table: the case, the class set to zero, and
+/// whether the comparison with the simulator and the one between the two
+/// witnesses catch it.
+type Caught = (String, MaskClass, bool, bool);
+
+/// With one class of the prover's randomness set to zero, which comparison
+/// catches it, case by case: the evidence that `real_and_simulated_agree`
+/// and `two_witnesses_agree` can fail.
+fn zeroed_classes<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() -> Vec<Caught> {
+    let mut table = Vec::new();
     for case in cases::<S, EF>() {
         let count = samples(&case);
         // The simulator draws no mask of the prover's, so one set of
@@ -626,47 +639,41 @@ fn zeroed_classes<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() -> Vec<M
             let real: Vec<Vec<u8>> = (0..count as u64)
                 .map(|i| case.prove(&case.witnesses[0], 1, i, &faults))
                 .collect();
+            let other: Vec<Vec<u8>> = (0..count as u64)
+                .map(|i| case.prove(&case.witnesses[1], 1, i, &faults))
+                .collect();
             let against_simulated = compare(&case, &real, &simulated);
-            // The second witness is asked for only when that comparison let
-            // the loss through.
-            let between_witnesses = against_simulated.agrees().then(|| {
-                let other: Vec<Vec<u8>> = (0..count as u64)
-                    .map(|i| case.prove(&case.witnesses[1], 1, i, &faults))
-                    .collect();
-                compare(&case, &real, &other)
-            });
-            let also = between_witnesses.as_ref().map_or_else(String::new, |v| {
-                format!(" | {}", v.report("between witnesses"))
-            });
+            let between_witnesses = compare(&case, &real, &other);
             println!(
-                "{}: {class:?} zeroed: {}{also}",
+                "{}: {class:?} zeroed: {} | {}",
                 case.name,
                 against_simulated.report("against simulated"),
+                between_witnesses.report("between witnesses"),
             );
-            if !between_witnesses.is_some_and(|v| v.agrees()) {
-                caught.insert(class, true);
-            }
+            table.push((
+                case.name.clone(),
+                class,
+                !against_simulated.agrees(),
+                !between_witnesses.agrees_between(),
+            ));
         }
     }
-    let mut uncaught: Vec<MaskClass> = MASK_CLASSES
-        .iter()
-        .copied()
-        .filter(|c| !caught[c])
-        .collect();
-    uncaught.sort_unstable_by_key(|c| format!("{c:?}"));
-    uncaught
+    table
 }
 
 /// What an attempt draws (spec §14.5, §14.6, *Randomness*), recomputed from
 /// its root: every value by class, one entry per element of the extension,
 /// per row's seed, per pad coordinate, per coordinate of the base-case row
-/// and per leaf's salt; and, apart, each stage's mask tuple, stage 1's seeds
-/// and the first tree's salts, which are put to the prover's own messages.
+/// and per leaf's salt; and, apart, the reduction's masks, each stage's mask
+/// tuple, stage 1's seeds, the first tree's salts and each code switch's pad,
+/// which are put to what the prover itself committed and sent.
 struct Drawn<S: Suite, EF> {
     all: Values<S>,
+    masks: Vec<S::F>,
     sigma: Vec<StageMask<EF>>,
     seeds: Vec<S::F>,
     salts: Vec<Vec<S::F>>,
+    pads: Vec<Vec<S::F>>,
 }
 
 /// Values drawn, each with the class it belongs to.
@@ -693,7 +700,7 @@ fn drawn<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>(
         all.extend(drawn.chunks(by).map(|c| (what, c.to_vec())));
         drawn
     };
-    take(
+    let masks = take(
         &mut all,
         "reduction masks",
         &mut forks.reduction,
@@ -724,9 +731,12 @@ fn drawn<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>(
             seeds = drawn;
         }
     }
-    for (rng, stage) in forks.pads.iter_mut().zip(&dims.stages) {
-        take(&mut all, "pads", rng, stage.pad, k);
-    }
+    let pads = forks
+        .pads
+        .iter_mut()
+        .zip(&dims.stages)
+        .map(|(rng, stage)| take(&mut all, "pads", rng, stage.pad, k))
+        .collect();
     take(
         &mut all,
         "base-case row",
@@ -752,9 +762,11 @@ fn drawn<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>(
     }
     Drawn {
         all,
+        masks,
         sigma,
         seeds,
         salts,
+        pads,
     }
 }
 
@@ -789,6 +801,12 @@ fn fresh_values<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() {
         case.name
     );
     assert_eq!(record[0].seeds, first.seeds, "{}", case.name);
+    assert_eq!(
+        record[0].aux[..first.masks.len()],
+        first.masks,
+        "{}: the reduction's masks",
+        case.name
+    );
     assert_eq!(record[0].salts, first.salts, "{}", case.name);
     let proof = CProof::<S, EF>::from_bytes(case.dims(), &proven.bytes).expect("decodes");
     let sums: Vec<EF> = proof
@@ -856,25 +874,128 @@ fn fresh_between_proofs_and_attempts() {
     fresh_values::<KbP2, Kb5>();
 }
 
+/// The pads the prover's code switches use, as the attempts' records give
+/// them: each the pad fork `i` of its own attempt draws, no element of them
+/// zero, none shared between an attempt and its restart or between two
+/// proofs. The distributional tests do not see a pad
+/// (`a_zeroed_class_is_caught`), so this anchors it to the prover directly;
+/// with the pads set to zero the record shows it.
+fn pads_drawn<S: AirSuite<F: TwoAdicField + Ord>, EF: BExt<S::F>>() {
+    let case = &cases::<S, EF>()[1];
+    let k = EF::DIMENSION;
+    assert!(case.dims().stages.len() > 1, "a code switch");
+    // The first attempt is abandoned after its last message, so both
+    // attempts run every code switch; one entropy serves both, the counter
+    // alone telling them apart.
+    let traced = |e: [u8; 32], zeroed: Option<MaskClass>| {
+        let faults = Faults {
+            pad_form: vec![0],
+            zeroed,
+            ..Faults::default()
+        };
+        let (proven, record) = case
+            .cfg
+            .prove_traced(
+                &case.publics,
+                &case.witnesses[0],
+                &[],
+                move || Ok(e),
+                &faults,
+            )
+            .expect("released at the second attempt");
+        assert_eq!(proven.attempts, 2, "{}", case.name);
+        record
+    };
+    let (e, other) = ([0x33; 32], [0x44; 32]);
+    let record = traced(e, None);
+    let mut seen: HashMap<Vec<S::F>, &str> = HashMap::new();
+    for (attempt, what) in [(0, "attempt 0"), (1, "its restart")] {
+        let want = drawn(case, &case.witnesses[0], attempt, e);
+        assert_eq!(
+            record[attempt as usize].pads, want.pads,
+            "{}: {what}",
+            case.name
+        );
+        for pad in &record[attempt as usize].pads {
+            for element in pad.chunks(k) {
+                assert!(
+                    element.iter().any(|x| !x.is_zero()),
+                    "{}: a zero pad element",
+                    case.name
+                );
+                assert!(
+                    seen.insert(element.to_vec(), what).is_none(),
+                    "{}: a pad element of {what} drawn twice",
+                    case.name
+                );
+            }
+        }
+    }
+    let another = traced(other, None);
+    for pad in another.iter().flat_map(|a| &a.pads) {
+        for element in pad.chunks(k) {
+            assert!(
+                !seen.contains_key(element),
+                "{}: another proof uses a pad of the first",
+                case.name
+            );
+        }
+    }
+    // The anchor can fail: with the pads set to zero, the record holds zeros
+    // where fork `i` draws a pad.
+    let zeroed = traced(e, Some(MaskClass::Pads));
+    let want = drawn(case, &case.witnesses[0], 0, e);
+    assert_ne!(zeroed[0].pads, want.pads, "{}", case.name);
+    assert!(
+        zeroed[0].pads.iter().flatten().all(|x| x.is_zero()),
+        "{}",
+        case.name
+    );
+}
+
+/// The prover's pads are drawn, from their own fork, and fresh.
+#[test]
+fn pads_are_drawn_and_fresh() {
+    pads_drawn::<GlP2, Gl3>();
+    pads_drawn::<KbP2, Kb5>();
+}
+
 /// Every class of the prover's one-time randomness, set to zero one at a
-/// time: the table of what catches it, printed case by case.
+/// time, on Goldilocks (KoalaBear's runs would take several times as long,
+/// its messages being longer): the table of which comparison catches it,
+/// printed case by case and asserted.
 ///
-/// Every class but the code switch's pad is caught, in one of the cases or
-/// in both. The pad is not, and the test says so rather than pretending
-/// otherwise: `y_i = ev(f_{i+1}, z_i) + z_i^{ℓ_i}·ev((v̄_i, s̄_i, r̄_i), z_i) +
-/// ⟨β_i, pad_i⟩` stays uniform without it, the folded row carrying
-/// randomness of its own, and the pad's part in ePrint 2026/391 is to make
-/// `y_i` independent of the oracle it commits in the hybrid of Lemma 9.4 —
-/// which no distribution of released proofs separates. The seeds are caught
-/// only where a stage opens more points than a row has coordinates besides
-/// its seed, the first case; where it opens fewer, the auxiliary block (the
-/// reduction's masks) randomizes the row's values on its own.
+/// - Against the simulator (`real_and_simulated_agree`), every class but the
+///   code switch's pad is caught in every case.
+/// - Between the two witnesses (`two_witnesses_agree`), every class but the
+///   pad and the salts: zero salts are zero for both witnesses, so the two
+///   sets still agree with each other — what catches them is that neither is
+///   uniform, the other comparison.
+/// - The pad is caught by neither, in none of the configurations tried:
+///   `y_i = ev(f_{i+1}, z_i) + z_i^{ℓ_i}·ev((v̄_i, s̄_i, r̄_i), z_i) +
+///   ⟨β_i, pad_i⟩` stays uniform without it, the folded row carrying
+///   randomness of its own. Its part in ePrint 2026/391 is to make `y_i`
+///   independent of the oracle it commits in the hybrid of Lemma 9.4, which
+///   the written proof owes; `pads_are_drawn_and_fresh` anchors the pads the
+///   prover uses instead.
 #[test]
 fn a_zeroed_class_is_caught() {
-    let uncaught = zeroed_classes::<GlP2, Gl3>();
+    let table = zeroed_classes::<GlP2, Gl3>();
+    let expected: Vec<Caught> = table
+        .iter()
+        .map(|(case, class, ..)| {
+            let pad = *class == MaskClass::Pads;
+            let salts = *class == MaskClass::Salts;
+            (case.clone(), *class, !pad, !pad && !salts)
+        })
+        .collect();
     assert_eq!(
-        uncaught,
-        [MaskClass::Pads],
-        "the classes no instrument catches"
+        table, expected,
+        "(case, class, against simulated, between witnesses)"
+    );
+    assert_eq!(
+        table.len(),
+        13,
+        "every class in both cases, pads in the second only"
     );
 }

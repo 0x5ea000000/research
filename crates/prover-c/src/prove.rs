@@ -381,8 +381,9 @@ where
             hooks,
         )
         .map_err(|OutOfDraws| Restart::LastChallenge)?;
-        let iopp = iopp::prove_hooked(dims, first, claim, &mut transcript, &mut forks, hooks)
-            .map_err(|OutOfDraws| Restart::PadForm)?;
+        let iopp = iopp::prove_hooked(dims, first, claim, &mut transcript, &mut forks, hooks);
+        hooks.record_pads();
+        let iopp = iopp.map_err(|OutOfDraws| Restart::PadForm)?;
         let proof = CProof {
             cap,
             reduction,

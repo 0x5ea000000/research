@@ -94,6 +94,10 @@ pub struct Draws<F> {
     pub seeds: Vec<F>,
     /// The tree's salts, by leaf.
     pub salts: Vec<Vec<F>>,
+    /// The pads the attempt's code switches used, stage by stage, each as
+    /// the coordinates of its elements; empty if the attempt stopped before
+    /// its stages.
+    pub pads: Vec<Vec<F>>,
     /// The encoding of a proof that was never released.
     pub proof: Option<Vec<u8>>,
 }
@@ -156,6 +160,10 @@ pub(crate) struct Hooks<'a, F> {
     /// The challenges given in advance, in place of the duplex's.
     #[cfg(feature = "test-config")]
     program: Option<&'a [F]>,
+    /// The pads of the open attempt's code switches as it uses them, until
+    /// they join its record.
+    #[cfg(feature = "test-config")]
+    pads: core::cell::RefCell<Vec<Vec<F>>>,
     _marker: PhantomData<&'a F>,
 }
 
@@ -176,6 +184,8 @@ impl<'a, F: Field> Hooks<'a, F> {
             extension_main: None,
             #[cfg(feature = "test-config")]
             program: None,
+            #[cfg(feature = "test-config")]
+            pads: core::cell::RefCell::new(Vec::new()),
             _marker: PhantomData,
         }
     }
@@ -249,11 +259,30 @@ impl<'a, F: Field> Hooks<'a, F> {
         }
     }
 
-    /// A code switch's pad, zeroed by class.
-    pub(crate) fn pad<EF: Field>(&self, pad: &mut [EF]) {
+    /// A code switch's pad, zeroed by class, and kept for the attempt's
+    /// record as it is used.
+    pub(crate) fn pad<EF: BExt<F>>(&self, pad: &mut [EF]) {
         #[cfg(feature = "test-config")]
-        if self.zeroes(MaskClass::Pads) {
-            pad.iter_mut().for_each(|x| *x = EF::ZERO);
+        {
+            if self.zeroes(MaskClass::Pads) {
+                pad.iter_mut().for_each(|x| *x = EF::ZERO);
+            }
+            let coordinates = pad
+                .iter()
+                .flat_map(|x| x.as_basis_coefficients_slice().to_vec())
+                .collect();
+            self.pads.borrow_mut().push(coordinates);
+        }
+    }
+
+    /// Adds the pads the open attempt used to its record.
+    pub(crate) fn record_pads(&mut self) {
+        #[cfg(feature = "test-config")]
+        {
+            let pads = self.pads.take();
+            if let Some(last) = self.draws.as_mut().and_then(|d| d.last_mut()) {
+                last.pads = pads;
+            }
         }
     }
 
@@ -280,6 +309,7 @@ impl<'a, F: Field> Hooks<'a, F> {
         #[cfg(feature = "test-config")]
         {
             (self.attempt, self.drawn) = (attempt, 0);
+            self.pads.borrow_mut().clear();
         }
     }
 
@@ -298,6 +328,7 @@ impl<'a, F: Field> Hooks<'a, F> {
                 mask: rows.mask.clone(),
                 seeds: rows.seed.clone(),
                 salts: tree.open(&leaves).salts,
+                pads: Vec::new(),
                 proof: None,
             });
         }
