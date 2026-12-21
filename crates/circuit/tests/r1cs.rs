@@ -158,14 +158,15 @@ struct Kinds<S: AirSuite> {
     num_witness: usize,
 }
 
-/// `a·b`, `a + b`, a byte check, then the two-level Merkle path of a
-/// two-permutation leaf that absorbs a constant; the root is public. No gate
-/// repeats the boolean row of the levels' bits.
+/// `a·b`, `a + b`, a byte check, then a two-permutation hash that absorbs a
+/// constant, its compression with a witness digest, and the two-level Merkle
+/// path of that leaf; the root is public. No gate repeats the boolean row of
+/// the levels' bits.
 fn kinds<S: AirSuite>() -> Kinds<S> {
     let d = S::DIGEST_LEN;
     let mut b = CircuitBuilder::<S>::new();
     let root = b.public(d);
-    let witness: Vec<Wire> = (0..5 + 2 * d + (S::WIDTH - d))
+    let witness: Vec<Wire> = (0..5 + 3 * d + (S::WIDTH - d))
         .map(|_| b.witness())
         .collect();
     let (head, tail) = witness.split_at(5);
@@ -173,9 +174,10 @@ fn kinds<S: AirSuite>() -> Kinds<S> {
     b.add(head[0], head[1]);
     b.range_byte(head[2]);
     let seven = b.constant(S::F::from_u64(7));
-    let mut input = tail[2 * d..].to_vec();
+    let mut input = tail[3 * d..].to_vec();
     input.extend([head[0], head[1], head[2], seven]);
-    let leaf = b.hash(Dst::NoteCmV1, &input);
+    let hash = b.hash(Dst::NoteCmV1, &input);
+    let leaf = b.compress(&hash.digest, &tail[2 * d..3 * d]);
     let siblings = [tail[..d].to_vec(), tail[d..2 * d].to_vec()];
     let out = b.merkle_root(&leaf, &siblings, &head[3..5]);
     for (&p, &h) in root.iter().zip(&out.digest) {
@@ -592,7 +594,7 @@ impl<F: PrimeField64> Expanded<F> {
 
 /// The vectors of the statements, outputs included, satisfy the system. With
 /// `every_public`, one public value changed is refused, but for those that
-/// no constraint fixes.
+/// no constraint fixes, which the AIR leaves free too.
 fn honest_vectors_satisfy<S: AirSuite>(every_public: bool) {
     for mut h in statements::<S>() {
         let assignment = h.assignment();
@@ -607,6 +609,9 @@ fn honest_vectors_satisfy<S: AirSuite>(every_public: bool) {
             h.publics[i] += S::F::ONE;
             if h.r1cs.check(&h.publics, &assignment).is_ok() {
                 free.push(i);
+                let trace = h.circuit.trace(&h.publics, &h.witness).expect("trace");
+                let air = h.circuit.check(&trace, &h.publics);
+                assert_eq!(air, Ok(()), "{}: public {i} is free here only", h.name);
             }
             h.publics[i] -= S::F::ONE;
         }
@@ -731,9 +736,10 @@ fn every_variable_is_bound<S: AirSuite>() {
 }
 
 /// 2 000 sampled variables of each statement, and 2 000 of those that are
-/// wires (the rest, most of them, are cells of permutations). An honest witness may leave a
-/// hint free (the inverse of `x − y` where `x = y`): a variable that is free
-/// here is a wire whose cells are free in the AIR too, by the same change.
+/// wires (the rest, most of them, are cells of permutations). An honest
+/// witness may leave a hint free (the inverse of `x − y` where `x = y`): a
+/// variable that is free here is a wire whose cells are free in the AIR too,
+/// by the same change.
 fn every_statement_variable_is_bound<S: AirSuite>() {
     let mut rng = SmallRng::seed_from_u64(3);
     for h in &statements::<S>() {
@@ -833,7 +839,7 @@ fn every_row_matters<S: AirSuite>() {
                 cell,
                 root,
                 step: step @ (permutation, _),
-            } if matches!(permutation, 0 | 3) && steps.insert(step) => {
+            } if matches!(permutation, 0 | 4) && steps.insert(step) => {
                 for at in 0..e.per_sbox() {
                     let mut z = honest.clone();
                     forge_sbox(&e, &mut z, (row, cell, root), at, &mut rng);
@@ -949,9 +955,10 @@ fn transposed_is_the_adjoint<S: AirSuite, EF: ExtensionField<S::F>>() {
 // The mutation inventory
 
 /// Every inventory case that is public values, witness values and replaced
-/// wires gets the AIR's verdict. The others edit the trace and have no
-/// counterpart: `edited` of them, the single-wire sweeps' and the rest.
-fn wire_mutations_agree<S: AirSuite>(edited: [usize; 2]) {
+/// wires, `compared` of them, gets the AIR's verdict. The others edit the
+/// trace and have no counterpart: `edited` of them, the single-wire sweeps'
+/// and the rest.
+fn wire_mutations_agree<S: AirSuite>(compared: usize, edited: [usize; 2]) {
     let (mut agreed, mut accepted, mut skipped) = (0, 0, [0, 0]);
     for mutation in inventory::<S>() {
         let mut compiled: Option<(CircuitRef<S>, R1cs<S::F>)> = None;
@@ -987,6 +994,7 @@ fn wire_mutations_agree<S: AirSuite>(edited: [usize; 2]) {
         skipped[1]
     );
     assert!(accepted > 0 && agreed > accepted);
+    assert_eq!(agreed, compared, "{}: cases compared", S::NAME);
     assert_eq!(skipped, edited, "{}: cases without a counterpart", S::NAME);
 }
 
@@ -1019,7 +1027,7 @@ fn r1cs_sizes<S: AirSuite>(expected: [[usize; 3]; 3]) {
 }
 
 macro_rules! suite_tests {
-    ($module:ident, $suite:ty, $ext:ty, edited: $edited:expr, sizes: $sizes:expr) => {
+    ($module:ident, $suite:ty, $ext:ty, compared: $compared:expr, edited: $edited:expr, sizes: $sizes:expr) => {
         mod $module {
             use super::*;
 
@@ -1072,7 +1080,7 @@ macro_rules! suite_tests {
 
             #[test]
             fn wire_mutations_agree() {
-                super::wire_mutations_agree::<S>($edited);
+                super::wire_mutations_agree::<S>($compared, $edited);
             }
 
             #[test]
@@ -1097,12 +1105,12 @@ const KB_RPO: [[usize; 3]; 3] = [
     [130814, 131697, 18],
 ];
 
-suite_tests!(gl_p2, GlP2, Gl3, edited: [3877, 28], sizes: GL_P2);
-suite_tests!(gl_rpo, GlRpo, Gl3, edited: [3877, 28], sizes: GL_RPO);
-suite_tests!(kb_p2, KbP2, Kb5, edited: [5721, 27], sizes: KB_P2);
-suite_tests!(kb_rpo, KbRpo, Kb5, edited: [5721, 27], sizes: KB_RPO);
-suite_tests!(gl_rpo_p2, GlRpoP2, Gl3, edited: [3877, 28], sizes: GL_RPO);
-suite_tests!(kb_rpo_p2, KbRpoP2, Kb5, edited: [5721, 27], sizes: KB_RPO);
+suite_tests!(gl_p2, GlP2, Gl3, compared: 112, edited: [3877, 28], sizes: GL_P2);
+suite_tests!(gl_rpo, GlRpo, Gl3, compared: 112, edited: [3877, 28], sizes: GL_RPO);
+suite_tests!(kb_p2, KbP2, Kb5, compared: 165, edited: [5721, 27], sizes: KB_P2);
+suite_tests!(kb_rpo, KbRpo, Kb5, compared: 165, edited: [5721, 27], sizes: KB_RPO);
+suite_tests!(gl_rpo_p2, GlRpoP2, Gl3, compared: 112, edited: [3877, 28], sizes: GL_RPO);
+suite_tests!(kb_rpo_p2, KbRpoP2, Kb5, compared: 165, edited: [5721, 27], sizes: KB_RPO);
 
 /// A digest element follows from the call's inputs: no prover chooses it.
 #[test]
