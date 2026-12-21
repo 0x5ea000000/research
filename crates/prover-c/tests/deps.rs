@@ -1,6 +1,7 @@
 //! C's dependencies: from Plonky3 only crates prover B uses, unpatched at the
 //! workspace's revision, never a protocol crate; from prover A's crate only
-//! the bulk generators; and never the calculator, whose figures C's lengths
+//! the generators and their entropy, statement IDs and the byte-input error;
+//! the test hooks behind a feature that is off by default; and never the calculator, whose figures C's lengths
 //! are compared with (`tests/config.rs`).
 
 use std::fs;
@@ -20,7 +21,13 @@ const PERMITTED: &[&str] = &[
 ];
 
 /// What C takes from `pq_prover`.
-const PQ_PROVER_ITEMS: &[&str] = &["ProofRng", "BulkRng"];
+const PQ_PROVER_ITEMS: &[&str] = &[
+    "BulkRng",
+    "ByteInputsError",
+    "ProofRng",
+    "StatementId",
+    "os_entropy",
+];
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -120,6 +127,17 @@ fn only_the_plonky3_crates_of_prover_b() {
             .any(|l| l.trim_start().starts_with("[patch")),
         "Plonky3 is not patched"
     );
+}
+
+/// The test entry points are a feature of their own, which the default
+/// features leave out.
+#[test]
+fn test_hooks_are_off_by_default() {
+    let manifest = fs::read_to_string(crate_dir().join("Cargo.toml")).expect("manifest");
+    let lines: Vec<&str> = manifest.lines().collect();
+    assert!(lines.contains(&"default = [\"parallel\"]"));
+    assert!(lines.contains(&"parallel = [\"dep:rayon\", \"pq-prover-b/parallel\"]"));
+    assert!(lines.contains(&"test-config = []"));
 }
 
 #[test]

@@ -10,12 +10,23 @@
 //! so the calculator (`pq-security`) reports it and nothing here checks it.
 //! §14.6 forbids using a configuration below 128.00 bits; the verifier's is
 //! fixed in advance, never read from a proof.
+//!
+//! [`CConfig`] is the configuration of one statement: its constraint system
+//! and circuit digest with these parameters. There is no key, nothing being
+//! preprocessed.
 
 use core::fmt;
+use core::marker::PhantomData;
 
 use p3_field::{ExtensionField, PrimeField64, TwoAdicField};
-use pq_prover_b::field::permitted;
+use pq_air::AirSuite;
+use pq_circuit::{Circuit, R1cs};
+use pq_primitives::{Digest, proof_leaf_hash};
+use pq_prover::{BulkRng, ByteInputsError, StatementId};
+use pq_prover_b::field::{BExt, permitted};
 use pq_prover_b::zk::{max_pow_bits, salt_elems, salt_rule};
+
+use crate::transcript;
 
 /// The reduction's masking degree (spec §14.2).
 pub const D_R1CS: usize = 6;
@@ -25,6 +36,9 @@ pub const D_S: usize = 3;
 /// The draws of a resampled challenge before the attempt is rejected (spec
 /// §14.6, *Restarts*).
 pub const MAX_DRAWS: usize = 8;
+/// The attempts of a proof before the prover returns an error (spec §14.6,
+/// *Restarts*).
+pub const MAX_ATTEMPTS: usize = 8;
 
 /// Proof-of-work bits per grinding site (spec §14.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -57,6 +71,26 @@ pub struct CParams {
     pub cap_height: usize,
     /// `SALT_ELEMS`.
     pub salt_elems: usize,
+}
+
+impl CParams {
+    /// The configuration list of §14.2, item 3, over an extension of degree
+    /// `k`: `11 + 3·n` integers, without the count that prefixes it in the
+    /// binding.
+    pub fn config_list(&self, k: usize) -> Vec<usize> {
+        let PowSites {
+            zero,
+            ood,
+            batch,
+            query,
+        } = self.pow;
+        let mut list = vec![k, D_R1CS, D_S, self.foldings.len(), self.aux];
+        list.extend([self.salt_elems, self.cap_height, zero, ood, batch, query]);
+        for part in [&self.foldings, &self.log_domains, &self.queries] {
+            list.extend(part);
+        }
+        list
+    }
 }
 
 /// The lengths of one row's parts, in elements of the stage's alphabet.
@@ -262,13 +296,7 @@ impl Dims {
             ("pow_query", pow.query),
         ];
 
-        let listed = [k, D_R1CS, D_S, n, *aux, *salt, *cap_height]
-            .into_iter()
-            .chain(sites.map(|(_, bits)| bits))
-            .chain(foldings.iter().copied())
-            .chain(log_domains.iter().copied())
-            .chain(queries.iter().copied());
-        for value in listed {
+        for value in params.config_list(k) {
             if value as u64 >= F::ORDER_U64 {
                 return Err(Refusal::ConfigValue { value });
             }
@@ -384,5 +412,100 @@ impl Dims {
     /// Stage `n`.
     pub fn last(&self) -> &Stage {
         &self.stages[self.stages.len() - 1]
+    }
+}
+
+/// Prover C's configuration of one statement: its constraint system in the
+/// suite `S` and the parameters, over the challenge field `EF`. The prover
+/// and the verifier each build it from the statement's circuit.
+pub struct CConfig<S: AirSuite, EF> {
+    statement: StatementId,
+    pub(crate) r1cs: R1cs<S::F>,
+    params: CParams,
+    pub(crate) dims: Dims,
+    digest: Digest<S::F>,
+    /// The bulk generators of every attempt (not bound).
+    pub(crate) bulk: BulkRng,
+    _ef: PhantomData<fn() -> EF>,
+}
+
+impl<S, EF> CConfig<S, EF>
+where
+    S: AirSuite<F: TwoAdicField + Ord>,
+    EF: BExt<S::F>,
+{
+    /// The configuration `params` of `statement` proven with `circuit`.
+    ///
+    /// # Errors
+    ///
+    /// The first refusal of §14.6's list that `params` meets
+    /// ([`Dims::new`]). The security level is not checked (module
+    /// documentation).
+    pub fn new(
+        statement: StatementId,
+        circuit: Circuit<S>,
+        params: CParams,
+    ) -> Result<Self, Refusal> {
+        let r1cs = circuit.r1cs();
+        let dims = Dims::new::<S::F, EF>(r1cs.log_witness(), &params)?;
+        Ok(Self {
+            statement,
+            digest: proof_leaf_hash::<S>(&r1cs.digest_input()),
+            r1cs,
+            params,
+            dims,
+            bulk: BulkRng::default_for::<S>(),
+            _ef: PhantomData,
+        })
+    }
+
+    /// The statement.
+    pub fn statement(&self) -> StatementId {
+        self.statement
+    }
+
+    /// The parameters.
+    pub fn params(&self) -> &CParams {
+        &self.params
+    }
+
+    /// The lengths the parameters give.
+    pub fn dims(&self) -> &Dims {
+        &self.dims
+    }
+
+    /// C's circuit digest (spec §14.2, item 4): the proof leaf sponge over
+    /// the constraint system's serialization ([`R1cs::digest_input`]).
+    pub fn circuit_digest(&self) -> &Digest<S::F> {
+        &self.digest
+    }
+
+    /// This configuration with the bulk generator `bulk` for every attempt
+    /// (spec §1.5, *Bulk randomness*; `BulkRng::default_for` the suite by
+    /// default): a prover setting, not bound.
+    #[must_use]
+    pub fn with_bulk_rng(mut self, bulk: BulkRng) -> Self {
+        self.bulk = bulk;
+        self
+    }
+
+    /// The bulk generator of the attempts.
+    pub fn bulk_rng(&self) -> BulkRng {
+        self.bulk
+    }
+
+    /// The binding of a proof with the byte inputs `byte_inputs` (spec
+    /// §14.2).
+    ///
+    /// # Errors
+    ///
+    /// Byte inputs that are not the statement's (count or lengths).
+    pub fn binding(&self, byte_inputs: &[&[u8]]) -> Result<Vec<S::F>, ByteInputsError> {
+        transcript::binding::<S>(
+            &self.statement,
+            &self.params.config_list(EF::DIMENSION),
+            &self.digest,
+            byte_inputs,
+        )
     }
 }

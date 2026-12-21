@@ -1033,8 +1033,8 @@ fn large_witnesses() {
 }
 
 /// The proof's bytes against the calculator's size model (`pq-security`),
-/// without the parts this crate does not send yet: the first cap, the
-/// reduction and its two proof-of-work witnesses. Everything but the
+/// without the caller's parts: the first cap, the reduction and its two
+/// proof-of-work witnesses (`tests/prove.rs` has them). Everything but the
 /// openings is exact; the openings follow their leaf and sibling counts,
 /// whose means over several proofs are the model's within 5 %.
 #[test]

@@ -42,6 +42,12 @@ pub const PROVER_B_PROTOCOLS: [&str; 3] = [PROVER_B_FRI, PROVER_B_STIR, PROVER_B
 /// after item 2 is `13` in prover A, `24` or `25` in prover B and `21` in A2.
 pub const PROVER_A2_PROTOCOL: &str = "logos-pq/prover-a2/v1";
 
+/// Prover C's protocol string (spec §14.2), absorbed between items 2 and 3 of
+/// the binding as `[|b|] ‖ bytes_to_elems(b)`, `|b| = 20`: the element after
+/// item 2 is `13` in prover A, `24` or `25` in prover B, `21` in prover A2
+/// and `20` in C.
+pub const PROVER_C_PROTOCOL: &str = "logos-pq/prover-c/v1";
+
 /// Elements of data per proof-sponge block: `R − 1 = W − D − 1` (7 on
 /// Goldilocks, 14 on KoalaBear).
 pub const fn proof_rate<S: Suite>() -> usize {

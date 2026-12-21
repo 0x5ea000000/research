@@ -26,12 +26,12 @@ const BLOCK: usize = 1 << 10;
 
 /// `Σ_i terms(block i)` over the blocks of `0..len`, in parallel with the
 /// `parallel` feature. The sums are exact, so their order is immaterial.
-fn sum_blocks<EF: Field>(
+pub(crate) fn sum_blocks<EF: Field, const N: usize>(
     len: usize,
-    terms: impl Fn(core::ops::Range<usize>) -> [EF; 2] + Sync,
-) -> [EF; 2] {
+    terms: impl Fn(core::ops::Range<usize>) -> [EF; N] + Sync,
+) -> [EF; N] {
     let block = |i: usize| terms(i * BLOCK..((i + 1) * BLOCK).min(len));
-    let add = |a: [EF; 2], b: [EF; 2]| [a[0] + b[0], a[1] + b[1]];
+    let add = |a: [EF; N], b: [EF; N]| core::array::from_fn(|i| a[i] + b[i]);
     let blocks = 0..len.div_ceil(BLOCK);
     #[cfg(feature = "parallel")]
     {
@@ -39,10 +39,10 @@ fn sum_blocks<EF: Field>(
         blocks
             .into_par_iter()
             .map(block)
-            .reduce(|| [EF::ZERO; 2], add)
+            .reduce(|| [EF::ZERO; N], add)
     }
     #[cfg(not(feature = "parallel"))]
-    blocks.map(block).fold([EF::ZERO; 2], add)
+    blocks.map(block).fold([EF::ZERO; N], add)
 }
 
 /// Runs `f(i, block i)` on the blocks of `out`, in parallel with the
@@ -61,7 +61,7 @@ fn for_each_block<T: Send>(out: &mut [T], f: impl Fn(usize, &mut [T]) + Sync) {
 
 /// The flat table `t` with its leading variable bound to `gamma`:
 /// `t_0 + γ·(t_1 − t_0)` for its halves.
-fn bind<T: Field, EF: Field + Algebra<T>>(t: &[T], gamma: EF) -> Vec<EF> {
+pub(crate) fn bind<T: Field, EF: Field + Algebra<T>>(t: &[T], gamma: EF) -> Vec<EF> {
     let (lo, hi) = t.split_at(t.len() / 2);
     let mut out = EF::zero_vec(lo.len());
     for_each_block(&mut out, |i, block| {

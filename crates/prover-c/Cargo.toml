@@ -1,6 +1,6 @@
 [package]
 name = "pq-prover-c"
-description = "Prover C of the PQ Logos circuits: R1CS with the zero-knowledge reduction and masked WHIR of ePrint 2026/391. So far the masked WHIR, for a linear claim on a committed first oracle."
+description = "Prover C of the PQ Logos circuits: R1CS with the zero-knowledge reduction and masked WHIR of ePrint 2026/391."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,14 @@ publish.workspace = true
 # The Plonky3 crates C may use are those prover B uses (`tests/deps.rs`).
 [dependencies]
 p3-field.workspace = true
+# The suite trait of the statement circuits (`AirSuite`).
+pq-air.workspace = true
+# The circuits and their rank-1 form (`Circuit::r1cs`).
+pq-circuit.workspace = true
 # The proof hash, digests and the suites.
 pq-primitives.workspace = true
-# The bulk generators (`ProofRng`, `BulkRng`).
+# Only the items `tests/deps.rs` permits: the generators and the entropy,
+# statement IDs, the byte-input check.
 pq-prover.workspace = true
 # B's Merkle trees, transcript, FFT wrapper, extensions, canonical encoding,
 # and the salt and proof-of-work rules.
@@ -22,13 +27,26 @@ rayon = { workspace = true, optional = true }
 default = ["parallel"]
 # Multi-threaded linear forms, FFTs and hashing.
 parallel = ["dep:rayon", "pq-prover-b/parallel"]
+# Test-only entry points, hidden from the documentation: the prover with
+# forced restarts and the record of each attempt's draws (`prove_traced`),
+# the verifier with forced draws of the last reduction challenge
+# (`verify_with_last_draws`).
+test-config = []
 
 [dev-dependencies]
+# The crate's own tests build it with its test entry points.
+pq-prover-c = { path = ".", features = ["test-config"] }
 p3-goldilocks.workspace = true
 p3-koala-bear.workspace = true
+# The path circuit and its honest instances (`mutations`).
+pq-circuit = { workspace = true, features = ["test-config"] }
+# The committed vectors.
+pq-statements.workspace = true
 # The transcript's operation log (`tests/iopp.rs`).
 pq-prover-b = { workspace = true, features = ["log"] }
 # The calculator's lengths, refusals and size model, compared with C's
 # (`tests/config.rs`, `tests/iopp.rs`); C's code never depends on it.
 pq-security.workspace = true
 rand = { workspace = true, features = ["std_rng"] }
+# The digests of the pinned proofs.
+sha2.workspace = true
