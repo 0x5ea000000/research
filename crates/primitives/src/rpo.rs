@@ -159,16 +159,25 @@ pub const KB_RPO_MDS_FIRST_ROW: [u64; 24] = [
     0x3C2C3DBE, 0x0C23DC41, 0x0524C7F2, 0x6BE4DF69, 0x0A6E572C, 0x5C7790FA, 0x17E118F6, 0x0878A07F,
 ];
 
-/// `a^{-1} mod m`, if `gcd(a, m) = 1` (`m ≥ 2`).
-fn inverse_mod(a: u64, m: u64) -> Option<u64> {
-    let (mut r0, mut r1) = (i128::from(m), i128::from(a % m));
+/// `a^{-1} mod m`, if `gcd(a, m) = 1` (`m ≥ 2`). With `a = α` and
+/// `m = p − 1`, the exponent of the inverse S-box: `x^{1/α} = x^e`.
+///
+/// `const`, so that a suite's exponent is computed at compile time (the casts
+/// are lossless: `u64` into `i128`, and back from `[0, m)`).
+pub const fn inverse_mod(a: u64, m: u64) -> Option<u64> {
+    // Extended Euclid on (m, a), tracking the coefficient of a.
+    let (mut r0, mut r1) = (m as i128, (a % m) as i128);
     let (mut t0, mut t1) = (0i128, 1i128);
     while r1 != 0 {
         let q = r0 / r1;
         (r0, r1) = (r1, r0 - q * r1);
         (t0, t1) = (t1, t0 - q * t1);
     }
-    (r0 == 1).then(|| u64::try_from(t0.rem_euclid(i128::from(m))).expect("below m"))
+    if r0 == 1 {
+        Some(t0.rem_euclid(m as i128) as u64)
+    } else {
+        None
+    }
 }
 
 /// An RPO permutation over any algebra `A` of `F` (a packed field, lane by
@@ -399,6 +408,14 @@ mod tests {
         assert_eq!(CirculantRpo::kb_rpo().root, 1420470955);
         assert_eq!(inverse_mod(3, 10), Some(7));
         assert_eq!(inverse_mod(3, 12), None);
+        // The orders of the two multiplicative groups.
+        let gl = 0xffff_ffff_0000_0000; // p − 1 = 2^64 − 2^32
+        let kb = 0x7f00_0000; // p − 1 = 2^31 − 2^24
+        for (alpha, n) in [(7, gl), (3, kb)] {
+            let e = inverse_mod(alpha, n).expect("invertible");
+            assert_eq!((u128::from(e) * u128::from(alpha)) % u128::from(n), 1);
+        }
+        assert_eq!(inverse_mod(3, gl), None);
     }
 
     /// Successive states from a fixed start, each the permutation of the last.
