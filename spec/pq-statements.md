@@ -1352,7 +1352,8 @@ are fixed by the suite and by the version in the statement ID, both absorbed; a 
 to them, or to any item above, changes the statement ID's version. The digest of each
 statement and suite is pinned by a known-answer test. Provers A and B absorb this
 digest as item 4 and bind the constraint polynomials only through the statement ID's
-version; prover A2's digest appends a fingerprint of them (§13.2).
+version; prover A2's digest appends a fingerprint of them (§13.2). Prover C has no AIR:
+its item 4 digests its constraint system instead (§14.2).
 
 The prover and the verifier build the binding from the statement ID, the suite, the
 configuration, the AIR and the byte inputs (never from the proof) and absorb it into the
@@ -1366,8 +1367,8 @@ Keccak test configuration) stay unbound: they are the like-for-like benchmark ba
 pinned byte for byte, and are not a product path. A byte input reaches their proofs
 only as its public-value elements, which do not encode its length. Prover B (§12)
 absorbs the same items with a protocol string between items 2 and 3 and its own
-configuration list as item 3 (§12.2); prover A2 (§13) likewise, with its own protocol
-string, configuration list and circuit digest (§13.2).
+configuration list as item 3 (§12.2); provers A2 (§13) and C (§14) likewise, each with
+its own protocol string, configuration list and circuit digest (§13.2, §14.2).
 
 *Note (non-normative): what Plonky3 absorbs next* (`p3-batch-stark` at the revision of
 §1.1). The prover (`batch-stark/src/prover.rs:269`) and the verifier
@@ -4358,11 +4359,9 @@ of §12.5 and the challenge-field table of §12.2. The statement identifiers are
 under the same identifier.
 
 This section is normative: it says what a prover and a verifier of C do, not what any
-program does today. Code already builds two parts of it: the R1CS form of the circuits
-(*The constraint system* below; `crates/circuit`, the `r1cs` module), and the stages with
-the base case, as a proof of a linear claim on a committed first oracle
-(`crates/prover-c`). The binding, the reduction, and the prover and verifier of a statement
-are not built yet.
+program does today. Code builds all of it: the R1CS form of the circuits (*The constraint
+system* below) is the `r1cs` module of `crates/circuit`, and the binding, the reduction,
+the stages and the prover and verifier of a statement are `crates/prover-c`.
 
 ### 14.2 Binding
 
@@ -4451,11 +4450,13 @@ system* (§14.6).
    0` is `[0, q_m, q_0, q_1, q_2, q_3, q_c]` followed by the pairs of `w0`, `w1`, `w2`,
    `w3` (15 elements); a byte check of `w` is `[1]` followed by the pair of `w` (3
    elements);
-7. the hash calls, in schedule order: a sponge `hash(dst, x)` of `m` elements is `[0, m]`,
-   the `D − 1` elements of `tag(dst)` (§1.3), then the pairs of `x_0, …, x_{m−1}`; a
-   compression is `[1]`, then the pairs of its `D` left inputs and of its `D` right
-   inputs; a Merkle level is `[2]`, then the pairs of its `D` sibling elements and of its
-   bit (its other input is the digest of the call before it).
+7. the hash calls, in *schedule order*: the order in which the statement's circuit declares
+   them, where the first level of a Merkle path comes right after the call of its leaf and
+   each later level right after the level below it. A sponge `hash(dst, x)` of `m` elements
+   is `[0, m]`, the `D − 1` elements of `tag(dst)` (§1.3), then the pairs of `x_0, …,
+   x_{m−1}`; a compression is `[1]`, then the pairs of its `D` left inputs and of its `D`
+   right inputs; a Merkle level is `[2]`, then the pairs of its `D` sibling elements and of
+   its bit (its other input is the digest of the call before it).
 
 A wire is a pair of elements:
 
@@ -4800,15 +4801,15 @@ CFW Construction 12.3 with `d_r1cs = 6`, `R = EF`, `M = EF`, `m = (1)`, the chal
 
    `c_1[j] = Σ_M ze(ρ)_M·f̂_M(α, bits(j), 1)` for `j < ℓ`, the columns of the witness half
    (column `ℓ + j` of the matrices for variable `j`), and `d_1` on the auxiliary
-   block: `d_1` is `ze(ρ)_M·(α_nvar² − α_nvar)·θ_e` at the `e`-th base coordinate of `ξ̄_M`,
+   block: `d_1` is `ze(ρ)_M·(α_nvar² − α_nvar)·θ_j` at the `j`-th base coordinate of `ξ̄_M`,
    `ze(ρ)_s·pow_e(α)·α_{u+1}···α_nvar·θ_j` at the `j`-th base coordinate of `ξ_{u,e}`, and
    zero on the padding.
 
 Both `c_1` and the values `u_M` are the row-weighted transposes of the matrices at the
-weights `eq(α, ·)`: let `e ∈ EF^{2ℓ}` have the entry `eq(α, a)` at the row `idx(a)`, for `a ∈
-{0,1}^nvar`. The vector `t = Σ_M ze(ρ)_M·(Mᵀ·e)`, in the order of `z`, has `t[idx(b)] = Σ_M
-ze(ρ)_M·f̂_M(α, b)`. So `c_1[j] = t[ℓ + j]` is its second half, the witness half, and
-`Σ_M ze(ρ)_M·u_M = Σ_{i<ℓ} t[i]·z[i]` is the inner product of its first half with `(1,
+weights `eq(α, ·)`: let `λ ∈ EF^{2ℓ}` have the entry `eq(α, a)` at the row `idx(a)`, for `a ∈
+{0,1}^nvar`. The vector `τ = Σ_M ze(ρ)_M·(Mᵀ·λ)`, in the order of `z`, has `τ[idx(b)] = Σ_M
+ze(ρ)_M·f̂_M(α, b)`. So `c_1[j] = τ[ℓ + j]` is its second half, the witness half, and
+`Σ_M ze(ρ)_M·u_M = Σ_{i<ℓ} τ[i]·z[i]` is the inner product of its first half with `(1,
 publics, 0, …)`. This is the one place where the verifier reads the whole
 constraint system; its cost is linear in the number of nonzero entries.
 
