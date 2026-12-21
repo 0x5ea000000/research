@@ -1,0 +1,34 @@
+[package]
+name = "pq-prover-c"
+description = "Prover C of the PQ Logos circuits: R1CS with the zero-knowledge reduction and masked WHIR of ePrint 2026/391. So far the masked WHIR, for a linear claim on a committed first oracle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The Plonky3 crates C may use are those prover B uses (`tests/deps.rs`).
+[dependencies]
+p3-field.workspace = true
+# The proof hash, digests and the suites.
+pq-primitives.workspace = true
+# The bulk generators (`ProofRng`, `BulkRng`).
+pq-prover.workspace = true
+# B's Merkle trees, transcript, FFT wrapper, extensions, canonical encoding,
+# and the salt and proof-of-work rules.
+pq-prover-b.workspace = true
+rayon = { workspace = true, optional = true }
+
+[features]
+default = ["parallel"]
+# Multi-threaded linear forms, FFTs and hashing.
+parallel = ["dep:rayon", "pq-prover-b/parallel"]
+
+[dev-dependencies]
+p3-goldilocks.workspace = true
+p3-koala-bear.workspace = true
+# The transcript's operation log (`tests/iopp.rs`).
+pq-prover-b = { workspace = true, features = ["log"] }
+# The calculator's lengths, refusals and size model, compared with C's
+# (`tests/config.rs`, `tests/iopp.rs`); C's code never depends on it.
+pq-security.workspace = true
+rand = { workspace = true, features = ["std_rng"] }
