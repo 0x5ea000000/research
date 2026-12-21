@@ -48,7 +48,7 @@ use pq_prover_b::merkle::expected_siblings;
 use pq_prover_b::stark::BParams;
 
 use crate::prover_b::{self, Instance, IoppChoice};
-use crate::size::varint;
+use crate::size::{distinct, varint};
 use crate::{Error, Extension, HashConfig};
 
 /// The expected bytes of a prover-B proof, by part.
@@ -126,12 +126,6 @@ impl ProofSize {
         self.merkle_digests += o.siblings;
         self.opened_leaves += o.leaves;
     }
-}
-
-/// The expected distinct leaves of `q` uniform indices into `2^log_leaves`.
-fn distinct(log_leaves: usize, q: usize) -> f64 {
-    let l = (log_leaves as f64).exp2();
-    l * (1.0 - (1.0 - 1.0 / l).powf(q as f64))
 }
 
 /// One multi-opening's expected parts: (values, salts, siblings, lengths,

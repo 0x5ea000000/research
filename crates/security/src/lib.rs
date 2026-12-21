@@ -51,6 +51,11 @@
 //!   terms (ePrint 2024/390, Lemma 5.4) after the same STARK-level terms,
 //!   its search and, in [`prover_b_size`], its proof size; with WHIR
 //!   ([`prover_b_whir`]): WHIR's (ePrint 2024/1586, Theorem 5.2), likewise.
+//! - **Prover C** ([`prover_c`], [`prover_c_size`]): R1CS proven with CFW's
+//!   zero-knowledge reduction and zero-knowledge IOPP (ePrint 2026/391,
+//!   spec §14), one term per entry of its round-by-round error vectors, on
+//!   the shape of the statement's R1CS; its stage lengths, refusals,
+//!   zero-knowledge terms, parameter search and proof size.
 //! - **Prover A2** ([`prover_a2`], [`prover_a2_size`]): the same terms on
 //!   A2's shape (spec §13: Plonky3's batching, one power per committed base
 //!   column and point), its refusals, its zero-knowledge terms with the
@@ -72,6 +77,8 @@ pub mod prover_b;
 pub mod prover_b_size;
 pub mod prover_b_stir;
 pub mod prover_b_whir;
+pub mod prover_c;
+pub mod prover_c_size;
 pub mod quantum;
 pub mod regimes;
 pub mod size;

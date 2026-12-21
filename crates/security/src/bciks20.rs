@@ -15,8 +15,14 @@
 /// `log2` of BCIKS20's Johnson-regime count per unit of curve degree,
 /// `(m + ½)^7·n²/(3ρ^{3/2})` with `n = 2^{log_trace + log_blowup}`.
 pub(crate) fn count_log2(log_trace: usize, log_blowup: usize, m: usize) -> f64 {
-    7.0 * (m as f64 + 0.5).log2() + 2.0 * (log_trace + log_blowup) as f64 - 3f64.log2()
-        + 1.5 * log_blowup as f64
+    count_log2_at((log_trace + log_blowup) as f64, log_blowup as f64, m)
+}
+
+/// [`count_log2`] at a real domain size and rate: `log_n = log2 n` and
+/// `log_inv_rate = log2(1/ρ)`, which prover C's stages have as real numbers
+/// (their row length is no power of two).
+pub(crate) fn count_log2_at(log_n: f64, log_inv_rate: f64, m: usize) -> f64 {
+    7.0 * (m as f64 + 0.5).log2() + 2.0 * log_n - 3f64.log2() + 1.5 * log_inv_rate
 }
 
 /// `log2(2^a + 2^b)`.
