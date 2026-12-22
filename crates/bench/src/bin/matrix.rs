@@ -169,9 +169,11 @@
 //!   CSVs hold. A CSV that is missing or not named is said to be missing
 //!   there, and no ratio is printed.
 //! - `--prover c` runs prover C's sections (`pq_bench::spec::Section::C`,
-//!   built by `pq_bench::rows_c`: the main matrix, every statement at
-//!   blowups 2 to 32, and `c-extended`, ZKTransfer and PoL at 64 and 128, on
-//!   every suite of the run) into its own CSV, each phase tagged
+//!   built by `pq_bench::rows_c`: the main matrix, ZKTransfer and PoL at
+//!   blowups 2 to 32, PoQ's three roles at the main matrix's configuration
+//!   with the fewest expected PoQ bytes per regime, and `c-extended`,
+//!   ZKTransfer and PoL at 64 and 128, on every suite of the run) into its
+//!   own CSV, each phase tagged
 //!   `c <section>`; its children prove with `pq_bench::measure_c`, which splits
 //!   the verification time into the reading of the constraint system and
 //!   the rest; with `--keys` or `--wallet` its pass CSV is
@@ -1150,6 +1152,7 @@ fn row_sets_c(a: &Args, circuits: &CCircuits) -> Vec<(String, Set<CRow>)> {
     {
         let rows = match section {
             Section::Main => rows_c::main_rows(circuits, suites),
+            Section::Poq => rows_c::poq_rows(circuits, suites),
             Section::CExtended => rows_c::extended_rows(circuits, suites),
             _ => unreachable!("not a section of prover C"),
         };

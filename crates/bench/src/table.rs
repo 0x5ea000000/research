@@ -200,10 +200,19 @@ pub static WHIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::Laz
 /// `t_1/…/t_n`, `log2 m_i`, the grinding of its four sites, the cap), its
 /// calculator's levels, with `passes_128` (the 128-bit refusal) and
 /// BCHKS25's proven-JB level next to BCGM26's, the zero-knowledge terms and
-/// the size model; then the measurement as the other provers', with the
-/// verification split into the reading of the constraint system
-/// (`verify_read_ms_*`) and the rest (`verify_ms_*`), and the bytes by the
-/// size model's parts (`b_*`, the LEB128 counts in `b_other`).
+/// the size model; then the measurement as the other provers', and the
+/// bytes by the size model's parts (`b_*`, the LEB128 counts in
+/// `b_other`). The verification (`crate::measure_c`), medians on one
+/// thread (`_1t`) and on the pool (`_pool`), ms:
+///
+/// - `verify_ms_*`: the whole verification, as the other provers'
+///   `verify_ms_*` (the verifier's configuration already built);
+/// - `verify_read_ms_*`: the part of it that reads the whole constraint
+///   system (the row-weighted transpose of spec §14.6, timed apart); the
+///   rest is `verify_ms_* − verify_read_ms_*`;
+/// - `verify_config_ms_*`: the verifier's configuration built from the
+///   circuit (the rank-1 form, its digest, the lengths), not in
+///   `verify_ms_*`, as the other provers' key setup is not.
 pub const C_COLUMNS: &[&str] = &[
     "key",
     "section",
@@ -265,10 +274,12 @@ pub const C_COLUMNS: &[&str] = &[
     "prove_ms_4t_chacha",
     "fast_rng_4t",
     "within_budget",
-    "verify_read_ms_1t",
     "verify_ms_1t",
-    "verify_read_ms_pool",
+    "verify_read_ms_1t",
+    "verify_config_ms_1t",
     "verify_ms_pool",
+    "verify_read_ms_pool",
+    "verify_config_ms_pool",
     "setup_ms",
     "rss_1t_mib",
     "rss_pool_mib",

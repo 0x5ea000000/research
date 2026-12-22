@@ -559,7 +559,7 @@ impl Section {
 
     /// Prover C's sections, in table order: no shape of a low-degree test to
     /// sweep, its tuner choosing the stages, foldings and cap.
-    pub const C: [Self; 2] = [Self::Main, Self::CExtended];
+    pub const C: [Self; 3] = [Self::Main, Self::Poq, Self::CExtended];
 
     /// Prover B's sections with FRI, in table order (no model check, no AIR
     /// optimization).

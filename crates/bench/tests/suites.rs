@@ -2240,7 +2240,8 @@ fn c_record(spec: Spec, bytes: usize) -> Record {
             breakdown: Breakdown::default(),
         }],
         verify_ms: vec![5.0],
-        verify_read_ms: vec![20.0],
+        verify_read_ms: vec![2.0],
+        verify_config_ms: vec![20.0],
         fresh_key_ok: true,
         max_rss_kib: 1 << 20,
         ..Measured::default()
@@ -2249,9 +2250,10 @@ fn c_record(spec: Spec, bytes: usize) -> Record {
 }
 
 /// `--prover c --dry-run` lists every row of its sections, with the reason
-/// of each infeasible one: every statement, suite, extension and regime at
-/// blowups 2 to 32 (`c main`), and ZKTransfer and PoL at 64 and 128 on each
-/// suite (`c c-extended`), on every suite of `--suites all`.
+/// of each infeasible one: ZKTransfer and PoL on every suite, extension and
+/// regime at blowups 2 to 32 (`c main`), PoQ's three roles in each regime
+/// (`c poq`), and ZKTransfer and PoL at 64 and 128 on each suite (`c
+/// c-extended`), on every suite of `--suites all`.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -2281,12 +2283,32 @@ fn c_dry_run_lists_every_row() {
     assert_eq!(
         phase_rows(&stdout),
         [
-            ("c main".to_string(), 75 * n),
+            ("c main".to_string(), 30 * n),
+            ("c poq".to_string(), 9),
             ("c c-extended".to_string(), 12 * n)
         ]
     );
-    let listed: BTreeSet<String> = listed_keys(&stderr).into_iter().collect();
-    let mut expected = c_keys(Section::Main, &Statement::ALL, &suites, 1..=5);
+    let mut listed: BTreeSet<String> = listed_keys(&stderr).into_iter().collect();
+    // PoQ's rows: each regime's three roles at one suite, extension and
+    // blowup of the main matrix's.
+    let poq: Vec<Spec> = listed
+        .iter()
+        .filter_map(|k| Spec::from_key(k))
+        .filter(|s| s.section == Section::Poq)
+        .collect();
+    assert_eq!(poq.len(), 9);
+    for regime in Regime::ALL {
+        let of: Vec<&Spec> = poq.iter().filter(|s| s.regime == Some(regime)).collect();
+        let roles: BTreeSet<Statement> = of.iter().map(|s| s.statement).collect();
+        assert_eq!(roles, Statement::POQ.into_iter().collect(), "{regime:?}");
+        assert!(of.iter().all(|s| (s.suite_ext, s.log_blowup)
+            == (of[0].suite_ext, of[0].log_blowup)
+            && suites.contains(&s.suite_ext)
+            && (1..=5).contains(&s.log_blowup)));
+    }
+    listed.retain(|k| !k.starts_with("c|poq|"));
+    let pair = [Statement::ZkTransfer, Statement::Pol];
+    let mut expected = c_keys(Section::Main, &pair, &suites, 1..=5);
     expected.extend(c_keys(
         Section::CExtended,
         &[Statement::ZkTransfer, Statement::Pol],
@@ -2417,7 +2439,7 @@ fn c_csvs_hold_c_rows_only() {
     }
     assert_refused(
         &["--prover", "c", "--dry-run", "--sections", "main,fri-shape"],
-        "fri-shape is not a section of prover c (its sections: main,c-extended)",
+        "fri-shape is not a section of prover c (its sections: main,poq,c-extended)",
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2464,7 +2486,7 @@ fn c_markdown_reads_its_peers() {
     );
     let row = stdout
         .lines()
-        .find(|l| l.starts_with("| PoL | kb-rpo KB⁵ | conjectured | 40 000 |"))
+        .find(|l| l.starts_with("| PoL | kb-rpo KB⁵ | conjectured | 40 000 (ρ 1/8) |"))
         .expect("C's cell next to the others'");
     assert_eq!(row.matches('|').count(), 10, "{row}");
     assert_refused(
@@ -2498,7 +2520,7 @@ fn c_markdown_reads_its_peers() {
     );
     let row = stdout
         .lines()
-        .find(|l| l.starts_with("| PoL | kb-rpo-p2 KB⁵ | conjectured | 41 000 | — |"))
+        .find(|l| l.starts_with("| PoL | kb-rpo-p2 KB⁵ | conjectured | 41 000 (ρ 1/8) | — |"))
         .unwrap_or_else(|| panic!("{stdout}"));
     let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
     assert_ne!(cells[6], "—", "B-FRI's cell: {row}");

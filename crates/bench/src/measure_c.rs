@@ -1,6 +1,6 @@
 //! One row of prover C proven in zero knowledge, verified and measured
 //! ([`measure()`]), as prover A2's ([`crate::measure_a2`]) but for the
-//! verification time, split in two.
+//! verification, timed in three figures.
 //!
 //! Each proof is made by C's public prove path (`CConfig::prove_with_entropy`
 //! with operating-system entropy, its restarts inside) with the bulk
@@ -10,12 +10,25 @@
 //! constraint system derived from the circuit, its digest, the lengths).
 //! The instance is the statement's test vector, as prover A's.
 //!
-//! **Verification.** C's verifier reads the whole constraint system, so each
-//! proof is verified by a configuration built afresh from the circuit, and
-//! the time is split: the reading of the constraint system
-//! (`CConfig::new` on the statement's circuit, built beforehand:
-//! `Measured::verify_read_ms`) and the rest (`CConfig::verify`:
-//! `Measured::verify_ms`).
+//! **Verification.** Each proof is verified by a configuration built afresh
+//! from the statement's circuit (built beforehand), with three figures:
+//!
+//! - `Measured::verify_config_ms`: the configuration (`CConfig::new`: the
+//!   rank-1 form derived from the circuit, its digest, the lengths), which a
+//!   verifier may build once per statement; the other provers' key setup.
+//! - `Measured::verify_ms`: the whole verification (`CConfig::verify`), what
+//!   the other provers' `verify_ms` time (their key held, not rebuilt).
+//! - `Measured::verify_read_ms`: the part of it that reads the whole
+//!   constraint system, the row-weighted transpose `R1cs::transposed` of
+//!   the reduction's claim (spec §14.6: "the one place where the verifier
+//!   reads the whole constraint system"; `pq-prover-c`'s `outer.rs`). It is
+//!   timed apart, after the verification, on the same constraint system with
+//!   weights `eq(γ, ·)` and batching `(1, ρ, ρ²)` at fixed pseudo-random
+//!   points ([`read_scan_ms`]): its work does not depend on the values (one
+//!   pass over the rows and the hash calls, the same operations whatever the
+//!   field elements), so this times the verifier's scan without a hook in
+//!   the verifier. The rest of the verification is `verify_ms −
+//!   verify_read_ms`.
 //!
 //! The byte breakdown ([`parts`]) decodes the proof (spec §14.4) into the
 //! parts of the size model (`pq_security::prover_c_size::CProofSize`): the
@@ -30,8 +43,9 @@
 
 use std::time::Instant;
 
-use p3_field::{BasedVectorSpace, TwoAdicField};
+use p3_field::{BasedVectorSpace, PrimeField64, TwoAdicField};
 use pq_air::AirSuite;
+use pq_circuit::R1cs;
 use pq_primitives::{GlP2, GlRpo, GlRpoP2, KbP2, KbRpo, KbRpoP2};
 use pq_prover::{BulkRng, os_entropy};
 use pq_prover_b::encode::elem_bytes;
@@ -167,6 +181,35 @@ where
     Ok(p)
 }
 
+/// The time of the verifier's scan of the constraint system,
+/// `r1cs.transposed(&weights, [1, ρ, ρ²])` with `weights = eq(γ, ·)` over
+/// `log_witness + 1` variables, at points `γ` and `ρ` drawn from `seed` by
+/// SplitMix64 (module documentation): ms, the weights computed before the
+/// timer starts.
+pub fn read_scan_ms<F, EF>(r1cs: &R1cs<F>, seed: u64) -> f64
+where
+    F: PrimeField64,
+    EF: BExt<F>,
+{
+    let mut state = seed;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        F::from_u64(z ^ (z >> 31))
+    };
+    let mut point = || EF::from_basis_coefficients_fn(|_| next());
+    let gamma: Vec<EF> = (0..=r1cs.log_witness()).map(|_| point()).collect();
+    let rho = point();
+    let weights = pq_prover_c::code::eq_table(&gamma);
+    let t = Instant::now();
+    let columns = r1cs.transposed(&weights, [EF::ONE, rho, rho * rho]);
+    let elapsed = ms(t);
+    std::hint::black_box(columns);
+    elapsed
+}
+
 /// C's configuration of the calculator's `params`, with the lengths `dims`
 /// derives (`a_1` and the domains, which C's configuration lists and the
 /// calculator derives).
@@ -208,6 +251,8 @@ where
             .map(|config| (circuit, config.with_bulk_rng(bulk)))
             .map_err(|e| format!("configuration: {e}"))
     })??;
+    // The constraint system the read scan is timed on (not timed).
+    let r1cs = circuit.r1cs();
     let mut out = Measured {
         setup_ms: ms(t),
         ..Measured::default()
@@ -221,24 +266,27 @@ where
     if reps > 1 {
         prove("prove (warm-up)")?;
     }
-    for _ in 0..reps {
+    for rep in 0..reps {
         let t = Instant::now();
         let proven = prove("prove")?;
         let prove_ms = ms(t);
         let proof = &proven.bytes;
-        // The verifier's own configuration, read from the circuit, then the
-        // verification.
+        // The verifier's own configuration, built from the circuit, then the
+        // verification, then its scan of the constraint system apart.
         let t = Instant::now();
-        let fresh = caught("read the constraint system", || {
+        let fresh = caught("the verifier's configuration", || {
             CConfig::<S, EF>::new(statement.id(), &circuit, params.clone())
         })?
         .map_err(|e| format!("configuration: {e}"))?;
-        out.verify_read_ms.push(ms(t));
+        out.verify_config_ms.push(ms(t));
         let t = Instant::now();
         caught("verify", || fresh.verify(&publics, &byte_inputs, proof))?
             .map_err(|e| format!("verify: {e}"))?;
         out.verify_ms.push(ms(t));
         out.fresh_key_ok = true;
+        out.verify_read_ms.push(caught("the read scan", || {
+            read_scan_ms::<S::F, EF>(&r1cs, rep as u64)
+        })?);
         let decoded = CProof::<S, EF>::from_bytes(config.dims(), proof)
             .map_err(|e| format!("decode: {e:?}"))?;
         out.c_parts.push(parts(&decoded, proof.len())?);

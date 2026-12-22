@@ -11,8 +11,11 @@
 //!   nor its verifier checks the level (spec §14.6, *Security level*).
 //! - **Next to the other candidates** ([`next_to`]): per statement, suite,
 //!   extension and regime, C's smallest measured proof and each other
-//!   candidate's smallest in the same cell, over every section of each CSV;
-//!   a cell a CSV does not hold, or a CSV that is missing, prints "—".
+//!   candidate's smallest in the same cell, with its rate, over every section
+//!   of each CSV but at the tuned rows' grinding ([`at_tuned_grinding`]:
+//!   queries at 16 bits, every other site at most 16, so no row of a
+//!   grinding trade-off's larger budgets); a cell a CSV does not hold, or a
+//!   CSV that is missing, prints "—".
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
 //! measured rows only, as the other documents. The tables state figures;
@@ -89,9 +92,23 @@ fn suite_label(r: &Record) -> String {
     format!("{} {}", r.get("suite"), ext_label(&r.get("ext")))
 }
 
-/// The measured bytes of `r`, or "—".
+/// The measured bytes of `r` with its rate, or "—".
 fn bytes_or_dash(r: Option<&Record>) -> String {
-    r.map_or("—".into(), |r| group(bytes(r)))
+    r.map_or("—".into(), |r| {
+        format!("{} (ρ 1/{})", group(bytes(r)), pow2(r, "log_blowup"))
+    })
+}
+
+/// The grinding rule of tuned rows: queries ground at 16 bits, every other
+/// site at most 16.
+pub const TUNED_GRINDING: f64 = 16.0;
+
+/// Whether `r` is a row at [`TUNED_GRINDING`] (`query_pow_budget` 16,
+/// `max_grinding` at most 16): not a row of the grinding trade-off's other
+/// budgets.
+pub fn at_tuned_grinding(r: &Record) -> bool {
+    r.num("query_pow_budget") == Some(TUNED_GRINDING)
+        && r.num("max_grinding").is_some_and(|g| g <= TUNED_GRINDING)
 }
 
 /// Every feasible row of `records`: its configuration, constraint system,
@@ -123,7 +140,12 @@ pub fn rows_table(records: &[Record]) -> String {
                 },
                 if measured(r) { times(r) } else { "—".into() },
                 if measured(r) {
-                    format!("{} + {}", r.get("verify_read_ms_1t"), r.get("verify_ms_1t"))
+                    format!(
+                        "{} / {} / {}",
+                        r.get("verify_read_ms_1t"),
+                        r.get("verify_ms_1t"),
+                        r.get("verify_config_ms_1t")
+                    )
                 } else {
                     "—".into()
                 },
@@ -144,7 +166,7 @@ pub fn rows_table(records: &[Record]) -> String {
             "Model B",
             "Proof B",
             "Prove ms (4 / 16 / 1 thr)",
-            "Verify ms, 1 thr (read + rest)",
+            "Verify ms, 1 thr (read / whole / configuration)",
             "Peak MiB (1 thr / pool)",
         ],
         &[5, 6, 7, 8, 9],
@@ -229,9 +251,10 @@ pub fn bytes_table(records: &[Record]) -> String {
 }
 
 /// C's smallest measured proof per statement, suite, extension and regime
-/// that `records` hold, next to each peer's smallest in the same cell
-/// (module documentation): "—" where a CSV holds no measured row of the
-/// cell, or is missing.
+/// that `records` hold, next to each peer's smallest in the same cell, both
+/// at the tuned rows' grinding ([`at_tuned_grinding`]), each with its rate
+/// (module documentation): "—" where a CSV holds no such measured row of
+/// the cell, or is missing.
 pub fn next_to(records: &[Record], peers: &[Peer]) -> String {
     let mut rows = Vec::new();
     for statement in Statement::ALL.map(Statement::name) {
@@ -246,7 +269,9 @@ pub fn next_to(records: &[Record], peers: &[Peer]) -> String {
                 if !held {
                     continue;
                 }
-                let in_cell = |r: &Record| r.get("suite") == suite && r.get("ext") == ext;
+                let in_cell = |r: &Record| {
+                    r.get("suite") == suite && r.get("ext") == ext && at_tuned_grinding(r)
+                };
                 let mut row = vec![
                     statement.to_string(),
                     format!("{suite} {}", ext_label(ext)),
@@ -306,8 +331,9 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> Result<String, String> {
     let mut s = header(csv, peers);
     s.push_str("\n## Next to the other candidates\n\n");
     s.push_str(
-        "The smallest measured proof (bytes) per statement, suite, extension and regime, over \
-         every section of each CSV; “—”: no measured row of the cell in that CSV.\n\n",
+        "The smallest measured proof (bytes, and its rate) per statement, suite, extension and \
+         regime, over every section of each CSV at 16 bits of query proof of work and at most 16 \
+         at every other site; “—”: no such measured row of the cell in that CSV.\n\n",
     );
     s.push_str(&next_to(records, peers));
     s.push_str("\n## Every feasible row\n\n");

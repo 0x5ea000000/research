@@ -14,8 +14,11 @@
 //! with zero knowledge; otherwise it is recorded infeasible with the reason,
 //! never proven.
 //!
-//! - **main** ([`main_specs`]): every statement (ZKTransfer, PoL and PoQ in
-//!   its three roles) × suite and extension × regime × blowups 2 to 32;
+//! - **main** ([`main_specs`]): ZKTransfer and PoL × suite and extension ×
+//!   regime × blowups 2 to 32, as the other provers' main matrices;
+//! - **PoQ** ([`poq_rows`]): per regime, the main matrix's suite, extension
+//!   and blowup with the fewest expected PoQ bytes, in PoQ's three roles, as
+//!   the other provers' PoQ sections (`crate::rows_b::poq_rows_of`);
 //! - **c-extended** ([`extended_specs`]): ZKTransfer and PoL × the same
 //!   suites and extensions × regime × blowups 64 and 128, on every suite of
 //!   the run.
@@ -50,8 +53,8 @@ use crate::table::{Record, median};
 pub const C_CSV_STEM: &str = "2026-12-22-prover-c";
 /// The blowups of the extended section, as `log2`: 64 and 128.
 pub const EXTENDED_LOG_BLOWUPS: [usize; 2] = [6, 7];
-/// The statements of the extended section.
-pub const EXTENDED_STATEMENTS: [Statement; 2] = [Statement::ZkTransfer, Statement::Pol];
+/// The statements of the main and extended sections.
+pub const STATEMENTS: [Statement; 2] = [Statement::ZkTransfer, Statement::Pol];
 
 /// What a row of C reads of its statement's constraint system
 /// (`Circuit::r1cs`).
@@ -329,14 +332,17 @@ pub fn record(row: &CRow, one: Option<&Measured>, pool: Option<&Measured>) -> Re
             .map_or(String::new(), |x| format!("{x:.digits$}"))
     };
     let prove = |m: &Measured| m.proofs.iter().map(|p| p.prove_ms).collect();
+    let config = |m: &Measured| m.verify_config_ms.clone();
     let read = |m: &Measured| m.verify_read_ms.clone();
-    let rest = |m: &Measured| m.verify_ms.clone();
+    let verify = |m: &Measured| m.verify_ms.clone();
     r.set("prove_ms_1t", med(one, prove, 0));
     r.set("prove_ms_pool", med(pool, prove, 0));
+    r.set("verify_config_ms_1t", med(one, config, 1));
     r.set("verify_read_ms_1t", med(one, read, 1));
-    r.set("verify_ms_1t", med(one, rest, 1));
+    r.set("verify_ms_1t", med(one, verify, 1));
+    r.set("verify_config_ms_pool", med(pool, config, 1));
     r.set("verify_read_ms_pool", med(pool, read, 1));
-    r.set("verify_ms_pool", med(pool, rest, 1));
+    r.set("verify_ms_pool", med(pool, verify, 1));
     r.set(
         "setup_ms",
         f0(measured
@@ -485,7 +491,7 @@ pub fn evaluate_all(circuits: &CCircuits, specs: &[Spec]) -> Vec<CRow> {
 /// The main matrix's specs on `suites` (module documentation).
 pub fn main_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
-    for statement in Statement::ALL {
+    for statement in STATEMENTS {
         for &suite_ext in suites {
             for regime in Regime::ALL {
                 for log_blowup in LOG_BLOWUPS {
@@ -506,7 +512,7 @@ pub fn main_specs(suites: &[SuiteExt]) -> Vec<Spec> {
 /// The extended section's specs on `suites` (module documentation).
 pub fn extended_specs(suites: &[SuiteExt]) -> Vec<Spec> {
     let mut specs = Vec::new();
-    for statement in EXTENDED_STATEMENTS {
+    for statement in STATEMENTS {
         for &suite_ext in suites {
             for regime in Regime::ALL {
                 for log_blowup in EXTENDED_LOG_BLOWUPS {
@@ -532,4 +538,13 @@ pub fn main_rows(circuits: &CCircuits, suites: &[SuiteExt]) -> Vec<CRow> {
 /// The extended section on `suites`, sized.
 pub fn extended_rows(circuits: &CCircuits, suites: &[SuiteExt]) -> Vec<CRow> {
     evaluate_all(circuits, &extended_specs(suites))
+}
+
+/// PoQ's rows on `suites`: per regime, the main matrix's configuration with
+/// the fewest expected PoQ bytes, in the three roles
+/// (`crate::rows_b::poq_rows_of`, the other provers' rule).
+pub fn poq_rows(circuits: &CCircuits, suites: &[SuiteExt]) -> Vec<CRow> {
+    crate::rows_b::poq_rows_of(&main_specs(suites), |s| {
+        evaluate(s, circuits.get(s.suite_ext, s.statement))
+    })
 }
