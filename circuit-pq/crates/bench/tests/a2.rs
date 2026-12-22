@@ -480,8 +480,15 @@ fn a2_csv_matches_the_calculator() {
 /// from blowup 8 up, ZKTransfer, PoL and a PoQ role in turn, both bulk
 /// generators in turn, proven and verified with a key rebuilt from the
 /// circuit: the decoded breakdown accounts for the proof, part by part as
-/// the size model where the model is exact; the record carries prover A's
-/// columns, the retries included.
+/// the size model where the model is exact, and the whole within 12 % of
+/// it; the record carries prover A's columns, the retries included.
+///
+/// The size model is an expectation over the query positions, which each proof
+/// draws afresh (operating-system entropy): the queries share more or fewer
+/// Merkle nodes. Over 50 proofs of each of these 24 rows, the model's relative
+/// error has a mean within 0.6 %, a standard deviation of 0.7 to 2.3 % and a
+/// largest value of 8.8 %. The limit, 12 %, is five of the largest standard
+/// deviations (11.3 %) rounded up to the next whole percent.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_a2_rows_verify_with_a_fresh_key() {
@@ -550,7 +557,7 @@ fn sampled_a2_rows_verify_with_a_fresh_key() {
                 b.other
             );
             let err = (row.model_bytes() - b.total) / b.total;
-            assert!(err.abs() < 0.05, "{what}: model error {err}");
+            assert!(err.abs() < 0.12, "{what}: model error {err}");
             let rec = row.record(Some(&m), None);
             assert_eq!(rec.get("retries"), (m.proofs[0].attempts - 1).to_string());
             assert_eq!(rec.get("b_fri_merkle"), format!("{:.0}", b.fri_merkle));

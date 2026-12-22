@@ -15,8 +15,9 @@
 //!   few hundred real proofs and of as many simulated ones are uniform and
 //!   agree (χ²); and the affine hulls of all the messages of the two sets
 //!   are the same, which no χ² of single coordinates can see.
-//! - `two_witnesses_agree`: the same two instruments on two witnesses of one
-//!   public input.
+//! - `two_witnesses_agree`: the two witnesses' sets, for one public input,
+//!   agree with each other (χ² between them, and their affine hulls); each
+//!   set's uniformity is `real_and_simulated_agree`'s.
 //! - `fresh_between_proofs_and_attempts`: no mask, seed, pad, base-case row
 //!   or salt is drawn twice between the stages of one attempt, between an
 //!   attempt and its restart, or between two proofs.

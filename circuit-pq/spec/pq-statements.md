@@ -301,20 +301,20 @@ collisions on different inputs are generic collisions with the bounds above.
 
 The proof systems that prove these statements (prover A, prover B of §12, prover A2 of
 §13 and prover C of §14) hash with the suite's *proof permutation* (§1.1): Merkle
-commitments (leaves and 2-to-1 nodes), the Fiat–Shamir sponge and its proofs of work, and the prover's RNG hedge. In `gl-p2`,
-`gl-rpo`, `kb-p2` and `kb-rpo` it is the statement permutation `P`; in `gl-rpo-p2` and
-`kb-rpo-p2` it is the Poseidon2 permutation of `gl-p2` and `kb-p2`, not `P`. Below, `P`
-applied by proof-system hashing denotes the proof permutation; the statement inputs
-(S1–S3, J) are inputs of the statement permutation. The rules of this section apply in
-every suite, the mixed ones included (normative): there the two uses apply different
-permutations, which separates them further, but the separation does not rest on it,
-and the tags of the proof-system DSTs are those of §1.3 (derived with the statement
-permutation). Where the proof permutation is `P`, the statements and the proofs hash
-with the same permutation. Generic
-collision and preimage bounds would survive a shared input space, but a zero-knowledge
-proof in the random-oracle model programs the Fiat–Shamir oracle, and a simulator
-cannot program `P` on inputs that the relation also evaluates. The two uses must
-therefore apply `P` to disjoint sets of inputs, up to the generic hit terms below.
+commitments (leaves and 2-to-1 nodes), the Fiat–Shamir sponge and its proofs of work,
+and the prover's RNG hedge. In `gl-p2`, `gl-rpo`, `kb-p2` and `kb-rpo` it is the
+statement permutation `P`; in `gl-rpo-p2` and `kb-rpo-p2` it is the Poseidon2
+permutation of `gl-p2` and `kb-p2`, not `P`. Below, `P` applied by proof-system hashing
+denotes the proof permutation; the statement inputs (S1–S3, J) are inputs of the
+statement permutation. The rules of this section apply in every suite, the mixed ones
+included (normative): there the two uses apply different permutations, which separates
+them further, but the separation does not rest on it, and the tags of the proof-system
+DSTs are those of §1.3 (derived with the statement permutation). Where the proof
+permutation is `P`, the statements and the proofs hash with the same permutation.
+Generic collision and preimage bounds would survive a shared input space, but a
+zero-knowledge proof in the random-oracle model programs the Fiat–Shamir oracle, and a
+simulator cannot program `P` on inputs that the relation also evaluates. The two uses
+must therefore apply `P` to disjoint sets of inputs, up to the generic hit terms below.
 
 **Requirement (normative).** In the state layout of §1.2 (capacity `state[0..D]`,
 rate `state[D..W]`; a prover whose library uses another layout maps it), statement

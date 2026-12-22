@@ -1,5 +1,5 @@
-//! The benchmark matrices of prover A, of prover A2 and of prover B with
-//! FRI, with STIR and with WHIR, in zero knowledge.
+//! The benchmark matrices of prover A, of prover A2, of prover B with
+//! FRI, with STIR and with WHIR, and of prover C, in zero knowledge.
 //!
 //! Every row is a statement, a suite with its challenge extension, a
 //! soundness regime and a FRI shape. The calculator (`pq-security`) sizes it
@@ -16,7 +16,7 @@
 //!
 //! - [`spec`]: the axes and the row identifiers (prover A's, prover A2's
 //!   prefixed `a2|`, and prover B's prefixed `b-fri|`, `b-stir|` or
-//!   `b-whir|`).
+//!   `b-whir|`; prover C's `c|`).
 //! - [`rows`]: the row sets (the main matrix, PoQ, the baseline, the grinding
 //!   trade-off, the FRI shape sweep), built without proving anything.
 //! - [`mod@measure`]: one row's proofs, verifications and byte breakdown.
@@ -31,6 +31,11 @@
 //!   and its document's tables, next to A's and B-FRI's.
 //! - [`rows_whir`], [`report_whir`]: WHIR's own sweeps and calibration rows,
 //!   and its document's tables, next to A's, B-FRI's and B-STIR's.
+//! - [`rows_c`], [`measure_c`], [`report_c`]: prover C's row sets (sized by
+//!   `pq_security::prover_c`, not reviewed yet: provisional), its
+//!   measurement (the verification split into the reading of the constraint
+//!   system and the rest) and its tables next to the other candidates'; no
+//!   row of C below 128.00 bits is proven, written as feasible or printed.
 //! - [`report_mixed`]: the tables of a CSV of the mixed suites or of KB⁶: the
 //!   comparators restricted to its suites and extensions, each mixed suite
 //!   next to its two parents, and each suite over KB⁶ next to itself over KB⁵
@@ -47,25 +52,28 @@
 //!
 //! Only the suites' own proof hash (Poseidon2 or RPO, spec §1.5) appears; the
 //! extensions are GL³, GL⁵, KB⁵ and KB⁸ (never GL², KB⁴: security review
-//! §4.7), and, for prover B alone and on request (`--suites kb6`), KB⁶ (spec
-//! §12.2).
+//! §4.7), and, for provers B and C alone and on request (`--suites kb6`), KB⁶
+//! (spec §12.2, §14.2).
 
 pub mod cpus;
 pub mod fast_report;
 pub mod measure;
 pub mod measure_a2;
 pub mod measure_b;
+pub mod measure_c;
 pub mod progress;
 pub mod repin;
 pub mod report;
 pub mod report_a2;
 pub mod report_b;
+pub mod report_c;
 pub mod report_mixed;
 pub mod report_stir;
 pub mod report_whir;
 pub mod rows;
 pub mod rows_a2;
 pub mod rows_b;
+pub mod rows_c;
 pub mod rows_stir;
 pub mod rows_whir;
 pub mod spec;
