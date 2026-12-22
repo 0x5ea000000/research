@@ -207,9 +207,11 @@ pub static WHIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::Laz
 ///
 /// - `verify_ms_*`: the whole verification, as the other provers'
 ///   `verify_ms_*` (the verifier's configuration already built);
-/// - `verify_read_ms_*`: the part of it that reads the whole constraint
-///   system (the row-weighted transpose of spec §14.6, timed apart); the
-///   rest is `verify_ms_* − verify_read_ms_*`;
+/// - `verify_read_ms_*`: the verifier's reading of the whole constraint
+///   system (the row-weighted transpose of spec §14.6), timed apart, after
+///   the verification, on a separate copy of the same constraint system;
+///   `verify_ms_* − verify_read_ms_*` is an estimate of the rest, not a
+///   measured split;
 /// - `verify_config_ms_*`: the verifier's configuration built from the
 ///   circuit (the rank-1 form, its digest, the lengths), not in
 ///   `verify_ms_*`, as the other provers' key setup is not.

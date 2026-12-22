@@ -166,9 +166,11 @@ pub struct Measured {
     pub fresh_key_ok: bool,
     /// The process's peak resident set (`getrusage` `ru_maxrss`), KiB.
     pub max_rss_kib: u64,
-    /// Prover C: every verification's reading of the whole constraint
-    /// system, a part of its `verify_ms`, ms ([`crate::measure_c`]); empty
-    /// for the other provers.
+    /// Prover C: the verifier's reading of the whole constraint system, timed
+    /// apart after each verification on a separate copy of the same
+    /// constraint system, ms ([`crate::measure_c`]); `verify_ms −
+    /// verify_read_ms` estimates the rest of the verification, it is not a
+    /// measured split. Empty for the other provers.
     #[serde(default)]
     pub verify_read_ms: Vec<f64>,
     /// Prover C: every verifier's configuration built from the circuit, ms,

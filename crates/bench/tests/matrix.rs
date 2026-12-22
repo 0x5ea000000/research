@@ -4597,6 +4597,52 @@ fn c_rows_below_128_are_refused() {
     assert!(report_c::markdown(&csv(vec![unmarked]), &[]).is_err());
 }
 
+/// The lengths C's configuration derives (`CConfig::new`) are those the
+/// calculator gave the row it sizes: a row whose calculator lengths differ
+/// from the prover's in any stage is unbuildable (an `Err` of
+/// `measure_c::measure`, before any proof), never proven under the
+/// calculator's level. The row's own lengths are changed one at a time, at
+/// one stage, the configuration the prover is given unchanged.
+#[test]
+fn c_rows_whose_lengths_differ_are_unbuildable() {
+    let circuits = CCircuits::new();
+    let (st, se, regime) = (Statement::Pol, SuiteExt::GlP2Gl3, Regime::Conjectured);
+    let honest = (1..=5)
+        .map(|lb| {
+            rows_c::evaluate(
+                &Spec::of_c(Section::Main, st, se, regime, lb),
+                circuits.get(se, st),
+            )
+        })
+        .find(|r| r.status == Status::Feasible)
+        .expect("a feasible row");
+    let n = honest.dims.as_ref().expect("lengths").stages.len();
+    assert!(n >= 2, "two stages at least");
+    type Change = fn(&mut calc_c::CStage);
+    let changes: [(&str, Change); 6] = [
+        ("main", |s| s.main += 1),
+        ("aux", |s| s.aux += 1),
+        ("mask", |s| s.mask += 1),
+        ("seed", |s| s.seed += 1),
+        ("pad", |s| s.pad += 1),
+        ("cap", |s| s.cap_height ^= 1),
+    ];
+    for (what, change) in changes {
+        let mut row = honest.clone();
+        change(&mut row.dims.as_mut().expect("lengths").stages[n - 1]);
+        assert_eq!(
+            measure_c::prover_params(row.params.as_ref().unwrap(), row.dims.as_ref().unwrap()),
+            measure_c::prover_params(
+                honest.params.as_ref().unwrap(),
+                honest.dims.as_ref().unwrap()
+            ),
+            "{what}: the prover's configuration unchanged"
+        );
+        let e = measure_c::measure(&row, 1, BulkRng::ChaCha12).expect_err(what);
+        assert!(e.starts_with("lengths: stage "), "{what}: {e}");
+    }
+}
+
 /// One small row per statement (the smallest feasible blowup, each on
 /// another suite and extension, a mixed suite and KB⁶ among them, the
 /// regimes in turn, both bulk generators in turn) and one ZKTransfer row at

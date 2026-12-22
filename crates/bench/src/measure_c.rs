@@ -18,17 +18,19 @@
 //!   verifier may build once per statement; the other provers' key setup.
 //! - `Measured::verify_ms`: the whole verification (`CConfig::verify`), what
 //!   the other provers' `verify_ms` time (their key held, not rebuilt).
-//! - `Measured::verify_read_ms`: the part of it that reads the whole
+//! - `Measured::verify_read_ms`: the verifier's reading of the whole
 //!   constraint system, the row-weighted transpose `R1cs::transposed` of
 //!   the reduction's claim (spec §14.6: "the one place where the verifier
 //!   reads the whole constraint system"; `pq-prover-c`'s `outer.rs`). It is
-//!   timed apart, after the verification, on the same constraint system with
-//!   weights `eq(γ, ·)` and batching `(1, ρ, ρ²)` at fixed pseudo-random
-//!   points ([`read_scan_ms`]): its work does not depend on the values (one
-//!   pass over the rows and the hash calls, the same operations whatever the
-//!   field elements), so this times the verifier's scan without a hook in
-//!   the verifier. The rest of the verification is `verify_ms −
-//!   verify_read_ms`.
+//!   not timed inside the verification: it is timed apart, after it, on a
+//!   separate copy of the same constraint system (built from the circuit,
+//!   not the verifier's), with weights `eq(γ, ·)` and batching `(1, ρ, ρ²)`
+//!   at fixed pseudo-random points ([`read_scan_ms`]). Its work does not
+//!   depend on the values (one pass over the rows and the hash calls, the
+//!   same operations whatever the field elements), so this times the
+//!   verifier's scan without a hook in the verifier, but its cache state is
+//!   not the verifier's. The rest of the verification, `verify_ms −
+//!   verify_read_ms`, is therefore an estimate, not a measured split.
 //!
 //! The byte breakdown ([`parts`]) decodes the proof (spec §14.4) into the
 //! parts of the size model (`pq_security::prover_c_size::CProofSize`): the
@@ -37,7 +39,10 @@
 //! salts and the sibling digests; the rest, the multi-openings' LEB128
 //! counts, is `other`.
 //!
-//! A row whose level [`crate::rows_c::check_level`] refuses is never proven.
+//! A row whose level [`crate::rows_c::check_level`] refuses is never proven,
+//! nor one whose lengths in C's configuration differ from the calculator's
+//! ([`check_dims`]): the level and the size model recorded are the
+//! calculator's.
 //! A panic or an error of C's configuration, prover or verifier is returned
 //! as an `Err` (the row is then unbuildable), never propagated.
 
@@ -51,7 +56,7 @@ use pq_prover::{BulkRng, os_entropy};
 use pq_prover_b::encode::elem_bytes;
 use pq_prover_b::field::{BExt, Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::merkle::MultiOpening;
-use pq_prover_c::config::PowSites;
+use pq_prover_c::config::{Dims, PowSites};
 use pq_prover_c::{CConfig, CProof};
 use pq_security::prover_c::{CDims, CParams};
 use serde::{Deserialize, Serialize};
@@ -230,11 +235,65 @@ pub fn prover_params(params: &CParams, dims: &CDims) -> pq_prover_c::CParams {
     }
 }
 
+/// `Ok` if the lengths C's configuration derives (`ours`, from
+/// `CConfig::new`) are those the calculator derived for the row (`theirs`):
+/// the same `log_witness`, salt and number of stages, and at every stage
+/// the same folding, row blocks (main, auxiliary, mask, seed), pad, domain
+/// and cap. The row's level, binding term and size model are the
+/// calculator's; a proof of other lengths would be mislabelled.
+///
+/// # Errors
+///
+/// The first difference, by stage (from 1).
+pub fn check_dims(ours: &Dims, theirs: &CDims) -> Result<(), String> {
+    let head =
+        |d: (usize, usize, usize)| format!("log_witness {}, salt {}, {} stages", d.0, d.1, d.2);
+    let (a, b) = (
+        (ours.log_witness, ours.salt_elems, ours.stages.len()),
+        (theirs.log_witness, theirs.salt_elems, theirs.stages.len()),
+    );
+    if a != b {
+        return Err(format!("lengths: C {}, calculator {}", head(a), head(b)));
+    }
+    for (i, (x, y)) in ours.stages.iter().zip(&theirs.stages).enumerate() {
+        let c = [
+            x.log_fold,
+            x.row.main,
+            x.row.aux,
+            x.row.mask,
+            x.row.seed,
+            x.pad,
+            x.log_domain,
+            x.cap_height,
+        ];
+        let calc = [
+            y.log_fold,
+            y.main,
+            y.aux,
+            y.mask,
+            y.seed,
+            y.pad,
+            y.log_domain,
+            y.cap_height,
+        ];
+        if c != calc {
+            return Err(format!(
+                "lengths: stage {}, (k, main, aux, mask, seed, pad, log2 m, cap) C {c:?}, \
+                 calculator {calc:?}",
+                i + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Proves `statement` `reps` times with C's configuration `params` in the
-/// suite `S` over `EF` (module documentation).
+/// suite `S` over `EF`, whose lengths must be the calculator's `dims`
+/// ([`check_dims`]) (module documentation).
 fn measure_typed<S, EF>(
     statement: Statement,
     params: &pq_prover_c::CParams,
+    dims: &CDims,
     reps: usize,
     bulk: BulkRng,
 ) -> Result<Measured, String>
@@ -251,6 +310,7 @@ where
             .map(|config| (circuit, config.with_bulk_rng(bulk)))
             .map_err(|e| format!("configuration: {e}"))
     })??;
+    check_dims(config.dims(), dims)?;
     // The constraint system the read scan is timed on (not timed).
     let r1cs = circuit.r1cs();
     let mut out = Measured {
@@ -306,9 +366,10 @@ where
 
 /// Proves `row` `reps` times in this process with the bulk generator `bulk`
 /// and measures it (module documentation). `Err` for a row without a
-/// configuration or below 128.00 bits ([`CRow::check_level`]), and for any
-/// failure of C's configuration, prover or verifier (the row is then
-/// unbuildable).
+/// configuration or below 128.00 bits ([`CRow::check_level`]), for a row
+/// whose lengths in C's configuration are not the calculator's
+/// ([`check_dims`], before any proof), and for any failure of C's
+/// configuration, prover or verifier (the row is then unbuildable).
 pub fn measure(row: &CRow, reps: usize, bulk: BulkRng) -> Result<Measured, String> {
     row.check_level().map_err(|e| format!("refused: {e}"))?;
     let (Some(params), Some(dims)) = (&row.params, &row.dims) else {
@@ -317,20 +378,20 @@ pub fn measure(row: &CRow, reps: usize, bulk: BulkRng) -> Result<Measured, Strin
     let p = prover_params(params, dims);
     let st = row.spec.statement;
     match row.spec.suite_ext {
-        SuiteExt::GlP2Gl3 => measure_typed::<GlP2, Gl3>(st, &p, reps, bulk),
-        SuiteExt::GlP2Gl5 => measure_typed::<GlP2, Gl5>(st, &p, reps, bulk),
-        SuiteExt::GlRpoGl3 => measure_typed::<GlRpo, Gl3>(st, &p, reps, bulk),
-        SuiteExt::GlRpoGl5 => measure_typed::<GlRpo, Gl5>(st, &p, reps, bulk),
-        SuiteExt::KbP2Kb5 => measure_typed::<KbP2, Kb5>(st, &p, reps, bulk),
-        SuiteExt::KbP2Kb6 => measure_typed::<KbP2, Kb6>(st, &p, reps, bulk),
-        SuiteExt::KbP2Kb8 => measure_typed::<KbP2, Kb8>(st, &p, reps, bulk),
-        SuiteExt::KbRpoKb5 => measure_typed::<KbRpo, Kb5>(st, &p, reps, bulk),
-        SuiteExt::KbRpoKb6 => measure_typed::<KbRpo, Kb6>(st, &p, reps, bulk),
-        SuiteExt::KbRpoKb8 => measure_typed::<KbRpo, Kb8>(st, &p, reps, bulk),
-        SuiteExt::GlRpoP2Gl3 => measure_typed::<GlRpoP2, Gl3>(st, &p, reps, bulk),
-        SuiteExt::GlRpoP2Gl5 => measure_typed::<GlRpoP2, Gl5>(st, &p, reps, bulk),
-        SuiteExt::KbRpoP2Kb5 => measure_typed::<KbRpoP2, Kb5>(st, &p, reps, bulk),
-        SuiteExt::KbRpoP2Kb6 => measure_typed::<KbRpoP2, Kb6>(st, &p, reps, bulk),
-        SuiteExt::KbRpoP2Kb8 => measure_typed::<KbRpoP2, Kb8>(st, &p, reps, bulk),
+        SuiteExt::GlP2Gl3 => measure_typed::<GlP2, Gl3>(st, &p, dims, reps, bulk),
+        SuiteExt::GlP2Gl5 => measure_typed::<GlP2, Gl5>(st, &p, dims, reps, bulk),
+        SuiteExt::GlRpoGl3 => measure_typed::<GlRpo, Gl3>(st, &p, dims, reps, bulk),
+        SuiteExt::GlRpoGl5 => measure_typed::<GlRpo, Gl5>(st, &p, dims, reps, bulk),
+        SuiteExt::KbP2Kb5 => measure_typed::<KbP2, Kb5>(st, &p, dims, reps, bulk),
+        SuiteExt::KbP2Kb6 => measure_typed::<KbP2, Kb6>(st, &p, dims, reps, bulk),
+        SuiteExt::KbP2Kb8 => measure_typed::<KbP2, Kb8>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoKb5 => measure_typed::<KbRpo, Kb5>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoKb6 => measure_typed::<KbRpo, Kb6>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoKb8 => measure_typed::<KbRpo, Kb8>(st, &p, dims, reps, bulk),
+        SuiteExt::GlRpoP2Gl3 => measure_typed::<GlRpoP2, Gl3>(st, &p, dims, reps, bulk),
+        SuiteExt::GlRpoP2Gl5 => measure_typed::<GlRpoP2, Gl5>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoP2Kb5 => measure_typed::<KbRpoP2, Kb5>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoP2Kb6 => measure_typed::<KbRpoP2, Kb6>(st, &p, dims, reps, bulk),
+        SuiteExt::KbRpoP2Kb8 => measure_typed::<KbRpoP2, Kb8>(st, &p, dims, reps, bulk),
     }
 }

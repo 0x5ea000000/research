@@ -93,6 +93,15 @@ impl Prover {
         Err(format!("prover {name} does not take KB⁶"))
     }
 
+    /// The refusal of [`Self::check_takes`] if the prover takes none of
+    /// `held` (prover A or A2 and suites over KB⁶ alone), `None` if it takes
+    /// one of them or `held` is empty.
+    pub fn takes_none(self, held: &[SuiteExt]) -> Option<String> {
+        let mut refusals = held.iter().map(|s| self.check_takes(*s));
+        let first = refusals.next()?.err()?;
+        refusals.all(|r| r.is_err()).then_some(first)
+    }
+
     /// Whether it is a prover-B candidate with a first fold of its own and
     /// out-of-domain samples per round (STIR, WHIR): its keys end with the
     /// first fold, its records carry `log_first_folding`, `ood_samples`,

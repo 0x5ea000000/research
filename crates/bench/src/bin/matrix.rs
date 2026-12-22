@@ -174,9 +174,11 @@
 //!   with the fewest expected PoQ bytes per regime, and `c-extended`,
 //!   ZKTransfer and PoL at 64 and 128, on every suite of the run) into its
 //!   own CSV, each phase tagged
-//!   `c <section>`; its children prove with `pq_bench::measure_c`, which splits
-//!   the verification time into the reading of the constraint system and
-//!   the rest; with `--keys` or `--wallet` its pass CSV is
+//!   `c <section>`; its children prove with `pq_bench::measure_c`, which
+//!   times the whole verification and, apart, after it, the reading of the
+//!   constraint system (the rest is then an estimate, the difference), and
+//!   proves no row whose lengths in C's configuration are not the
+//!   calculator's; with `--keys` or `--wallet` its pass CSV is
 //!   `target/pq-bench/c-<phase>.csv`. Its tuner grinds the queries at 16
 //!   bits and every other site at most 16: other `--query-pow` or
 //!   `--max-grinding` values exit with status 2. C's calculator is not
@@ -187,8 +189,9 @@
 //!   (`pq_bench::report_c`) next to the other candidates' committed CSVs,
 //!   or, for a CSV of the mixed suites or of KB⁶, the CSVs `--peers` names
 //!   (any of the five, restricted to its suites and extensions; one not
-//!   named is said to be missing and its columns read “—”); `--siblings`
-//!   is refused.
+//!   named is said to be missing and its columns read “—”, provers A and A2
+//!   on a CSV of KB⁶ alone are said not to take KB⁶); `--siblings` is
+//!   refused.
 //! - `--markdown` refuses (status 2) `--before`, `--fri-recheck` and
 //!   `--stir-recheck` with a prover whose tables do not use them: the first is
 //!   prover A's, on a CSV of the four suites other than
@@ -1989,10 +1992,11 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
 /// Prover C's `--markdown` (module documentation): its tables next to the
 /// other candidates' committed CSVs, or, for a CSV of the mixed suites or of
 /// KB⁶, next to the CSVs `--peers` names, restricted to its suites and
-/// extensions. A peer CSV with another prover's rows or none of the CSV's
-/// suites, prover A or A2 named on a CSV of KB⁶ alone, `--peers` on a CSV
-/// of the four suites, `--siblings`, and a feasible row of C below 128.00
-/// bits exit with status 2 before anything is printed.
+/// extensions; prover A or A2, which takes none of a CSV of KB⁶ alone, is
+/// said not to take it. A peer CSV with another prover's rows or none of the
+/// CSV's suites, prover A or A2 named on a CSV of KB⁶ alone, `--peers` on a
+/// CSV of the four suites, `--siblings`, and a feasible row of C below
+/// 128.00 bits exit with status 2 before anything is printed.
 fn markdown_c(a: &Args, records: &[Record]) {
     use pq_bench::report_mixed::{is_mixed, of_suites, suite_exts};
     if a.siblings.is_some() {
@@ -2013,6 +2017,9 @@ fn markdown_c(a: &Args, records: &[Record]) {
         Prover::ALL
             .into_iter()
             .map(|prover| {
+                if let Some(e) = prover.takes_none(&held) {
+                    return Peer { prover, csv: Err(e) };
+                }
                 let Some((_, stem)) = a.peers.iter().find(|(p, _)| *p == prover) else {
                     return Peer {
                         prover,

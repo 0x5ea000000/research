@@ -15,7 +15,8 @@
 //!   of each CSV but at the tuned rows' grinding ([`at_tuned_grinding`]:
 //!   queries at 16 bits, every other site at most 16, so no row of a
 //!   grinding trade-off's larger budgets); a cell a CSV does not hold, or a
-//!   CSV that is missing, prints "—".
+//!   CSV that is missing, prints "—". The lead says that C's rows stop at
+//!   blowup 128 while the other candidates' CSVs may reach 1024.
 //!
 //! "Smallest" ranks by the measured bytes (`bytes_mean`), feasible and
 //! measured rows only, as the other documents. The tables state figures;
@@ -301,15 +302,21 @@ pub fn next_to(records: &[Record], peers: &[Peer]) -> String {
     md(&head, &(3..head.len()).collect::<Vec<_>>(), &rows)
 }
 
-/// The sources: C's CSV and each peer's, or why it is missing.
+/// The sources: C's CSV and each peer's, or why it is missing; a peer that
+/// takes none of the CSV's suites and extensions (prover A or A2 on a CSV
+/// of KB⁶ alone) is said not to take them.
 pub fn header(csv: &Csv, peers: &[Peer]) -> String {
+    let held = crate::report_mixed::suite_exts(&csv.records);
     let mut s = format!("{PROVISIONAL}\n\nSources: C, `{}`", csv.file);
     for p in peers {
-        match &p.csv {
-            Ok(c) => {
+        match (&p.csv, p.prover.takes_none(&held)) {
+            (Ok(c), _) => {
                 let _ = write!(s, "; {}, `{}`", p.prover.label(), c.file);
             }
-            Err(e) => {
+            (Err(_), Some(refusal)) => {
+                let _ = write!(s, "; {refusal}");
+            }
+            (Err(e), None) => {
                 let _ = write!(s, "; {}, missing ({e})", p.prover.label());
             }
         }
@@ -333,7 +340,9 @@ pub fn markdown(csv: &Csv, peers: &[Peer]) -> Result<String, String> {
     s.push_str(
         "The smallest measured proof (bytes, and its rate) per statement, suite, extension and \
          regime, over every section of each CSV at 16 bits of query proof of work and at most 16 \
-         at every other site; “—”: no such measured row of the cell in that CSV.\n\n",
+         at every other site; “—”: no such measured row of the cell in that CSV. C's rows stop at \
+         blowup 128, while the other candidates' CSVs may reach 1024 (prover B's committed CSVs \
+         do), so each figure prints its rate.\n\n",
     );
     s.push_str(&next_to(records, peers));
     s.push_str("\n## Every feasible row\n\n");

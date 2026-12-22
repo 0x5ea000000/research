@@ -2447,7 +2447,8 @@ fn c_csvs_hold_c_rows_only() {
 /// `--prover c --markdown`: next to the other candidates' committed CSVs for
 /// a CSV of the four suites (a missing one said to be missing), next to the
 /// CSVs `--peers` names, restricted to its suites, for a CSV of the mixed
-/// suites or of KB⁶ (a peer not named is missing, its column "—"). `--peers`
+/// suites or of KB⁶ (a peer not named is missing, its column "—"; provers A
+/// and A2 said not to take KB⁶ on a CSV of KB⁶ alone). `--peers`
 /// on a CSV of the four suites, prover A or A2 named on a CSV of KB⁶, a peer
 /// without a row of the CSV's suites, `--siblings`, and a feasible row of C
 /// below 128.00 bits exit with status 2, printing nothing.
@@ -2482,6 +2483,12 @@ fn c_markdown_reads_its_peers() {
     );
     assert!(
         stdout.contains("B-WHIR, `2026-12-15-prover-b-whir.csv`"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "C's rows stop at blowup 128, while the other candidates' CSVs may reach 1024"
+        ),
         "{stdout}"
     );
     let row = stdout
@@ -2560,7 +2567,16 @@ fn c_markdown_reads_its_peers() {
         );
     }
     let out = run(&["--csv", "c-kb6"]);
-    assert!(out.status.success(), "{}", text(&out).1);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("; prover A does not take KB⁶; prover A2 does not take KB⁶;"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("--peers a=") && !stdout.contains("--peers a2="),
+        "{stdout}"
+    );
     assert_refused(
         &[
             "--prover",
