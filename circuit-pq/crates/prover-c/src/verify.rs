@@ -13,9 +13,9 @@ use pq_prover_b::field::BExt;
 
 use crate::config::{CConfig, MAX_DRAWS};
 use crate::hooks::Hooks;
+use crate::iopp;
 use crate::outer::{self, Rejected, Statement};
 use crate::proof::CProof;
-use crate::{iopp, transcript};
 
 /// Why a proof was rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +122,36 @@ where
         self.verify_hooked(publics, byte_inputs, proof, &mut hooks)
     }
 
+    /// [`Self::verify`] with the challenges `challenges` in place of the
+    /// duplex's samples (feature `test-config`): the honest verifier's
+    /// randomness that a zero-knowledge test gave to the prover
+    /// ([`Self::prove_programmed`]) or to the simulator
+    /// ([`Self::simulate`]). Every check is [`Self::verify`]'s; only the
+    /// challenges come from elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::verify`].
+    ///
+    /// # Panics
+    ///
+    /// If the challenges run out (a proof of the configuration's lengths
+    /// draws a fixed number of them).
+    #[cfg(feature = "test-config")]
+    #[doc(hidden)]
+    pub fn verify_programmed(
+        &self,
+        publics: &[S::F],
+        byte_inputs: &[&[u8]],
+        proof: &[u8],
+        challenges: &[S::F],
+    ) -> Result<(), VerifyError> {
+        let faults = crate::hooks::Faults::default();
+        let mut unused = Vec::new();
+        let mut hooks = crate::hooks::Hooks::new(&faults, &mut unused).with_program(challenges);
+        self.verify_hooked(publics, byte_inputs, proof, &mut hooks)
+    }
+
     fn verify_hooked(
         &self,
         publics: &[S::F],
@@ -140,7 +170,7 @@ where
         let binding = self.binding(byte_inputs).map_err(VerifyError::ByteInputs)?;
         let proof = CProof::<S, EF>::from_bytes(dims, proof).map_err(VerifyError::Decode)?;
 
-        let mut transcript = transcript::start::<S>(&binding, publics);
+        let mut transcript = hooks.transcript::<S>(&binding, publics);
         proof.cap.iter().for_each(|d| transcript.observe_digest(d));
         let statement = Statement {
             r1cs: &self.r1cs,

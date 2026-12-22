@@ -18,18 +18,24 @@
 //! - [`iopp`]: the protocol ([`iopp::prove`], [`iopp::verify`]) and the
 //!   proof's encoding.
 //! - [`rng`]: an attempt's generators.
+//! - `simulator`: a simulator of its transcripts, from the public values
+//!   alone (feature `test-config`).
 //!
 //! The first oracle holds base-field elements and everything after it
 //! elements of the challenge field. Merkle trees, transcript, FFTs,
 //! extensions, element encoding and salts are prover B's; the constraint
 //! system is `pq-circuit`'s (`Circuit::r1cs`).
 //!
-//! The test hooks (forced restarts and draws, the attempts' draws) are in
-//! `hooks`, inert without the feature `test-config`.
+//! The test hooks (forced restarts and draws, the attempts' draws, a prover
+//! that cheats: `cheat`, the challenges given in advance, one class of the
+//! prover's randomness set to zero) are in `hooks`, inert without the feature
+//! `test-config`.
 
 #![forbid(unsafe_code)]
 
 pub mod base_case;
+#[cfg(feature = "test-config")]
+mod cheat;
 pub mod code;
 pub mod config;
 mod hooks;
@@ -39,6 +45,8 @@ mod outer;
 pub mod proof;
 pub mod prove;
 pub mod rng;
+#[cfg(feature = "test-config")]
+mod simulator;
 pub mod stage;
 pub mod transcript;
 pub mod verify;
@@ -47,7 +55,8 @@ pub mod verify;
 #[cfg(feature = "test-config")]
 #[doc(hidden)]
 pub mod testing {
-    pub use crate::hooks::{Draws, Faults};
+    pub use crate::cheat::{Cheat, Part};
+    pub use crate::hooks::{Draws, Faults, MASK_CLASSES, MaskClass};
 }
 
 pub use config::{CConfig, CParams, Dims, Refusal};

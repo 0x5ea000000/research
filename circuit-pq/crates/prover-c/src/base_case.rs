@@ -13,6 +13,7 @@ use pq_prover_b::merkle::{self, Cap, MultiOpening, Tree};
 
 use crate::code::{Rows, domain_point, eval_row_at};
 use crate::config::{Dims, RowLayout};
+use crate::hooks::Hooks;
 use crate::iopp::VerifyError;
 use crate::rng::draw;
 use crate::stage::{Folded, column_elems, distinct, fold_columns, sample_queries};
@@ -43,7 +44,7 @@ pub fn mask_row<S: Suite, EF: BExt<S::F>>(row: &RowLayout, rng: &mut ProofRng<S>
 }
 
 /// `g + γ·row`, part by part.
-fn combine<EF: Field>(g: &Rows<EF>, row: &Rows<EF>, gamma: EF) -> Rows<EF> {
+pub(crate) fn combine<EF: Field>(g: &Rows<EF>, row: &Rows<EF>, gamma: EF) -> Rows<EF> {
     let add = |g: &[EF], x: &[EF]| g.iter().zip(x).map(|(&g, &x)| g + x * gamma).collect();
     Rows {
         main: add(&g.main, &row.main),
@@ -69,6 +70,7 @@ pub(crate) fn prove<S, EF>(
     g: &Rows<EF>,
     tree: &Tree<S>,
     transcript: &mut Transcript<S>,
+    hooks: &Hooks<'_, S::F>,
 ) -> BaseCase<S, EF>
 where
     S: Suite,
@@ -76,11 +78,17 @@ where
     EF: BExt<S::F>,
 {
     let (stage, pow) = (dims.last(), &dims.pow);
-    let masked_value = folded.on(g);
+    let (masked_value, foreseen) =
+        hooks.masked_value(folded.on(g), pow, folded, (g, row), transcript);
     transcript.observe_ext(&masked_value);
     let batch_pow = transcript.grind(pow.batch);
     let gamma: EF = transcript.sample_ext();
-    let disclosure = combine(g, row, gamma);
+    foreseen.check(transcript, &[gamma]);
+    let disclosure = hooks.disclosure(
+        combine(g, row, gamma),
+        folded,
+        masked_value + folded.value * gamma,
+    );
     observe(&disclosure, transcript);
     let query_pow = transcript.grind(pow.query);
     let queries = sample_queries(stage, transcript);

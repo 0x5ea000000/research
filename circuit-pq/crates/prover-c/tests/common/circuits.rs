@@ -45,7 +45,7 @@ impl<S: AirSuite<F: TwoAdicField + Ord>> Instance<S> {
     pub fn config<EF: BExt<S::F>>(&self) -> CConfig<S, EF> {
         let circuit = (self.circuit)();
         let p = small::<S::F>(EF::DIMENSION, circuit.r1cs().log_witness());
-        CConfig::new(self.id, circuit, p).expect("legal")
+        CConfig::new(self.id, &circuit, p).expect("legal")
     }
 }
 
@@ -78,7 +78,7 @@ fn every_row_circuit<S: AirSuite>() -> Circuit<S> {
     let sum = b.add(product, head[1]);
     b.range_byte(head[1]);
     let seven = b.constant(S::F::from_u64(7));
-    // One element more than a block of W − D.
+    // Two elements more than a block of W − D.
     let hash = b.hash(Dst::NoteCmV1, &[long, &[sum, seven]].concat());
     let leaf = b.compress(&hash.digest, &nodes[..d]);
     let siblings = [nodes[d..2 * d].to_vec(), nodes[2 * d..].to_vec()];

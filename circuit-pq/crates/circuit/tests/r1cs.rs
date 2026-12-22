@@ -18,6 +18,10 @@
 //!   enumerated: its sumcheck messages are uniform over the transcripts
 //!   the verifier's checks allow, and masks confined to the base field
 //!   are not.
+//! - On the same toy field, every mask of §14's reduction, whose masking
+//!   degree is six: its messages reach every transcript those checks allow,
+//!   each equally often, while a mask in the base field alone or of a lower
+//!   masking degree does not.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -1148,7 +1152,7 @@ mod stage_one_masks {
     use std::collections::{HashMap, HashSet};
 
     /// The toy base field is `GF(BASE)`.
-    const BASE: u8 = 3;
+    pub(super) const BASE: u8 = 3;
     /// Main-block coordinates of a row.
     const MAIN: usize = 2;
     /// Auxiliary-block coordinates of a row.
@@ -1156,35 +1160,35 @@ mod stage_one_masks {
 
     /// An element `a + b·t` of `GF(3)[t]/(t² + 1)`, in the basis `1, t`.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-    struct Ef {
-        a: u8,
-        b: u8,
+    pub(super) struct Ef {
+        pub(super) a: u8,
+        pub(super) b: u8,
     }
 
     impl Ef {
-        const ZERO: Self = Self { a: 0, b: 0 };
-        const ONE: Self = Self { a: 1, b: 0 };
+        pub(super) const ZERO: Self = Self { a: 0, b: 0 };
+        pub(super) const ONE: Self = Self { a: 1, b: 0 };
 
         /// The base element `a`, i.e. its image in the extension.
-        fn base(a: u8) -> Self {
+        pub(super) fn base(a: u8) -> Self {
             Self { a: a % BASE, b: 0 }
         }
 
-        fn new(a: u8, b: u8) -> Self {
+        pub(super) fn new(a: u8, b: u8) -> Self {
             Self {
                 a: a % BASE,
                 b: b % BASE,
             }
         }
 
-        fn add(self, o: Self) -> Self {
+        pub(super) fn add(self, o: Self) -> Self {
             Self {
                 a: (self.a + o.a) % BASE,
                 b: (self.b + o.b) % BASE,
             }
         }
 
-        fn sub(self, o: Self) -> Self {
+        pub(super) fn sub(self, o: Self) -> Self {
             Self {
                 a: (self.a + BASE - o.a) % BASE,
                 b: (self.b + BASE - o.b) % BASE,
@@ -1192,20 +1196,20 @@ mod stage_one_masks {
         }
 
         /// `(a + b·t)·(c + d·t) = (a·c − b·d) + (a·d + b·c)·t`, as `t² = −1`.
-        fn mul(self, o: Self) -> Self {
+        pub(super) fn mul(self, o: Self) -> Self {
             let re = (self.a * o.a + BASE * BASE - self.b * o.b) % BASE;
             let im = (self.a * o.b + self.b * o.a) % BASE;
             Self { a: re, b: im }
         }
 
         /// The index of the element, `0 .. 9`.
-        fn index(self) -> u64 {
+        pub(super) fn index(self) -> u64 {
             u64::from(self.a) + u64::from(BASE) * u64::from(self.b)
         }
     }
 
     /// Every element of the extension, in index order.
-    fn all_ef() -> Vec<Ef> {
+    pub(super) fn all_ef() -> Vec<Ef> {
         (0..BASE)
             .flat_map(|b| (0..BASE).map(move |a| Ef::new(a, b)))
             .collect()
@@ -1244,7 +1248,7 @@ mod stage_one_masks {
 
     /// A fixed stream of extension elements, so that the instance is the
     /// same on every run.
-    fn pseudo(seed: &mut u64) -> Ef {
+    pub(super) fn pseudo(seed: &mut u64) -> Ef {
         *seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
@@ -1566,6 +1570,342 @@ mod stage_one_masks {
                 "fold {fold}: the base field is enough"
             );
             assert_ne!(reached, other, "fold {fold}: the message does not show");
+        }
+    }
+}
+
+/// The masks of the reduction of prover C (spec §14), on a toy field.
+///
+/// The reduction (§14.6, *The reduction*) sends `µ̃ = Σ_b U^ξ(b)` and, in each
+/// of its `nvar` rounds, the coefficients of degrees 0, 2, 3, 4 and 5 of the
+/// round polynomial; the verifier defines the one of degree 1 by the round's
+/// own check, so that check refuses nothing and the transcripts the
+/// verifier's checks allow are all of `EF^{1 + 5·nvar}`. The obligation that
+/// covers: those messages must be uniform over that set whatever the witness,
+/// which is what the outer mask `ξ` of masking degree `d_r1cs = 6` is for.
+///
+/// Every message of the sumcheck is the sum of a part the mask does not
+/// touch and of the mask's own transcript, which is linear in `ξ`
+/// (`the_mask_transcript_is_linear`). So over a uniform `ξ` the messages are
+/// that linear map's image, translated by the witness's part: they are
+/// uniform over the whole allowed set, whatever the witness, exactly when the
+/// map is onto, and then every allowed transcript comes from the same number
+/// of masks (the fibers of a linear map). `the_masks_reach_every_transcript`
+/// settles that by the map's rank over the toy base field, which accounts for
+/// every one of the `3^{10·(nvar + 1)}` masks without running them.
+///
+/// The base field here is `GF(3)` and the extension `GF(3)[t]/(t² + 1)` of
+/// degree two, as in `stage_one_masks`, whose field this module reuses.
+///
+/// The controls: `a_mask_confined_to_the_base_field_leaks` draws each mask
+/// coordinate from the base field alone, and `a_lower_masking_degree_leaks`
+/// drops the term of `pow_4` (`d_r1cs = 5`). Neither map is onto, so neither
+/// reaches every transcript the checks allow, and the part of the set it
+/// reaches is shifted by the witness's own part.
+mod reduction_masks {
+    use super::stage_one_masks::{BASE, Ef, all_ef, pseudo};
+
+    /// The terms `ŝ_e·pow_e` of the outer mask polynomial: `d_r1cs − 1` of
+    /// them (spec §14.6, *The reduction*).
+    const TERMS: usize = 5;
+
+    /// `x⁻¹`, by search over the nine elements.
+    fn inv(x: Ef) -> Ef {
+        all_ef()
+            .into_iter()
+            .find(|&y| x.mul(y) == Ef::ONE)
+            .expect("a nonzero element")
+    }
+
+    /// `x^e`.
+    fn pow(x: Ef, e: usize) -> Ef {
+        (0..e).fold(Ef::ONE, |acc, _| acc.mul(x))
+    }
+
+    /// `U^ξ(x) = Σ_{e<terms} ŝ_e(x)·pow_e(x)` by its definition, with
+    /// `ŝ_e(X_1, …, X_nvar) = Σ_{u=0}^{nvar} ξ_{u,e}·X_{u+1}···X_nvar`,
+    /// `pow_0 = 1` and `pow_e(X) = X_1^e + … + X_nvar^e`.
+    fn mask_poly(xi: &[[Ef; TERMS]], x: &[Ef], terms: usize) -> Ef {
+        let nvar = x.len();
+        assert_eq!(xi.len(), nvar + 1, "one ξ_u per u = 0 … nvar");
+        (0..terms)
+            .map(|e| {
+                let hat = xi.iter().enumerate().fold(Ef::ZERO, |acc, (u, xi)| {
+                    let monomial = x[u..].iter().fold(Ef::ONE, |acc, &xu| acc.mul(xu));
+                    acc.add(xi[e].mul(monomial))
+                });
+                let power = if e == 0 {
+                    Ef::ONE
+                } else {
+                    x.iter().fold(Ef::ZERO, |acc, &xu| acc.add(pow(xu, e)))
+                };
+                hat.mul(power)
+            })
+            .fold(Ef::ZERO, Ef::add)
+    }
+
+    /// The hypercube point `b` of `nvar` bits, `b_1` the most significant, as
+    /// a point of the extension.
+    fn vertex(b: usize, nvar: usize) -> Vec<Ef> {
+        (0..nvar)
+            .map(|u| Ef::base(((b >> (nvar - 1 - u)) & 1) as u8))
+            .collect()
+    }
+
+    /// The coefficients of the polynomial of degree below `points.len()` whose
+    /// value at `points[i]` is `values[i]`: the Vandermonde system solved by
+    /// elimination. The points must be distinct.
+    fn interpolate(points: &[Ef], values: &[Ef]) -> Vec<Ef> {
+        let n = points.len();
+        assert_eq!(values.len(), n, "one value per point");
+        // Row i: the powers of points[i], then values[i].
+        let mut rows: Vec<Vec<Ef>> = points
+            .iter()
+            .zip(values)
+            .map(|(&x, &y)| (0..n).map(|j| pow(x, j)).chain([y]).collect())
+            .collect();
+        for col in 0..n {
+            let pivot = (col..n)
+                .find(|&r| rows[r][col] != Ef::ZERO)
+                .expect("distinct points");
+            rows.swap(col, pivot);
+            let factor = inv(rows[col][col]);
+            for x in &mut rows[col] {
+                *x = x.mul(factor);
+            }
+            let pivot = rows[col].clone();
+            for (r, row) in rows.iter_mut().enumerate() {
+                if r != col && row[col] != Ef::ZERO {
+                    let factor = row[col];
+                    for (x, &p) in row[col..].iter_mut().zip(&pivot[col..]) {
+                        *x = x.sub(factor.mul(p));
+                    }
+                }
+            }
+        }
+        rows.iter().map(|r| r[n]).collect()
+    }
+
+    /// The mask's own transcript at the challenges `alpha`: `µ̃ = Σ_b U^ξ(b)`,
+    /// then, per round, the coefficients of degrees 0, 2, 3, 4 and 5 of
+    /// `Σ_a U^ξ(α_{<j}, X, a)`, the five values the prover sends.
+    fn transcript(xi: &[[Ef; TERMS]], alpha: &[Ef], terms: usize) -> Vec<Ef> {
+        let nvar = alpha.len();
+        let mask_sum = (0..1usize << nvar)
+            .map(|b| mask_poly(xi, &vertex(b, nvar), terms))
+            .fold(Ef::ZERO, Ef::add);
+        let mut out = vec![mask_sum];
+        for round in 0..nvar {
+            let tail = nvar - 1 - round;
+            // Six points for a polynomial of degree at most five.
+            let points: Vec<Ef> = all_ef().into_iter().take(6).collect();
+            let values: Vec<Ef> = points
+                .iter()
+                .map(|&value| {
+                    (0..1usize << tail)
+                        .map(|a| {
+                            let mut x = alpha[..round].to_vec();
+                            x.push(value);
+                            x.extend(vertex(a, tail));
+                            mask_poly(xi, &x, terms)
+                        })
+                        .fold(Ef::ZERO, Ef::add)
+                })
+                .collect();
+            let coefficients = interpolate(&points, &values);
+            out.extend([0, 2, 3, 4, 5].map(|d| coefficients[d]));
+        }
+        out
+    }
+
+    /// A transcript as its coordinates over the base field.
+    fn coordinates(slots: &[Ef]) -> Vec<u8> {
+        slots.iter().flat_map(|e| [e.a, e.b]).collect()
+    }
+
+    /// The rank over `GF(3)` of `rows`.
+    fn rank(rows: &[Vec<u8>]) -> usize {
+        let width = rows[0].len();
+        let mut rows: Vec<Vec<u8>> = rows.to_vec();
+        let mut rank = 0;
+        for col in 0..width {
+            let Some(pivot) = (rank..rows.len()).find(|&r| rows[r][col] != 0) else {
+                continue;
+            };
+            rows.swap(rank, pivot);
+            // 1 and 2 are their own inverses in GF(3).
+            let factor = rows[rank][col];
+            for x in &mut rows[rank] {
+                *x = (*x * factor) % BASE;
+            }
+            let pivot = rows[rank].clone();
+            for (r, row) in rows.iter_mut().enumerate() {
+                if r != rank && row[col] != 0 {
+                    let factor = row[col];
+                    for (x, &p) in row[col..].iter_mut().zip(&pivot[col..]) {
+                        *x = (*x + (BASE - p * factor % BASE)) % BASE;
+                    }
+                }
+            }
+            rank += 1;
+        }
+        rank
+    }
+
+    /// The challenges of the instance, the same on every run.
+    fn challenges(nvar: usize) -> Vec<Ef> {
+        let mut seed = 7;
+        (0..nvar).map(|_| pseudo(&mut seed)).collect()
+    }
+
+    /// A mask with `xi[u][e]` set and nothing else.
+    fn unit(nvar: usize, u: usize, e: usize, coordinate: usize) -> Vec<[Ef; TERMS]> {
+        let mut xi = vec![[Ef::ZERO; TERMS]; nvar + 1];
+        xi[u][e] = if coordinate == 0 {
+            Ef::ONE
+        } else {
+            Ef::new(0, 1)
+        };
+        xi
+    }
+
+    /// The transcripts of every unit mask: `width` base coordinates per mask
+    /// coordinate (`2` is §14's rule, `1` the control that keeps the masks in
+    /// the base field) and `terms` terms (`TERMS` is `d_r1cs − 1`).
+    fn generators(nvar: usize, width: usize, terms: usize) -> Vec<Vec<u8>> {
+        let alpha = challenges(nvar);
+        let mut out = Vec::new();
+        for u in 0..=nvar {
+            for e in 0..terms {
+                for coordinate in 0..width {
+                    let xi = unit(nvar, u, e, coordinate);
+                    out.push(coordinates(&transcript(&xi, &alpha, terms)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The slots of a transcript: `µ̃` and five coefficients per round.
+    fn slots(nvar: usize) -> usize {
+        1 + TERMS * nvar
+    }
+
+    /// A pseudo-random mask, the same on every run.
+    fn mask(seed: &mut u64, nvar: usize) -> Vec<[Ef; TERMS]> {
+        (0..=nvar)
+            .map(|_| [(); TERMS].map(|()| pseudo(seed)))
+            .collect()
+    }
+
+    /// The mask's transcript is linear in the mask: that is what makes the
+    /// rank below account for every mask.
+    #[test]
+    fn the_mask_transcript_is_linear() {
+        let mut seed = 11;
+        for nvar in 1..=3 {
+            let alpha = challenges(nvar);
+            let zero = vec![[Ef::ZERO; TERMS]; nvar + 1];
+            assert!(
+                transcript(&zero, &alpha, TERMS)
+                    .iter()
+                    .all(|&x| x == Ef::ZERO),
+                "nvar {nvar}: a zero mask sends zeros"
+            );
+            for _ in 0..50 {
+                let (x, y) = (mask(&mut seed, nvar), mask(&mut seed, nvar));
+                let sum: Vec<[Ef; TERMS]> = x
+                    .iter()
+                    .zip(&y)
+                    .map(|(x, y)| core::array::from_fn(|e| x[e].add(y[e])))
+                    .collect();
+                let (tx, ty) = (transcript(&x, &alpha, TERMS), transcript(&y, &alpha, TERMS));
+                let added: Vec<Ef> = tx.iter().zip(&ty).map(|(&a, &b)| a.add(b)).collect();
+                assert_eq!(transcript(&sum, &alpha, TERMS), added, "nvar {nvar}");
+            }
+        }
+    }
+
+    /// A round polynomial of the mask has degree at most five, so `d_r1cs =
+    /// 6` leaves the coefficient of degree 1 free for the round's check: six
+    /// points and seven agree.
+    #[test]
+    fn a_round_polynomial_has_degree_below_six() {
+        let mut seed = 13;
+        for nvar in 1..=3 {
+            let alpha = challenges(nvar);
+            let xi = mask(&mut seed, nvar);
+            for round in 0..nvar {
+                let tail = nvar - 1 - round;
+                let at = |value: Ef| {
+                    (0..1usize << tail)
+                        .map(|a| {
+                            let mut x = alpha[..round].to_vec();
+                            x.push(value);
+                            x.extend(vertex(a, tail));
+                            mask_poly(&xi, &x, TERMS)
+                        })
+                        .fold(Ef::ZERO, Ef::add)
+                };
+                let points: Vec<Ef> = all_ef();
+                let values: Vec<Ef> = points.iter().map(|&x| at(x)).collect();
+                let six = interpolate(&points[..6], &values[..6]);
+                let all = interpolate(&points[..7], &values[..7]);
+                assert_eq!(all[6], Ef::ZERO, "nvar {nvar}, round {round}");
+                assert_eq!(all[..6], six[..], "nvar {nvar}, round {round}");
+            }
+        }
+    }
+
+    /// The masks of §14 reach every transcript the verifier's checks allow,
+    /// each of them equally often: the map is onto, so its fibers all hold
+    /// `3^{generators − rank}` of the `3^{generators}` masks.
+    #[test]
+    fn the_masks_reach_every_transcript() {
+        for nvar in 1..=3 {
+            let rows = generators(nvar, 2, TERMS);
+            let allowed = 2 * slots(nvar);
+            let rank = rank(&rows);
+            println!(
+                "nvar {nvar}: rank {rank} of {allowed}, {} masks",
+                rows.len()
+            );
+            assert_eq!(rank, allowed, "nvar {nvar}: transcripts out of reach");
+            assert!(rows.len() >= rank, "nvar {nvar}");
+        }
+    }
+
+    /// The control: a mask coordinate drawn from the base field alone cannot
+    /// reach every transcript, whatever `nvar`.
+    #[test]
+    fn a_mask_confined_to_the_base_field_leaks() {
+        for nvar in 1..=3 {
+            let rank = rank(&generators(nvar, 1, TERMS));
+            let allowed = 2 * slots(nvar);
+            println!("nvar {nvar}: base field, rank {rank} of {allowed}");
+            assert!(rank < allowed, "nvar {nvar}: the base field is enough");
+        }
+    }
+
+    /// The control: one term fewer (`d_r1cs = 5`) leaves the coefficient of
+    /// degree 5 unmasked, and the transcripts out of reach are exactly those
+    /// whose last coefficient the witness's own part decides.
+    #[test]
+    fn a_lower_masking_degree_leaks() {
+        for nvar in 1..=3 {
+            let rows = generators(nvar, 2, TERMS - 1);
+            let allowed = 2 * slots(nvar);
+            let rank = rank(&rows);
+            println!("nvar {nvar}: four terms, rank {rank} of {allowed}");
+            assert!(rank < allowed, "nvar {nvar}: four terms are enough");
+            // The coefficient of degree 5 of every round is always zero.
+            for row in &rows {
+                for round in 0..nvar {
+                    let slot = 1 + TERMS * round + 4;
+                    assert_eq!(row[2 * slot], 0, "nvar {nvar}, round {round}");
+                    assert_eq!(row[2 * slot + 1], 0, "nvar {nvar}, round {round}");
+                }
+            }
         }
     }
 }

@@ -443,7 +443,7 @@ where
     /// documentation).
     pub fn new(
         statement: StatementId,
-        circuit: Circuit<S>,
+        circuit: &Circuit<S>,
         params: CParams,
     ) -> Result<Self, Refusal> {
         let r1cs = circuit.r1cs();

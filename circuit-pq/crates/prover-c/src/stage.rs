@@ -19,6 +19,7 @@ use pq_prover_b::{Mat, Transcript};
 
 use crate::code::{Rows, encode_rows, eq_table, fold_rows};
 use crate::config::{MAX_DRAWS, RowLayout, Stage};
+use crate::hooks::Hooks;
 use crate::mask::{MaskRounds, StageMask};
 
 /// Elements handled by one task of a parallel loop.
@@ -194,7 +195,9 @@ fn next_target<EF: Field>([c0, c2]: [EF; 2], target: EF, x: EF) -> EF {
 
 /// The prover's steps a to c on an oracle of `rows` masked by `mask`
 /// (`first`: the base-field first oracle): the messages, the folded claim
-/// and the folded row `(f̄, v̄, s̄, r̄)`.
+/// and the folded row `(f̄, v̄, s̄, r̄)`. For callers that run a sumcheck alone,
+/// as the tests do; the protocol's prover calls the same code with its test
+/// hooks.
 ///
 /// # Panics
 ///
@@ -205,6 +208,25 @@ pub fn prove_sumcheck<S, T, EF>(
     mask: &StageMask<EF>,
     claim: Claim<EF>,
     transcript: &mut Transcript<S>,
+) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
+where
+    S: Suite,
+    S::F: TwoAdicField,
+    T: Field,
+    EF: BExt<S::F> + Algebra<T>,
+{
+    let number = if first { 1 } else { 2 };
+    prove_sumcheck_hooked(number, rows, mask, claim, transcript, &Hooks::none())
+}
+
+/// [`prove_sumcheck`] of stage `number`, with the test hooks `hooks`.
+pub(crate) fn prove_sumcheck_hooked<S, T, EF>(
+    number: usize,
+    rows: &Rows<T>,
+    mask: &StageMask<EF>,
+    claim: Claim<EF>,
+    transcript: &mut Transcript<S>,
+    hooks: &Hooks<'_, S::F>,
 ) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
 where
     S: Suite,
@@ -237,9 +259,10 @@ where
         (sent, gamma, bind(main, gamma), bind(aux, gamma))
     }
 
-    let mask_sum = mask.sum();
+    let (mask_sum, foreseen) = hooks.stage_mask_sum(mask.sum(), number, &claim, rows, transcript);
     transcript.observe_ext(&mask_sum);
     let epsilon: EF = transcript.sample_ext();
+    foreseen.check(transcript, &[epsilon]);
     let Claim { mut form, value } = claim;
     form.scale(epsilon);
     let mut target = mask_sum + value * epsilon;
@@ -270,7 +293,7 @@ where
         seed: fold_rows(&rows.seed, &eq),
     };
     let folded = Folded {
-        mask_form: mask_form::<S::F, EF>(first, &gamma),
+        mask_form: mask_form::<S::F, EF>(number == 1, &gamma),
         gamma,
         form,
         value: target,
@@ -351,6 +374,31 @@ where
         salt_elems: usize,
         salt_rng: &mut ProofRng<S>,
     ) -> Self {
+        Self::commit_hooked(
+            stage,
+            rows,
+            mask,
+            g,
+            salt_elems,
+            salt_rng,
+            &Hooks::<S::F>::none(),
+        )
+    }
+
+    /// [`Self::commit`] with the test hooks `hooks`.
+    ///
+    /// # Panics
+    ///
+    /// If the rows are not the stage's.
+    pub(crate) fn commit_hooked(
+        stage: &Stage,
+        rows: Rows<T>,
+        mask: StageMask<EF>,
+        g: Option<&Rows<EF>>,
+        salt_elems: usize,
+        salt_rng: &mut ProofRng<S>,
+        hooks: &Hooks<'_, S::F>,
+    ) -> Self {
         assert!(
             rows.fits(&stage.row, 1 << stage.log_fold),
             "the stage's rows"
@@ -360,7 +408,8 @@ where
         if let Some(g) = g {
             mats.push(Arc::new(encode_rows(&stage.row, g, stage.log_domain)));
         }
-        let leaf_salts = salts(salt_rng, 1 << stage.log_domain, salt_elems);
+        let mut leaf_salts = salts(salt_rng, 1 << stage.log_domain, salt_elems);
+        hooks.salts(&mut leaf_salts);
         let (_, tree) = merkle::commit::<S>(&mats, Some(leaf_salts), stage.cap_height, None);
         Self { rows, mask, tree }
     }

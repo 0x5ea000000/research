@@ -41,6 +41,13 @@ impl<EF: Field> StageMask<EF> {
         Self::new(flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect())
     }
 
+    /// A mask of zeros for `2^log_fold` rows: no mask at all (feature
+    /// `test-config`), to show what a zero-knowledge test catches.
+    #[cfg(feature = "test-config")]
+    pub(crate) fn zeroed(log_fold: usize) -> Self {
+        Self::new(vec![[EF::ZERO; 2]; log_fold + 1])
+    }
+
     /// `k`, the variables: the mask is for `2^k` rows.
     pub fn log_rows(&self) -> usize {
         self.sigma.len() - 1

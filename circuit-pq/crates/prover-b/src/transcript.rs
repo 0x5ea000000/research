@@ -13,6 +13,10 @@
 //!   sampled and only the witness `0` passes. [`Transcript::grind`] returns
 //!   the smallest valid witness in canonical order, whatever the thread
 //!   count.
+//! - With the feature `program`, `Transcript::programmed` builds a
+//!   transcript whose samples are given in advance instead of drawn from the
+//!   duplex, for the zero-knowledge simulators of the tests: the honest
+//!   prover and the verifier never build one.
 
 use p3_field::{BasedVectorSpace, Field, PackedValue, PrimeCharacteristicRing, PrimeField64};
 use p3_koala_bear::KoalaBear;
@@ -57,6 +61,9 @@ pub struct Transcript<S: Suite> {
     inner: ProofTranscript<S>,
     #[cfg(feature = "log")]
     log: Vec<Op>,
+    /// The samples given in advance, oldest first (feature `program`).
+    #[cfg(feature = "program")]
+    program: Option<std::collections::VecDeque<S::F>>,
 }
 
 impl<S: Suite> Transcript<S> {
@@ -67,8 +74,27 @@ impl<S: Suite> Transcript<S> {
             inner: ProofTranscript::new(&[]),
             #[cfg(feature = "log")]
             log: Vec::new(),
+            #[cfg(feature = "program")]
+            program: None,
         };
         t.observe_slice(binding);
+        t
+    }
+
+    /// A transcript of the binding `binding` whose base samples are
+    /// `challenges`, in order, instead of the duplex's (feature `program`):
+    /// the honest-verifier randomness of a zero-knowledge simulator, which
+    /// the tests give to the simulator, to the prover and to the verifier
+    /// alike. Observations go on as usual, and a sample past the end of
+    /// `challenges` panics.
+    ///
+    /// Proof-of-work sites of `g ≥ 1` bits take their `g` bits from
+    /// `challenges` too, so a programmed transcript suits sites of zero
+    /// bits, where nothing is sampled and the witness is `0`.
+    #[cfg(feature = "program")]
+    pub fn programmed(binding: &[S::F], challenges: Vec<S::F>) -> Self {
+        let mut t = Self::new(binding);
+        t.program = Some(challenges.into());
         t
     }
 
@@ -105,8 +131,19 @@ impl<S: Suite> Transcript<S> {
         self.observe_slice(&d.0);
     }
 
-    /// Samples one base element.
+    /// Samples one base element, or takes the next programmed one.
+    ///
+    /// # Panics
+    ///
+    /// On a programmed transcript (`Transcript::programmed`) past the last
+    /// challenge given.
     pub fn sample(&mut self) -> S::F {
+        #[cfg(feature = "program")]
+        if let Some(program) = self.program.as_mut() {
+            let x = program.pop_front().expect("a programmed challenge");
+            self.record(|| Op::Sample(x.as_canonical_u64()));
+            return x;
+        }
         let x = self.inner.sample();
         self.record(|| Op::Sample(x.as_canonical_u64()));
         x
@@ -130,6 +167,14 @@ impl<S: Suite> Transcript<S> {
                 log_n <= KB_MAX_INDEX_BITS,
                 "query index of {log_n} bits on KoalaBear: at most {KB_MAX_INDEX_BITS}"
             );
+        }
+        #[cfg(feature = "program")]
+        if let Some(program) = self.program.as_mut() {
+            assert!(log_n < usize::BITS as usize && (1u64 << log_n) < S::F::ORDER_U64);
+            let x = program.pop_front().expect("a programmed challenge");
+            let index = (x.as_canonical_u64() & ((1u64 << log_n) - 1)) as usize;
+            self.record(|| Op::SampleIndex { log_n, index });
+            return index;
         }
         let index = self.inner.sample_bits(log_n);
         self.record(|| Op::SampleIndex { log_n, index });

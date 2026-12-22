@@ -29,7 +29,7 @@ use crate::stage::{Claim, LinearForm, OutOfDraws, bind, resample, sum_blocks};
 
 /// The terms `ŝ_e·pow_e` of the outer mask polynomial, and the coefficients
 /// sent of a round polynomial.
-const TERMS: usize = D_R1CS - 1;
+pub(crate) const TERMS: usize = D_R1CS - 1;
 
 /// The masks of the reduction (spec §14.6, *The first oracle*). Secret, so
 /// without `Debug`.
@@ -56,6 +56,20 @@ impl<EF: Field> Masks<EF> {
                 .map(|c| core::array::from_fn(|e| c[e]))
                 .collect(),
         }
+    }
+
+    /// The inner masks set to zero: no mask on the values `v_M` (feature
+    /// `test-config`), to show what a zero-knowledge test catches.
+    #[cfg(feature = "test-config")]
+    pub(crate) fn zero_inner(&mut self) {
+        self.inner = [EF::ZERO; 3];
+    }
+
+    /// The outer mask set to zero: no mask on the sumcheck's messages
+    /// (feature `test-config`).
+    #[cfg(feature = "test-config")]
+    pub(crate) fn zero_outer(&mut self) {
+        self.outer.iter_mut().for_each(|x| *x = [EF::ZERO; TERMS]);
     }
 
     /// The first oracle's auxiliary block of `len` coordinates: the masks'
@@ -146,6 +160,12 @@ impl<'a, EF: Field> OuterRounds<'a, EF> {
         out
     }
 
+    /// `U^ξ(α)`, once every variable is bound.
+    fn value(&self) -> EF {
+        let terms = self.heads[1..].iter().zip(&self.powers[1..]);
+        self.heads[0] + terms.map(|(&s, &p)| s * p).sum::<EF>()
+    }
+
     /// Binds the current variable to `alpha`.
     fn bind(&mut self, alpha: EF) {
         let mut power = EF::ONE;
@@ -190,13 +210,13 @@ pub(crate) struct Statement<'a, F> {
 }
 
 /// The challenges before the round polynomials.
-struct Zerocheck<EF> {
-    epsilon: EF,
-    beta: Vec<EF>,
+pub(crate) struct Zerocheck<EF> {
+    pub(crate) epsilon: EF,
+    pub(crate) beta: Vec<EF>,
 }
 
 impl<EF: Field> Zerocheck<EF> {
-    fn sample<S: Suite>(nvar: usize, transcript: &mut Transcript<S>) -> Self
+    pub(crate) fn sample<S: Suite>(nvar: usize, transcript: &mut Transcript<S>) -> Self
     where
         EF: BExt<S::F>,
     {
@@ -245,7 +265,7 @@ pub(crate) fn interleave<T: Copy>(table: &[T]) -> Vec<T> {
 
 /// `Σ_a w[a]·(A·B − C)(X, a)` for the tables `[A, B, C]`, linear in their
 /// leading variable `X`: the coefficients of degrees 0, 1 and 2.
-fn product_round<T, EF>(tables: [&[T]; 3], weights: &[EF]) -> [EF; 3]
+pub(crate) fn product_round<T, EF>(tables: [&[T]; 3], weights: &[EF]) -> [EF; 3]
 where
     T: Field,
     EF: Field + Algebra<T>,
@@ -291,15 +311,16 @@ fn last_product<EF: Field>(tables: [&[EF]; 3], inner: &[EF; 3]) -> [EF; 5] {
 type Proved<F, EF> = (Reduction<F, EF>, Claim<EF>);
 
 /// The prover's side. `products` are the interleaved tables of `Az`, `Bz` and `Cz`; the
-/// transcript has absorbed the first oracle's cap.
+/// transcript has absorbed the first oracle's cap. `T` is the base field but
+/// for the cheating prover of the tests.
 ///
 /// # Errors
 ///
 /// [`OutOfDraws`] when every draw of the last challenge was 0 or 1.
-pub(crate) fn prove<S, EF>(
+pub(crate) fn prove<S, T, EF>(
     dims: &Dims,
     statement: &Statement<'_, S::F>,
-    products: &[Vec<S::F>; 3],
+    products: &[Vec<T>; 3],
     masks: &Masks<EF>,
     transcript: &mut Transcript<S>,
     hooks: &mut Hooks<'_, S::F>,
@@ -307,13 +328,15 @@ pub(crate) fn prove<S, EF>(
 where
     S: Suite,
     S::F: TwoAdicField,
-    EF: BExt<S::F>,
+    T: Field,
+    EF: BExt<S::F> + Algebra<T>,
 {
     let nvar = dims.log_witness + 1;
-    let mask_sum = OuterRounds::sum(masks);
+    let (mask_sum, foreseen) = hooks.mask_sum(OuterRounds::sum(masks), dims, products, transcript);
     transcript.observe_ext(&mask_sum);
     let zero_pow = transcript.grind(dims.pow.zero);
     let Zerocheck { epsilon, beta } = Zerocheck::sample(nvar, transcript);
+    foreseen.check(transcript, &beta);
 
     let mut target = mask_sum;
     let mut outer = OuterRounds::new(masks);
@@ -367,6 +390,7 @@ where
     let a = alpha[nvar - 1];
     let tables = bound.expect("at least one round");
     let values = core::array::from_fn(|m| tables[m][0] + masks.inner[m] * (a.square() - a));
+    let values = hooks.values(values, || [target, outer.value(), prefix]);
     values.iter().for_each(|v| transcript.observe_ext(v));
     let batch_pow = transcript.grind(dims.pow.batch);
     let rho = transcript.sample_ext();
@@ -733,6 +757,9 @@ mod tests {
             alpha.push(a);
         }
         assert_eq!(target, summed(&alpha));
+        let mut outer = OuterRounds::new(&run.masks);
+        alpha.iter().for_each(|&a| outer.bind(a));
+        assert_eq!(outer.value(), outer_at(&run.masks, &alpha));
         assert_eq!(proof.values, values(&alpha));
     }
 
