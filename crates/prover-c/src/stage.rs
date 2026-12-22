@@ -163,13 +163,29 @@ impl<EF: Field> Folded<EF> {
 
 /// The messages of a stage's sumcheck.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SumcheckMessages<EF> {
+pub struct SumcheckMessages<F, EF> {
     /// `µ̃`, the sum of the mask polynomial.
     pub mask_sum: EF,
     /// Per round, the constant and the quadratic coefficient; the verifier
     /// recovers the linear one from the round's check.
     pub rounds: Vec<[EF; 2]>,
+    /// Per round, the `pow_fold` witness, observed after the round's two
+    /// coefficients and before its challenge.
+    pub fold_pows: Vec<F>,
 }
+
+/// A fold's proof-of-work witness fails its check, or a round has no
+/// witness or a witness no round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadFoldPow;
+
+impl fmt::Display for BadFoldPow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a fold's proof of work fails")
+    }
+}
+
+impl std::error::Error for BadFoldPow {}
 
 /// `slU`: the mask polynomial at the challenges, `ŝ_0 + ŝ_1·Γ`, as a form on
 /// the folded mask slots. At the first stage a slot is one base coordinate.
@@ -194,7 +210,8 @@ fn next_target<EF: Field>([c0, c2]: [EF; 2], target: EF, x: EF) -> EF {
 }
 
 /// The prover's steps a to c on an oracle of `rows` masked by `mask`
-/// (`first`: the base-field first oracle): the messages, the folded claim
+/// (`first`: the base-field first oracle), with a proof of work of
+/// `fold_pow` bits before each challenge: the messages, the folded claim
 /// and the folded row `(f̄, v̄, s̄, r̄)`. For callers that run a sumcheck alone,
 /// as the tests do; the protocol's prover calls the same code with its test
 /// hooks.
@@ -207,8 +224,9 @@ pub fn prove_sumcheck<S, T, EF>(
     rows: &Rows<T>,
     mask: &StageMask<EF>,
     claim: Claim<EF>,
+    fold_pow: usize,
     transcript: &mut Transcript<S>,
-) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
+) -> (SumcheckMessages<S::F, EF>, Folded<EF>, Rows<EF>)
 where
     S: Suite,
     S::F: TwoAdicField,
@@ -216,7 +234,8 @@ where
     EF: BExt<S::F> + Algebra<T>,
 {
     let number = if first { 1 } else { 2 };
-    prove_sumcheck_hooked(number, rows, mask, claim, transcript, &Hooks::none())
+    let hooks = Hooks::none();
+    prove_sumcheck_hooked(number, rows, mask, claim, fold_pow, transcript, &hooks)
 }
 
 /// [`prove_sumcheck`] of stage `number`, with the test hooks `hooks`.
@@ -225,9 +244,10 @@ pub(crate) fn prove_sumcheck_hooked<S, T, EF>(
     rows: &Rows<T>,
     mask: &StageMask<EF>,
     claim: Claim<EF>,
+    fold_pow: usize,
     transcript: &mut Transcript<S>,
     hooks: &Hooks<'_, S::F>,
-) -> (SumcheckMessages<EF>, Folded<EF>, Rows<EF>)
+) -> (SumcheckMessages<S::F, EF>, Folded<EF>, Rows<EF>)
 where
     S: Suite,
     S::F: TwoAdicField,
@@ -235,14 +255,21 @@ where
     EF: BExt<S::F> + Algebra<T>,
 {
     // One round, on the message as committed or as folded so far.
+    struct Round<F, EF> {
+        sent: [EF; 2],
+        witness: F,
+        gamma: EF,
+        main: Vec<EF>,
+        aux: Vec<EF>,
+    }
     fn round<S, T, EF>(
-        main: &[T],
-        aux: &[T],
+        (main, aux): (&[T], &[T]),
         form: &mut LinearForm<EF>,
         masks: &mut MaskRounds<EF>,
         target: &mut EF,
+        fold_pow: usize,
         transcript: &mut Transcript<S>,
-    ) -> ([EF; 2], EF, Vec<EF>, Vec<EF>)
+    ) -> Round<S::F, EF>
     where
         S: Suite,
         T: Field,
@@ -252,11 +279,19 @@ where
         let m = round_coefficients(&form.main, main);
         let a = round_coefficients(&form.aux, aux);
         let sent = [0, 1].map(|i| u[i] + m[i] + a[i]);
-        let gamma = challenge(&sent, transcript);
+        observe_round(&sent, transcript);
+        let witness = transcript.grind(fold_pow);
+        let gamma = transcript.sample_ext();
         *target = next_target(sent, *target, gamma);
         *form = form.fold(gamma);
         masks.fold(gamma);
-        (sent, gamma, bind(main, gamma), bind(aux, gamma))
+        Round {
+            sent,
+            witness,
+            gamma,
+            main: bind(main, gamma),
+            aux: bind(aux, gamma),
+        }
     }
 
     let (mask_sum, foreseen) = hooks.stage_mask_sum(mask.sum(), number, &claim, rows, transcript);
@@ -268,22 +303,31 @@ where
     let mut target = mask_sum + value * epsilon;
     let mut masks = MaskRounds::new(mask);
     let mut rounds = Vec::new();
+    let mut fold_pows = Vec::new();
     let mut gamma = Vec::new();
-    let (sent, g, mut main, mut aux) = round(
-        &rows.main,
-        &rows.aux,
+    let mut step = |r: Round<S::F, EF>| {
+        rounds.push(r.sent);
+        fold_pows.push(r.witness);
+        gamma.push(r.gamma);
+        (r.main, r.aux)
+    };
+    let (mut main, mut aux) = step(round(
+        (&rows.main, &rows.aux),
         &mut form,
         &mut masks,
         &mut target,
+        fold_pow,
         transcript,
-    );
-    rounds.push(sent);
-    gamma.push(g);
+    ));
     for _ in 1..mask.log_rows() {
-        let (sent, g, m, a) = round(&main, &aux, &mut form, &mut masks, &mut target, transcript);
-        (main, aux) = (m, a);
-        rounds.push(sent);
-        gamma.push(g);
+        (main, aux) = step(round(
+            (&main, &aux),
+            &mut form,
+            &mut masks,
+            &mut target,
+            fold_pow,
+            transcript,
+        ));
     }
     let eq = eq_table(&gamma);
     let row = Rows {
@@ -298,47 +342,66 @@ where
         form,
         value: target,
     };
-    (SumcheckMessages { mask_sum, rounds }, folded, row)
+    let messages = SumcheckMessages {
+        mask_sum,
+        rounds,
+        fold_pows,
+    };
+    (messages, folded, row)
 }
 
-/// Observes a round's two coefficients and samples its challenge.
-fn challenge<S: Suite, EF: BExt<S::F>>(sent: &[EF; 2], transcript: &mut Transcript<S>) -> EF {
+/// Observes a round's two coefficients, which its `pow_fold` witness
+/// follows.
+fn observe_round<S: Suite, EF: BExt<S::F>>(sent: &[EF; 2], transcript: &mut Transcript<S>) {
     transcript.observe_ext(&sent[0]);
     transcript.observe_ext(&sent[1]);
-    transcript.sample_ext()
 }
 
-/// The verifier's steps a to c: the folded claim. Nothing is rejected here:
-/// each round's check defines its linear coefficient.
+/// The verifier's steps a to c, with a proof of work of `fold_pow` bits
+/// before each challenge: the folded claim. Only a fold's proof of work is
+/// rejected here: each round's check defines its linear coefficient.
+///
+/// # Errors
+///
+/// [`BadFoldPow`] at the first witness that fails its check, or if the
+/// rounds and the witnesses differ in number.
 pub fn verify_sumcheck<S, EF>(
     first: bool,
-    messages: &SumcheckMessages<EF>,
+    messages: &SumcheckMessages<S::F, EF>,
     claim: Claim<EF>,
+    fold_pow: usize,
     transcript: &mut Transcript<S>,
-) -> Folded<EF>
+) -> Result<Folded<EF>, BadFoldPow>
 where
     S: Suite,
     S::F: TwoAdicField,
     EF: BExt<S::F>,
 {
+    if messages.fold_pows.len() != messages.rounds.len() {
+        return Err(BadFoldPow);
+    }
     transcript.observe_ext(&messages.mask_sum);
     let epsilon: EF = transcript.sample_ext();
     let Claim { mut form, value } = claim;
     form.scale(epsilon);
     let mut target = messages.mask_sum + value * epsilon;
     let mut gamma = Vec::with_capacity(messages.rounds.len());
-    for sent in &messages.rounds {
-        let g = challenge(sent, transcript);
+    for (sent, &witness) in messages.rounds.iter().zip(&messages.fold_pows) {
+        observe_round(sent, transcript);
+        if !transcript.check_pow(fold_pow, witness) {
+            return Err(BadFoldPow);
+        }
+        let g = transcript.sample_ext();
         target = next_target(*sent, target, g);
         form = form.fold(g);
         gamma.push(g);
     }
-    Folded {
+    Ok(Folded {
         mask_form: mask_form::<S::F, EF>(first, &gamma),
         gamma,
         form,
         value: target,
-    }
+    })
 }
 
 /// A stage's committed oracle: its rows, their mask tuple and its tree.

@@ -72,7 +72,7 @@ use crate::spec::{Statement, SuiteExt};
 pub struct CParts {
     /// The stages' Merkle caps.
     pub caps: f64,
-    /// The `3n + 1` proof-of-work witnesses.
+    /// The `3n + 1 + Σ k_i` proof-of-work witnesses.
     pub pow: f64,
     /// The reduction's messages: `µ̃`, the round polynomials, `v_A`, `v_B`,
     /// `v_C`.
@@ -163,12 +163,17 @@ where
     let caps = proof.cap.len() + iopp.switches.iter().map(|s| s.cap.len()).sum::<usize>();
     p.caps = caps as f64 * digest;
     // The reduction's two witnesses, three per code switch, two at the base
-    // case: 3n + 1.
-    p.pow = (2 + 3 * iopp.switches.len() + 2) as f64 * e;
+    // case and one per sumcheck round: 3n + 1 + Σ k_i.
+    let sumchecks = iopp.switches.iter().map(|s| &s.sumcheck);
+    let folds: usize = sumchecks
+        .chain([&iopp.last.sumcheck])
+        .map(|m| m.fold_pows.len())
+        .sum();
+    p.pow = (2 + 3 * iopp.switches.len() + 2 + folds) as f64 * e;
     let r = &proof.reduction;
     p.reduction =
         (1 + r.rounds.iter().map(|c| c.len()).sum::<usize>() + r.values.len()) as f64 * ee;
-    let sumcheck = |m: &pq_prover_c::stage::SumcheckMessages<EF>| {
+    let sumcheck = |m: &pq_prover_c::stage::SumcheckMessages<S::F, EF>| {
         (1 + m.rounds.iter().map(|c| c.len()).sum::<usize>()) as f64 * ee
     };
     for s in &iopp.switches {
@@ -229,6 +234,7 @@ pub fn prover_params(params: &CParams, dims: &CDims) -> pq_prover_c::CParams {
             ood: params.pow.ood,
             batch: params.pow.batch,
             query: params.pow.query,
+            fold: 0,
         },
         cap_height: params.cap_height,
         salt_elems: params.salt,

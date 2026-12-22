@@ -93,14 +93,16 @@ fn one<S: Suite, T: BasedVectorSpace<S::F>>(rng: &mut ProofRng<S>) -> T {
     draw(rng, 1).pop().expect("one element")
 }
 
-/// A stage's sumcheck messages, every one of them uniform.
+/// A stage's sumcheck messages, every one of them uniform, and the fold
+/// witnesses of a site of zero bits.
 fn sumcheck_messages<S: Suite, EF: BExt<S::F>>(
     stage: &Stage,
     rng: &mut ProofRng<S>,
-) -> SumcheckMessages<EF> {
+) -> SumcheckMessages<S::F, EF> {
     SumcheckMessages {
         mask_sum: one(rng),
         rounds: (0..stage.log_fold).map(|_| [one(rng), one(rng)]).collect(),
+        fold_pows: vec![S::F::ZERO; stage.log_fold],
     }
 }
 
@@ -130,7 +132,7 @@ fn commit_leaves<S: Suite<F: TwoAdicField + Ord>>(
 /// What one stage of the simulated run leaves for the proof.
 struct Simulated<S: Suite, EF> {
     /// The stage's sumcheck messages.
-    sumcheck: SumcheckMessages<EF>,
+    sumcheck: SumcheckMessages<S::F, EF>,
     /// `y_i`, at a stage before the last.
     answer: EF,
     /// The leaves the verifier opens, and their contents.
@@ -188,7 +190,8 @@ where
         for (i, stage) in dims.stages.iter().enumerate().take(n - 1) {
             let first = i == 0;
             let sumcheck = sumcheck_messages::<S, EF>(stage, &mut rng);
-            let folded = verify_sumcheck(first, &sumcheck, claim, &mut t);
+            let folded = verify_sumcheck(first, &sumcheck, claim, dims.pow.fold, &mut t)
+                .expect("no grinding");
             let (point, pad_form) =
                 sample_out_of_domain(stage.pad, &mut t).expect("a pad form that is not zero");
             let ood = OutOfDomain {
@@ -222,7 +225,8 @@ where
         let last = dims.last();
         let first = n == 1;
         let sumcheck = sumcheck_messages::<S, EF>(last, &mut rng);
-        let folded = verify_sumcheck(first, &sumcheck, claim, &mut t);
+        let folded =
+            verify_sumcheck(first, &sumcheck, claim, dims.pow.fold, &mut t).expect("no grinding");
         // `γ_⋆` follows `μ_⋆` in the transcript, and an observation decides no
         // given challenge, so it is read before `μ_⋆` is made up.
         let gamma: EF = t.sample_ext();

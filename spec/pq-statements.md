@@ -394,7 +394,7 @@ and a zero rate, with an empty input queue and an empty output queue.
   Goldilocks a query index has at most 32, the field's two-adicity.
 - *Proof of work* of `g ≥ 1` bits (every grinding site of the proof: lookup,
   out-of-domain, batch, commit, query, §2.6 O6; in prover C zerocheck, out-of-domain,
-  batch, query, §14.2): the witness `w ∈ F_p` is observed,
+  batch, query, fold, §14.2): the witness `w ∈ F_p` is observed,
   then `g` bits are sampled, and `w` is valid iff they are zero. The prover searches
   for `w` in any order; the verifier repeats the observe and the sample. With `g = 0`
   nothing is observed or sampled, and the witness, which Plonky3 still carries in the
@@ -4373,10 +4373,10 @@ then its elements), with three changes.
 - **Protocol string.** Between items 2 and 3 it absorbs C's protocol string, the ASCII
   byte string `b = "logos-pq/prover-c/v1"` (20 bytes), as `[|b|] ‖ bytes_to_elems(b)`.
 - **Configuration.** Item 3 is C's list, an integer below `p` as one element each, in
-  this order, prefixed by its element count `11 + 3·n`:
+  this order, prefixed by its element count `12 + 3·n`:
 
   `[k, d_r1cs, d_s, n, a_1, salt_elems, cap_height, pow_zero, pow_ood, pow_batch,
-  pow_query, k_1, …, k_n, log_m_1, …, log_m_n, t_1, …, t_n]`
+  pow_query, pow_fold, k_1, …, k_n, log_m_1, …, log_m_n, t_1, …, t_n]`
 
   - `k`: the extension degree, read through the table of §12.2, which fixes `EF`, the
     minimal polynomial and the basis `θ_0 = 1, θ_1, …, θ_{k−1}`;
@@ -4385,9 +4385,10 @@ then its elements), with three changes.
   - `n ≥ 1`: the number of stages; `a_1 ≥ 0`: the auxiliary block of a stage-1 row;
   - `salt_elems`: `SALT_ELEMS`, the salt elements of every leaf (§1.5: 3 on Goldilocks, 5
     on KoalaBear); `cap_height`: the Merkle cap height `c` (§12.3);
-  - `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`: the proof-of-work bits of each
-    grinding site, in this order, whatever the order of their occurrences
-    (*Protocol order* below);
+  - `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`, `pow_fold`: the proof-of-work bits
+    of each grinding site, in this order, whatever the order of their occurrences
+    (*Protocol order* below); `pow_fold` is the site before every fold challenge
+    `γ_{i,j}`, of every stage;
   - `k_i ≥ 1`: stage `i`'s folding parameter; `log_m_i`: `log2` of stage `i`'s evaluation
     domain; `t_i ≥ 1`: stage `i`'s query count, which is also its seed length.
 
@@ -4521,9 +4522,11 @@ costs no proof byte beyond the leaf it shares (§14.6, *The base case*).
 little-endian at a fixed width with `[x] ≥ p` rejected, an `EF` element its `k`
 coordinates in the basis order of §12.2, a digest its `D` elements, a cap exactly `2^{c'}`
 digests, a proof-of-work witness one base element present at every site even at 0 bits
-(where it must be `0`). The only LEB128 lengths are, in each multi-opening, the number of
-opened leaves and the number of sibling digests, each just before the list it counts; every
-other length is fixed by the configuration and the constraint system. The decoder rejects
+(where it must be `0`): `3n + 1 + k_1 + … + k_n` witnesses in all, each `pow_fold` witness
+just after the two coefficients of its round. The only LEB128 lengths are, in each
+multi-opening, the number of opened leaves and the number of sibling digests, each just
+before the list it counts; every other length is fixed by the configuration and the
+constraint system. The decoder rejects
 a non-minimal length, trailing bytes, more opened leaves than `t_i` and more siblings than
 `t_i·(log2 m_i − c')`; a verifier decodes the whole proof before absorbing anything, and
 once it has sampled the query positions it rejects unless each encoded count equals the
@@ -4834,7 +4837,9 @@ b. **Batching randomness.** The verifier samples `ε_i ← EF`.
 c. **Sumcheck.** For `j = 1, …, k_i` the prover sends the constant and quadratic
    coefficients of the round polynomial, in that order, and the verifier recovers the
    linear one from `ĥ_{i,j}(0) + ĥ_{i,j}(1) = ĥ_{i,j−1}(γ_{i,j−1})` (for `j = 1`, from
-   `µ̃_i + μ_i·ε_i`); it then samples `γ_{i,j} ← EF`. The polynomial summed is
+   `µ̃_i + μ_i·ε_i`); after a proof of work of `pow_fold` bits it then samples `γ_{i,j} ←
+   EF`. Every round of every stage, the last included, has this proof of work. The
+   polynomial summed is
 
    `H_i(X) = U_i(X) + ( ⟨c_i(X, ·), f_i(X, ·)⟩ + ⟨d_i(X, ·), v_i(X, ·)⟩ )·ε_i`,
 
@@ -4927,7 +4932,8 @@ query indices, and the verifier authenticates it.
 7. The `pow_batch` witness; then `ρ`.
 8. For `i = 1, …, n`:
    a. `µ̃_i`; then `ε_i`.
-   b. For `j = 1, …, k_i`: the two coefficients of the round polynomial, then `γ_{i,j}`.
+   b. For `j = 1, …, k_i`: the two coefficients of the round polynomial; the `pow_fold`
+      witness; then `γ_{i,j}`.
    c. If `i < n`: the cap of oracle `i + 1` (carrying `g` when `i + 1 = n`); the `pow_ood`
       witness, then `z_i` and `β_i`; `y_i`; the `pow_query` witness, then the `t_i` query
       indices; the `pow_batch` witness, then `ρ_i`.
@@ -4937,12 +4943,13 @@ query indices, and the verifier authenticates it.
 
 The proof (§14.4) carries, in this order: the cap of oracle 1; `µ̃`; the `pow_zero`
 witness; the coefficients of `ĥ_1, …, ĥ_nvar`; `v_A`, `v_B`, `v_C`; the `pow_batch` witness;
-then, for each stage `i` in order, `µ̃_i`, the round coefficients of its sumcheck, and
+then, for each stage `i` in order, `µ̃_i`, its `k_i` rounds in order (each the two
+coefficients of the round polynomial, then the round's `pow_fold` witness), and
 either (`i < n`) the cap of oracle `i + 1`, the `pow_ood` witness, `y_i`, the `pow_query`
 witness, the `pow_batch` witness and the multi-opening of oracle `i`, or (`i = n`) `μ_⋆`,
 the `pow_batch` witness, the disclosure, the `pow_query` witness and the multi-opening of
-oracle `n`. A proof holds `3n + 1` proof-of-work witnesses, a count the configuration
-fixes.
+oracle `n`. A proof holds `3n + 1 + k_1 + … + k_n` proof-of-work witnesses, a count the
+configuration fixes.
 
 #### Restarts
 

@@ -41,8 +41,8 @@ pub struct Params {
     pub aux: usize,
     pub salt: usize,
     pub cap: usize,
-    /// `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`.
-    pub pow: [usize; 4],
+    /// `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`, `pow_fold`.
+    pub pow: [usize; 5],
     pub k: Vec<usize>,
     pub log_m: Vec<usize>,
     pub t: Vec<usize>,
@@ -416,7 +416,8 @@ struct Opening<S: Suite> {
 /// the base case.
 struct Messages<S: Suite, EF> {
     mask_sum: EF,
-    rounds: Vec<[EF; 2]>,
+    /// Each round's two coefficients and its `pow_fold` witness.
+    rounds: Vec<([EF; 2], S::F)>,
     /// `y_i`, or `μ_⋆`.
     value: EF,
     /// The cap of the next oracle.
@@ -466,7 +467,7 @@ where
     let n = p.k.len();
     let nvar = system.log_witness + 1;
     let half = system.half;
-    let [pow_zero, pow_ood, pow_batch, pow_query] = p.pow;
+    let [pow_zero, pow_ood, pow_batch, pow_query, pow_fold] = p.pow;
     let f = |x: usize| S::F::from_u64(x as u64);
     let theta = |j: usize| EF::from_basis_coefficients_fn(|i| f(usize::from(i == j)));
 
@@ -503,7 +504,7 @@ where
         let last = i + 1 == n;
         let mask_sum = r.ext()?;
         let rounds = (0..p.k[i])
-            .map(|_| Ok([r.ext()?, r.ext()?]))
+            .map(|_| Ok(([r.ext()?, r.ext()?], r.elem()?)))
             .collect::<Read<_>>()?;
         let mut m = Messages {
             mask_sum,
@@ -551,7 +552,7 @@ where
     let mut list = vec![k, 6, 3, n, p.aux, p.salt, p.cap];
     list.extend(p.pow);
     list.extend(p.k.iter().chain(&p.log_m).chain(&p.t));
-    assert_eq!(list.len(), 11 + 3 * n);
+    assert_eq!(list.len(), 12 + 3 * n);
     let mut binding = [
         string(statement.as_bytes()),
         string(S::NAME.as_bytes()),
@@ -668,9 +669,12 @@ where
         let epsilon: EF = t.sample_ext();
         let mut target = m.mask_sum + value * epsilon;
         let mut gamma: Vec<EF> = Vec::new();
-        for [c0, c2] in &m.rounds {
+        for ([c0, c2], witness) in &m.rounds {
             t.observe_ext(c0);
             t.observe_ext(c2);
+            if !t.check_witness(pow_fold, *witness) {
+                return Err(Reason::Pow(i + 1, "pow_fold"));
+            }
             let g: EF = t.sample_ext();
             target = *c0 + (target - c0.double() - *c2) * g + *c2 * g * g;
             gamma.push(g);

@@ -71,6 +71,7 @@ pub fn params<F: PrimeField64>(
             ood: 1,
             batch: 2,
             query: 3,
+            fold: 4,
         },
         cap_height: 2,
         salt_elems: salt_elems::<F>(),

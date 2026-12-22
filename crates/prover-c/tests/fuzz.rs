@@ -53,9 +53,12 @@ where
     c.exts("reduction rounds", r.rounds.as_flattened().len(), k);
     c.exts("values", r.values.len(), k);
     c.elem("reduction witnesses");
-    let sumcheck = |c: &mut Cursor<S>, m: &SumcheckMessages<EF>| {
+    let sumcheck = |c: &mut Cursor<S>, m: &SumcheckMessages<S::F, EF>| {
         c.exts("stage mask sums", 1, k);
-        c.exts("round coefficients", m.rounds.as_flattened().len(), k);
+        for _ in &m.rounds {
+            c.exts("round coefficients", 2, k);
+            c.elem("fold witnesses");
+        }
     };
     for (i, p) in parts.iopp.switches.iter().enumerate() {
         let start = c.at;

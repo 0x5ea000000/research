@@ -27,6 +27,9 @@
 //!   that would follow the honest value.
 //! - `a_witness_outside_the_base_field`: a statement true over the extension
 //!   only, proven on its extension witness.
+//! - `a_wrong_fold_witness_is_rejected`: not a cheat that keeps a claim
+//!   true, but a fold's proof-of-work witness that fails its bits, at stage 1
+//!   and at stage `n`.
 //!
 //! **Chance.** No parameter here is secure, yet a cheating proof passes by
 //! chance with negligible probability, whatever the query counts. Where a
@@ -51,18 +54,18 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use circuits::{Instance, entropy, every_row, path};
+use circuits::{Instance, PATH, entropy, every_row, path};
 use common::params;
 use p3_field::{Algebra, ExtensionField, Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
 use pq_circuit::{Circuit, CircuitBuilder, R1cs, Wire};
-use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo, Suite};
 use pq_prover::StatementId;
 use pq_prover_b::BExt;
 use pq_prover_b::field::{Gl3, Gl5, Kb5, Kb6, Kb8};
 use pq_prover_b::merkle::MerkleError;
 use pq_prover_c::testing::{Cheat, Part};
-use pq_prover_c::{CConfig, CParams, VerifyError, iopp};
+use pq_prover_c::{CConfig, CParams, CProof, VerifyError, iopp};
 
 const BASE_CASE: VerifyError = VerifyError::Stages(iopp::VerifyError::BaseCase);
 
@@ -466,6 +469,48 @@ fn a_wrong_masked_value() {
     {
         for stages in [1, 3] {
             Run::<S, EF>::violated(stages).refused(Cheat::MaskedValue, &BASE_CASE);
+        }
+    }
+    everywhere!(run);
+}
+
+/// The first fold witness of stage 1, and of stage `n`, replaced by a value
+/// that fails its `pow_fold = 4` bits: the verifier refuses it at that site.
+/// The control: the honest proof is accepted.
+#[test]
+fn a_wrong_fold_witness_is_rejected() {
+    fn run<S, EF>()
+    where
+        S: AirSuite<F: TwoAdicField + Ord>,
+        EF: BExt<S::F>,
+    {
+        type Witness<S, EF> = Box<dyn Fn(&mut CProof<S, EF>) -> &mut <S as Suite>::F>;
+        for stages in [1, 3] {
+            let mut run = Run::<S, EF>::honest(stages);
+            let mut p = run.cfg.params().clone();
+            p.pow.fold = 4;
+            run.cfg = CConfig::new(PATH, &(path::<S>(1).circuit)(), p).expect("legal");
+            let good = run.prove(&run.variables, None);
+            assert_eq!(run.verify(&good), Ok(()), "{}", S::NAME);
+            let proof = CProof::<S, EF>::from_bytes(run.cfg.dims(), &good).expect("decodes");
+            let first: Witness<S, EF> = if stages == 1 {
+                Box::new(|p| &mut p.iopp.last.sumcheck.fold_pows[0])
+            } else {
+                Box::new(|p| &mut p.iopp.switches[0].sumcheck.fold_pows[0])
+            };
+            let last: Witness<S, EF> = Box::new(|p| &mut p.iopp.last.sumcheck.fold_pows[0]);
+            for (stage, witness) in [(1, first), (stages, last)] {
+                let refused = VerifyError::Stages(iopp::VerifyError::Pow {
+                    stage,
+                    site: "pow_fold",
+                });
+                let found = (1..=64u64).any(|delta| {
+                    let mut bad = proof.clone();
+                    *witness(&mut bad) += S::F::from_u64(delta);
+                    run.verify(&bad.to_bytes()) == Err(refused.clone())
+                });
+                assert!(found, "{}, {stages} stages, stage {stage}", S::NAME);
+            }
         }
     }
     everywhere!(run);

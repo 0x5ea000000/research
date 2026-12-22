@@ -1,7 +1,7 @@
 //! C's lengths and refusals (spec §14.6, *The stage layout*, *Refusals*):
 //! against the recurrences written out here, against the calculator's
 //! (`pq_security::prover_c::dims_for`), and each refusal alone with the
-//! order of §14.6's list.
+//! order of §14.6's list; the configuration list of §14.2.
 
 mod common;
 
@@ -308,4 +308,74 @@ fn the_salt_rule_counts_every_tree() {
     };
     assert_eq!(with(4).expect("2^26 leaves").private_leaves, 1 << 26);
     assert_eq!(name(&with(5).expect_err("more")), "salt rule");
+}
+
+/// §14.2's list carries `pow_fold` after `pow_query`: `12 + 3·n` values after
+/// their count in the binding, `pow_fold` the twelfth. (No decoder reads the
+/// list back: a list of the earlier `11 + 3·n` values is never produced.)
+#[test]
+fn config_list_carries_pow_fold() {
+    use p3_field::PrimeCharacteristicRing;
+    use pq_primitives::Digest;
+    use pq_prover::StatementId;
+    use pq_prover_c::config::PowSites;
+
+    let mut p = params::<KoalaBear>(5, 10, &[3, 2], &[7, 5], 1);
+    p.pow = PowSites {
+        zero: 1,
+        ood: 2,
+        batch: 3,
+        query: 4,
+        fold: 9,
+    };
+    let list = p.config_list(5);
+    assert_eq!(list.len(), 12 + 3 * 2);
+    assert_eq!(list[7..12], [1, 2, 3, 4, 9]);
+    assert_eq!(
+        list[12..],
+        [&p.foldings[..], &p.log_domains, &p.queries].concat()
+    );
+
+    let f = |x: usize| KoalaBear::from_u64(x as u64);
+    let digest = Digest((0..KbP2::DIGEST_LEN).map(f).collect());
+    let statement = StatementId::new("logos-pq/test/list/v1", &[]);
+    let binding = pq_prover_c::transcript::binding::<KbP2>(&statement, &list, &digest, &[])
+        .expect("no byte input");
+    // The list, its count before it, then the digest's count and the digest.
+    let tail = KbP2::DIGEST_LEN + 1;
+    let at = binding.len() - tail - list.len() - 1;
+    assert_eq!(binding[at], f(12 + 3 * 2));
+    let sent = &binding[at + 1..binding.len() - tail];
+    assert_eq!(sent, list.iter().map(|&x| f(x)).collect::<Vec<_>>());
+    assert_eq!(sent[11], f(9), "pow_fold");
+}
+
+/// `pow_fold` has the cap of every site: 24 bits on KoalaBear, 57 on
+/// Goldilocks.
+#[test]
+fn pow_fold_above_the_cap_is_refused() {
+    let mut p = params::<KoalaBear>(5, 10, &[3, 2], &[7, 5], 1);
+    p.pow.fold = 24;
+    assert!(Dims::new::<KoalaBear, Kb5>(10, &p).is_ok());
+    p.pow.fold = 25;
+    assert_eq!(
+        Dims::new::<KoalaBear, Kb5>(10, &p),
+        Err(Refusal::Grinding {
+            site: "pow_fold",
+            bits: 25,
+            cap: 24
+        })
+    );
+    let mut p = params::<Goldilocks>(3, 10, &[3, 2], &[7, 5], 1);
+    p.pow.fold = 57;
+    assert!(Dims::new::<Goldilocks, Gl3>(10, &p).is_ok());
+    p.pow.fold = 58;
+    assert_eq!(
+        Dims::new::<Goldilocks, Gl3>(10, &p),
+        Err(Refusal::Grinding {
+            site: "pow_fold",
+            bits: 58,
+            cap: 57
+        })
+    );
 }

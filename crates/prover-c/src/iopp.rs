@@ -147,7 +147,7 @@ where
 /// The messages of a stage `i < n`.
 pub struct CodeSwitch<S: Suite, EF> {
     /// The sumcheck's.
-    pub sumcheck: SumcheckMessages<EF>,
+    pub sumcheck: SumcheckMessages<S::F, EF>,
     /// The cap of oracle `i + 1`.
     pub cap: Cap<S>,
     /// The proof-of-work witness before the out-of-domain point.
@@ -165,7 +165,7 @@ pub struct CodeSwitch<S: Suite, EF> {
 /// The messages of the last stage.
 pub struct LastStage<S: Suite, EF> {
     /// The sumcheck's.
-    pub sumcheck: SumcheckMessages<EF>,
+    pub sumcheck: SumcheckMessages<S::F, EF>,
     /// The base case's.
     pub base: BaseCase<S, EF>,
 }
@@ -316,13 +316,15 @@ where
     let mut switches = Vec::with_capacity(n - 1);
     // Oracle i for i ≥ 2, and the base-case mask row once it is committed.
     let mut later: Option<Oracle<S, EF, EF>> = None;
+    let bits = dims.pow.fold;
     let fold = |number, later: &Option<Oracle<S, EF, EF>>, claim, transcript: &mut _| {
         if let Some(o) = later {
-            prove_sumcheck_hooked(number, &o.rows, &o.mask, claim, transcript, hooks)
+            prove_sumcheck_hooked(number, &o.rows, &o.mask, claim, bits, transcript, hooks)
         } else if let Some(rows) = hooks.extension_rows(&first.rows, &claim) {
-            prove_sumcheck_hooked(number, &rows, &first.mask, claim, transcript, hooks)
+            prove_sumcheck_hooked(number, &rows, &first.mask, claim, bits, transcript, hooks)
         } else {
-            prove_sumcheck_hooked(number, &first.rows, &first.mask, claim, transcript, hooks)
+            let rows = &first.rows;
+            prove_sumcheck_hooked(number, rows, &first.mask, claim, bits, transcript, hooks)
         }
     };
     for (i, next) in dims.stages.iter().skip(1).enumerate() {
@@ -426,6 +428,9 @@ fn shape_ok<S: Suite, EF: BExt<S::F>>(
     let cap_ok = |cap: &Cap<S>, stage: &Stage| {
         cap.len() == 1 << stage.cap_height && cap.iter().all(|d| d.0.len() == S::DIGEST_LEN)
     };
+    let rounds_ok = |m: &SumcheckMessages<S::F, EF>, stage: &Stage| {
+        m.rounds.len() == stage.log_fold && m.fold_pows.len() == stage.log_fold
+    };
     claim.form.main.len() == head.row.main << head.log_fold
         && claim.form.aux.len() == head.row.aux << head.log_fold
         && cap_ok(first_cap, head)
@@ -434,13 +439,13 @@ fn shape_ok<S: Suite, EF: BExt<S::F>>(
             .switches
             .iter()
             .zip(&dims.stages)
-            .all(|(p, s)| p.sumcheck.rounds.len() == s.log_fold)
+            .all(|(p, s)| rounds_ok(&p.sumcheck, s))
         && proof
             .switches
             .iter()
             .zip(&dims.stages[1..])
             .all(|(p, s)| cap_ok(&p.cap, s))
-        && proof.last.sumcheck.rounds.len() == last.log_fold
+        && rounds_ok(&proof.last.sumcheck, last)
         && proof.last.base.disclosure.fits(&last.row, 1)
 }
 
@@ -474,7 +479,9 @@ where
         };
         let pow_error = |site| VerifyError::Pow { stage: i + 1, site };
         let first = i == 0;
-        let folded: Folded<EF> = verify_sumcheck(first, &p.sumcheck, claim, transcript);
+        let folded: Folded<EF> =
+            verify_sumcheck(first, &p.sumcheck, claim, dims.pow.fold, transcript)
+                .map_err(|_| pow_error("pow_fold"))?;
         p.cap.iter().for_each(|d| transcript.observe_digest(d));
 
         if !transcript.check_pow(dims.pow.ood, p.ood_pow) {
@@ -519,15 +526,28 @@ where
         cap = &p.cap;
     }
     let n = dims.stages.len();
-    let folded = verify_sumcheck(n == 1, &proof.last.sumcheck, claim, transcript);
+    let folded = verify_sumcheck(
+        n == 1,
+        &proof.last.sumcheck,
+        claim,
+        dims.pow.fold,
+        transcript,
+    )
+    .map_err(|_| VerifyError::Pow {
+        stage: n,
+        site: "pow_fold",
+    })?;
     base_case::verify(dims, &folded, cap, &proof.last.base, transcript)
 }
 
 /// Encodes a proof (spec §14.4), in the order of *Protocol order*.
 pub fn encode<S: Suite, EF: BExt<S::F>>(proof: &IoppProof<S, EF>, w: &mut Writer<S>) {
-    let sumcheck = |w: &mut Writer<S>, m: &SumcheckMessages<EF>| {
+    let sumcheck = |w: &mut Writer<S>, m: &SumcheckMessages<S::F, EF>| {
         w.ext(&m.mask_sum);
-        m.rounds.iter().flatten().for_each(|c| w.ext(c));
+        for (round, &witness) in m.rounds.iter().zip(&m.fold_pows) {
+            round.iter().for_each(|c| w.ext(c));
+            w.elem(witness);
+        }
     };
     for p in &proof.switches {
         sumcheck(w, &p.sumcheck);
@@ -569,12 +589,18 @@ pub fn decode<S: Suite, EF: BExt<S::F>>(
     fn sumcheck<S: Suite, EF: BExt<S::F>>(
         r: &mut R<'_, S>,
         stage: &Stage,
-    ) -> Result<SumcheckMessages<EF>, DecodeError> {
+    ) -> Result<SumcheckMessages<S::F, EF>, DecodeError> {
+        let mask_sum = r.ext()?;
+        let mut rounds = Vec::with_capacity(stage.log_fold);
+        let mut fold_pows = Vec::with_capacity(stage.log_fold);
+        for _ in 0..stage.log_fold {
+            rounds.push([r.ext()?, r.ext()?]);
+            fold_pows.push(r.elem()?);
+        }
         Ok(SumcheckMessages {
-            mask_sum: r.ext()?,
-            rounds: (0..stage.log_fold)
-                .map(|_| Ok([r.ext()?, r.ext()?]))
-                .collect::<Result<_, _>>()?,
+            mask_sum,
+            rounds,
+            fold_pows,
         })
     }
     let opening = |r: &mut R<'_, S>, i: usize| {

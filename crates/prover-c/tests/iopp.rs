@@ -369,6 +369,10 @@ where
                     Box::new(move |p| p.switches[i].sumcheck.rounds[j][c] += EF::ONE),
                 );
             }
+            add(
+                format!("fold witness {j}"),
+                Box::new(move |p| p.switches[i].sumcheck.fold_pows[j] += one),
+            );
         }
         for d in 0..proof.switches[i].cap.len() {
             add(
@@ -417,6 +421,10 @@ where
                 Box::new(move |p| p.last.sumcheck.rounds[j][c] += EF::ONE),
             );
         }
+        add(
+            format!("fold witness {j}"),
+            Box::new(move |p| p.last.sumcheck.fold_pows[j] += one),
+        );
     }
     add(
         "masked value".into(),
@@ -504,11 +512,15 @@ fn malformed_proofs_do_not_panic() {
                 assert!(inst.verify(&cap, &p).is_err(), "byte {at}");
             }
         }
-        let shapes: [Change<S, EF>; 11] = [
+        let shapes: [Change<S, EF>; 13] = [
             Box::new(|p| p.switches.clear()),
             Box::new(|p| {
                 p.switches[0].sumcheck.rounds.pop();
             }),
+            Box::new(|p| {
+                p.switches[0].sumcheck.fold_pows.pop();
+            }),
+            Box::new(|p| p.last.sumcheck.fold_pows.push(S::F::ZERO)),
             Box::new(|p| {
                 p.switches[0].cap.pop();
             }),
@@ -584,15 +596,20 @@ where
     let k = inst.dims.stages[0].log_fold;
     let mut t = Transcript::<S>::new(&[]);
     let mut same = t.clone();
+    let fold_pow = inst.dims.pow.fold;
     let (msg, folded, row) = prove_sumcheck::<S, S::F, EF>(
         true,
         &first.oracle.rows,
         &first.oracle.mask,
         inst.claim.clone(),
+        fold_pow,
         &mut t,
     );
-    let verified = verify_sumcheck::<S, EF>(true, &msg, inst.claim.clone(), &mut same);
-    assert!(verified == folded, "both sides derive one claim");
+    let verified = verify_sumcheck::<S, EF>(true, &msg, inst.claim.clone(), fold_pow, &mut same);
+    assert!(
+        verified == Ok(folded.clone()),
+        "both sides derive one claim"
+    );
     // The challenges, from the messages alone.
     let mut t = Transcript::<S>::new(&[]);
     t.observe_ext(&msg.mask_sum);
@@ -605,7 +622,7 @@ where
     let h = |x: &[EF]| summed(x, epsilon, parts, &mask_rows);
     let mut gamma: Vec<EF> = Vec::new();
     let mut target = msg.mask_sum + epsilon * inst.claim.value;
-    for (j, &[c0, c2]) in msg.rounds.iter().enumerate() {
+    for (j, (&[c0, c2], &witness)) in msg.rounds.iter().zip(&msg.fold_pows).enumerate() {
         let c1 = target - c0.double() - c2;
         let at = |x: EF| c0 + x * (c1 + x * c2);
         for x in 0..3 {
@@ -621,6 +638,7 @@ where
         }
         t.observe_ext(&c0);
         t.observe_ext(&c2);
+        assert!(t.check_pow(fold_pow, witness), "case {case}, round {j}");
         gamma.push(t.sample_ext());
         target = at(gamma[j]);
     }
@@ -683,10 +701,11 @@ fn transcript_follows_the_protocol_order() {
                 sumcheck.mask_sum.as_basis_coefficients_slice(),
             ));
             events.push(Event::Sample(k));
-            for round in &sumcheck.rounds {
+            for (round, &witness) in sumcheck.rounds.iter().zip(&sumcheck.fold_pows) {
                 for c in round {
                     events.push(Event::Observe(c.as_basis_coefficients_slice()));
                 }
+                events.push(Event::Pow(pow.fold, witness));
                 events.push(Event::Sample(k));
             }
             if i + 1 < n {
@@ -888,9 +907,10 @@ where
         t.observe_ext(&sumcheck.mask_sum);
         let _: EF = t.sample_ext();
         let mut gamma: Vec<EF> = Vec::new();
-        for round in &sumcheck.rounds {
+        for (round, &witness) in sumcheck.rounds.iter().zip(&sumcheck.fold_pows) {
             t.observe_ext(&round[0]);
             t.observe_ext(&round[1]);
+            assert!(t.check_pow(pow.fold, witness));
             gamma.push(t.sample_ext());
         }
         let [main, aux, mask, seed] = parts.each_ref().map(|p| naive_fold(p, &gamma));
@@ -954,15 +974,20 @@ fn later_messages_follow_the_generators() {
 
 type Witness<S, EF> = fn(&mut IoppProof<S, EF>) -> &mut <S as Suite>::F;
 
-/// The proof-of-work sites of a proof of two stages, in protocol order.
-fn pow_sites<S: Suite, EF: BExt<S::F>>() -> [(usize, &'static str, Witness<S, EF>); 5]
+/// The proof-of-work sites of a proof of two stages of two rounds each, in
+/// protocol order.
+fn pow_sites<S: Suite, EF: BExt<S::F>>() -> [(usize, &'static str, Witness<S, EF>); 9]
 where
     S::F: TwoAdicField,
 {
     [
+        (1, "pow_fold", |p| &mut p.switches[0].sumcheck.fold_pows[0]),
+        (1, "pow_fold", |p| &mut p.switches[0].sumcheck.fold_pows[1]),
         (1, "pow_ood", |p| &mut p.switches[0].ood_pow),
         (1, "pow_query", |p| &mut p.switches[0].query_pow),
         (1, "pow_batch", |p| &mut p.switches[0].batch_pow),
+        (2, "pow_fold", |p| &mut p.last.sumcheck.fold_pows[0]),
+        (2, "pow_fold", |p| &mut p.last.sumcheck.fold_pows[1]),
         (2, "pow_batch", |p| &mut p.last.base.batch_pow),
         (2, "pow_query", |p| &mut p.last.base.query_pow),
     ]
@@ -1067,8 +1092,12 @@ fn size_equals_the_calculators() {
         let e = elem_bytes::<S::F>() as f64;
         let digest = S::DIGEST_LEN as f64 * e;
         let first_cap = 4.0 * digest;
-        let exact =
-            model.caps - first_cap + model.pow - 2.0 * e + model.stage_messages + model.disclosure;
+        // The fold witnesses, one a round, which the model does not count.
+        let fold_pows = foldings.iter().sum::<usize>() as f64 * e;
+        let exact = model.caps - first_cap + model.pow - 2.0 * e
+            + fold_pows
+            + model.stage_messages
+            + model.disclosure;
         const PROOFS: usize = 12;
         let (mut leaves, mut siblings) = (0.0, 0.0);
         for _ in 0..PROOFS {
