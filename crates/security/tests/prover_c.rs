@@ -6,6 +6,12 @@
 //! - `terms_match_the_paper`: two configurations, every term against its
 //!   formula written out here (the lengths included, so the hand side calls
 //!   nothing of the code under test).
+//! - `interleaved_list_is_the_johnson_bound`,
+//!   `fold_term_has_no_interleaving_factor`,
+//!   `fold_grinding_credits_the_fold_term_only`: the interleaved list size
+//!   of proven-JB, the fold term after Jo26 (ePrint 2026/891), and its
+//!   grinding site.
+//! - `c_report_names_its_own_bounds`: a report of C names C's bounds.
 //! - `lengths_follow_equation_10`: the layout recurrences of §14.6 (CFW
 //!   Equation 10) over a grid, the stage-1 mask of `2k` and the auxiliary
 //!   block of the reduction's masks.
@@ -104,13 +110,6 @@ fn ceil_log2(x: usize) -> usize {
     x.next_power_of_two().ilog2() as usize
 }
 
-/// `log2 binom(n, k)` for a small `k`.
-fn log2_binom(n: f64, k: usize) -> f64 {
-    (1..=k)
-        .map(|j| ((n - k as f64 + j as f64) / j as f64).log2())
-        .sum()
-}
-
 /// One stage's lengths by hand (spec §14.6, *The stage layout*).
 #[derive(Clone, Copy, Debug)]
 struct HandStage {
@@ -184,27 +183,17 @@ fn hand_agreement(regime: Regime, rho: f64, log_domain: usize, mult: usize, bits
     }
 }
 
-/// `log2 Λ(C_i, δ_i)`: 1 in unique decoding and the conjectured regime,
-/// `m′/ρ` in proven-JB (2024/390 Thm 3.4).
-fn hand_list(regime: Regime, rho: f64, mult: usize) -> f64 {
-    match regime {
-        Regime::ProvenJb => (mult as f64 / rho).log2(),
-        _ => 0.0,
-    }
-}
-
 /// `log2 Λ(C_i^{≡K}, δ_i)`: 1 below unique decoding and in the conjectured
-/// regime; CFW Lemma 3.18 (GGR11) in proven-JB, `binom(b + r, r)·Λ^r` with
-/// `b = ⌈δ/(δ(C) − δ)⌉` and `r = ⌈log2(δ(C)/(δ(C) − δ))⌉`.
-fn hand_interleaved_list(regime: Regime, s: &HandStage, alpha: f64, mult: usize) -> f64 {
+/// regime; in proven-JB the alphabet-free Johnson bound (Guruswami, LNCS
+/// 3282, Thm 3.1), which reads only the relative distance and so holds for
+/// the interleaved code as for `C_i`: `Λ ≤ d/((1 − δ)² − (1 − d))` with
+/// `d = δ(C_i)`, for every `K`.
+fn hand_interleaved_list(regime: Regime, s: &HandStage, alpha: f64) -> f64 {
     if regime != Regime::ProvenJb {
         return 0.0;
     }
-    let (delta, dc) = (1.0 - alpha, s.code_distance());
-    let gap = dc - delta;
-    let b = (delta / gap).ceil();
-    let r = (dc / gap).log2().ceil();
-    log2_binom(b + r, r as usize) + r * hand_list(regime, s.rate(), mult)
+    let d = s.code_distance();
+    (d / (alpha * alpha - (1.0 - d))).log2()
 }
 
 /// `log2(ϵ_mca(C_i, δ_i)·|EF|)`: the domain size in unique decoding and the
@@ -246,16 +235,17 @@ fn hand_terms(
         })
         .collect();
     let list: Vec<f64> = (0..n)
-        .map(|i| hand_interleaved_list(regime, &stages[i], alpha[i], mult[i]))
+        .map(|i| hand_interleaved_list(regime, &stages[i], alpha[i]))
         .collect();
     let mca: Vec<f64> = (0..n)
         .map(|i| hand_mca(regime, &stages[i], mult[i]) - b)
         .collect();
-    let (cz, co, cb, cq) = (
+    let (cz, co, cb, cq, cf) = (
         credit(p.pow.zero),
         credit(p.pow.ood),
         credit(p.pow.batch),
         credit(p.pow.query),
+        credit(p.pow.fold),
     );
     let mut out = vec![
         (
@@ -278,14 +268,10 @@ fn hand_terms(
     for i in 0..n {
         let s = &stages[i];
         out.push((STAGE_MASK_LABEL, Some(i + 1), -(list[i] - b)));
-        let fold = (1..=p.foldings[i])
-            .map(|j| {
-                neg_log2_sum(&[
-                    ((p.foldings[i] - j) as f64) + mca[i],
-                    list[i] + ((D_S - 1) as f64).log2() - b,
-                ])
-            })
-            .fold(f64::INFINITY, f64::min);
+        // Every round `j` of the stage: `ϵ_mca(C_i^{≡2^{k_i−j}}, δ_i) =
+        // ϵ_mca(C_i, δ_i)` by Jo26 (ePrint 2026/891, Cor 4.5), with no
+        // factor of `2^{k_i−j}`, then `Λ·(d_s − 1)/|EF|`; credited `pow_fold`.
+        let fold = neg_log2_sum(&[mca[i], list[i] + ((D_S - 1) as f64).log2() - b]) + cf;
         out.push((STAGE_FOLD_LABEL, Some(i + 1), fold));
         out.push((
             STAGE_QUERY_LABEL,
@@ -296,11 +282,15 @@ fn hand_terms(
             // `max{ε_zero, ε^{1,r}_mat}` of CFW Lemma 9.4: the generator
             // row of degree `deg_i − 1`, or a uniform nonzero pad.
             let e_ood = (((s.degree - 1) as f64).log2() - b).max(-(b.exp2() - 1.0).log2());
-            out.push((
-                STAGE_OOD_LABEL,
-                Some(i + 1),
-                -(2.0 * list[i + 1] - 1.0 + e_ood) + co,
-            ));
+            // CFW Lemma 9.1: `C(Λ, 2)` pairs of the list's integer count,
+            // none when it holds one codeword.
+            let count = list[i + 1].exp2().floor();
+            let ood = if count < 2.0 {
+                f64::INFINITY
+            } else {
+                -((count * (count - 1.0) / 2.0).log2() + e_ood) + co
+            };
+            out.push((STAGE_OOD_LABEL, Some(i + 1), ood));
             out.push((
                 STAGE_BATCH_LABEL,
                 Some(i + 1),
@@ -378,6 +368,7 @@ fn terms_match_the_paper() {
         ood: 7,
         batch: 11,
         query: 16,
+        fold: 9,
     };
     let p = params(2, &[3, 2], &[30, 30], pow, 2, salt_of::<B>());
     let reports = prover_c::evaluate(&shape, &p, ext, &hash).expect("evaluate");
@@ -393,6 +384,14 @@ fn terms_match_the_paper() {
         ext.modulus_bits(),
         &|g| pq_security::pow::credit_bits(ext.field, g),
     );
+    assert_eq!(
+        r.terms
+            .iter()
+            .filter(|t| t.label != COLLISION_LABEL)
+            .count(),
+        want.len(),
+        "JB: term count"
+    );
     for (label, round, bits) in want {
         close(
             term(r, label, round),
@@ -400,6 +399,162 @@ fn terms_match_the_paper() {
             &format!("JB {label} {round:?}"),
         );
     }
+}
+
+/// The interleaved list of proven-JB is the alphabet-free Johnson bound
+/// (Guruswami, LNCS 3282, Thm 3.1) on GL³ at blowup 16 and `m′ = 3`: read
+/// from each stage's mask-sum term (`Λ_i/|EF|`, no grinding site), it is
+/// `δ(C_i)/((1 − δ_i)² − (1 − δ(C_i)))`, and below the base code's Johnson
+/// list `m′/ρ_i` (ePrint 2024/390 Thm 3.4).
+#[test]
+fn interleaved_list_is_the_johnson_bound() {
+    type S = GlP2;
+    let ext = Extension::GL3;
+    let hash = HashConfig::of_suite::<S>();
+    let shape = shape_of(transfer_circuit::<S>());
+    let p = params(4, &[3, 2], &[30, 30], CPow::default(), 2, salt_of::<S>());
+    let mult = 3;
+    let r =
+        prover_c::evaluate_at(&shape, &p, ext, &hash, Regime::ProvenJb, mult).expect("evaluate");
+    let bits = ext.modulus_bits();
+    let stages = hand_stages(shape.log_witness, ext.degree, &p);
+    for (i, s) in stages.iter().enumerate() {
+        let list = bits as f64 - term(&r, STAGE_MASK_LABEL, Some(i + 1));
+        let rho = s.rate();
+        let alpha = hand_agreement(Regime::ProvenJb, rho, s.log_domain, mult, bits);
+        let d = s.code_distance();
+        let johnson = d / (alpha * alpha - (1.0 - d));
+        close(list, johnson.log2(), &format!("stage {}: log2 Λ", i + 1));
+        assert!(
+            johnson > 1.0 && johnson < mult as f64 / rho,
+            "stage {}: Λ = {johnson}, m′/ρ = {}",
+            i + 1,
+            mult as f64 / rho
+        );
+    }
+}
+
+/// The fold term of a stage is `mca_i + Λ_i·(d_s − 1)/|EF|` in every round
+/// `j`, whatever `k_i`: Jo26 (ePrint 2026/891, Thm 4.4, Cor 4.5) makes the
+/// MCA error of `C_i^{≡2^{k_i−j}}` that of `C_i`, where CFW Lemma 3.20
+/// charged `2^{k_i−j}` times it. In proven-UDR (`Λ_i = 1`, `mca_i =
+/// m_i/|EF|`) it is `log2(|EF|/(m_i + 2))` bits; in proven-JB at `m′ = 4`,
+/// BCGM26's count with `Λ_i` read from the stage's mask-sum term; for `k_1`
+/// from 1 to 6.
+#[test]
+fn fold_term_has_no_interleaving_factor() {
+    type S = KbP2;
+    let ext = Extension::KB8;
+    let hash = HashConfig::of_suite::<S>();
+    let shape = shape_of(pol_circuit::<S>());
+    let b = ext.modulus_bits() as f64;
+    let mult = 4;
+    for k1 in 1..=6 {
+        let p = params(2, &[k1, 2], &[30, 30], CPow::default(), 1, salt_of::<S>());
+        let udr =
+            prover_c::evaluate_at(&shape, &p, ext, &hash, Regime::ProvenUdr, 0).expect("evaluate");
+        let jb = prover_c::evaluate_at(&shape, &p, ext, &hash, Regime::ProvenJb, mult)
+            .expect("evaluate");
+        for (i, s) in hand_stages(shape.log_witness, ext.degree, &p)
+            .iter()
+            .enumerate()
+        {
+            let round = Some(i + 1);
+            let m = (s.log_domain as f64).exp2();
+            close(
+                term(&udr, STAGE_FOLD_LABEL, round),
+                b - (m + (D_S - 1) as f64).log2(),
+                &format!("k_1 = {k1}, UDR fold {round:?}"),
+            );
+            let list = b - term(&jb, STAGE_MASK_LABEL, round);
+            let mca = hand_mca(Regime::ProvenJb, s, mult) - b;
+            close(
+                term(&jb, STAGE_FOLD_LABEL, round),
+                neg_log2_sum(&[mca, list + ((D_S - 1) as f64).log2() - b]),
+                &format!("k_1 = {k1}, JB fold {round:?}"),
+            );
+        }
+    }
+}
+
+/// `pow_fold` precedes every fold challenge `γ_{i,j}` and nothing else
+/// (spec §14.6, *Protocol order*): a `g`-bit grind raises each stage's fold
+/// term by `log2 p − log2(⌊(p − 1)/2^g⌋ + 1)` bits and leaves every other
+/// term as it was, the stage-mask term (whose `ε_i` it does not precede)
+/// included.
+#[test]
+fn fold_grinding_credits_the_fold_term_only() {
+    type S = KbP2;
+    let ext = Extension::KB6;
+    let hash = HashConfig::of_suite::<S>();
+    let shape = shape_of(pol_circuit::<S>());
+    let pow = CPow {
+        zero: 1,
+        ood: 2,
+        batch: 3,
+        query: 4,
+        fold: 0,
+    };
+    let plain = params(3, &[3, 2, 2], &[40, 40, 40], pow, 1, salt_of::<S>());
+    let g = 13;
+    let ground = CParams {
+        pow: CPow { fold: g, ..pow },
+        ..plain.clone()
+    };
+    let order = <<S as Suite>::F as PrimeField64>::ORDER_U64;
+    let credit = (order as f64).log2() - ((((order - 1) >> g) + 1) as f64).log2();
+    for regime in Regime::ALL {
+        let at = |p: &CParams| {
+            prover_c::evaluate_at(&shape, p, ext, &hash, regime, 3).expect("evaluate")
+        };
+        let (before, after) = (at(&plain), at(&ground));
+        assert_eq!(before.terms.len(), after.terms.len());
+        let mut folds = 0;
+        for (x, y) in before.terms.iter().zip(&after.terms) {
+            assert_eq!((x.label, x.round), (y.label, y.round));
+            if x.label == STAGE_FOLD_LABEL {
+                assert!(x.bits > 0.0 && x.bits.is_finite());
+                close(
+                    y.bits - x.bits,
+                    credit,
+                    &format!("{regime:?} fold {:?}", x.round),
+                );
+                assert_eq!((x.grinding, y.grinding), (0, g));
+                folds += 1;
+            } else {
+                assert_eq!(x, y, "{regime:?}: {} {:?} moved", x.label, x.round);
+            }
+        }
+        assert_eq!(folds, 3, "{regime:?}: a fold term per stage");
+    }
+}
+
+/// A report of C names C's own bounds, not the STARK-level ones of provers A
+/// and B: proven-JB names BCGM26 (Thm 9.2) and the Johnson bound, never
+/// DKT26, BCIKS20 or a DEEP step, which C does not have; and no report of C
+/// carries a `JbBound`.
+#[test]
+fn c_report_names_its_own_bounds() {
+    fn check<S: Suite + AirSuite>(ext: Extension) {
+        let hash = HashConfig::of_suite::<S>();
+        let shape = shape_of(pol_circuit::<S>());
+        let p = params(3, &[2, 2], &[40, 40], CPow::default(), 1, salt_of::<S>());
+        let reports = prover_c::evaluate(&shape, &p, ext, &hash).expect("evaluate");
+        for r in &reports {
+            assert_eq!(r.jb_bound, None, "{:?}", r.regime);
+            assert_ne!(r.label, r.regime.label_for(ext.field), "{:?}", r.regime);
+            assert!(r.label.contains("prover C"), "{}", r.label);
+            for other in ["DKT26", "DEEP", "2024/1553"] {
+                assert!(!r.label.contains(other), "{}", r.label);
+            }
+        }
+        let jb = of(&reports, Regime::ProvenJb);
+        assert!(jb.label.contains("BCGM26") && jb.label.contains("Thm 9.2"));
+        assert!(jb.label.contains("Johnson") && jb.label.contains("Jo26"));
+        assert!(!jb.label.contains("BCIKS20"), "{}", jb.label);
+    }
+    check::<GlP2>(Extension::GL3);
+    check::<KbP2>(Extension::KB5);
 }
 
 // ---------------------------------------------------------------------------
@@ -713,13 +868,14 @@ fn tuner_is_minimal() {
     );
     // Every site is ground to its least: one bit fewer and some term is
     // short.
-    for site in 0..4 {
+    for site in 0..5 {
         let mut p = tuned.clone();
         let bits = match site {
             0 => &mut p.pow.zero,
             1 => &mut p.pow.ood,
             2 => &mut p.pow.batch,
-            _ => &mut p.pow.query,
+            3 => &mut p.pow.query,
+            _ => &mut p.pow.fold,
         };
         if *bits == 0 {
             continue;
@@ -759,8 +915,9 @@ fn size_model_follows_the_encoding() {
         .iter()
         .map(|s| (p.cap_height.min(s.log_domain) as f64).exp2() * digest)
         .sum();
-    // 3n + 1 proof-of-work witnesses, one base element each.
-    let pow = (3 * n + 1) as f64 * e;
+    // 3n + 1 + Σ k_i proof-of-work witnesses (one before every fold
+    // challenge), one base element each.
+    let pow = (3 * n + 1 + foldings.iter().sum::<usize>()) as f64 * e;
     // The reduction: µ̃, the five coefficients of every ĥ_j, v_A, v_B, v_C.
     let reduction = (1 + 5 * nvar + 3) as f64 * ee;
     // Per stage: µ̃_i and 2k_i coefficients; y_i (i < n); µ_⋆ and the

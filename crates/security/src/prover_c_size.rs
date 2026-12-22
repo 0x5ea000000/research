@@ -5,8 +5,9 @@
 //! multi-opening's leaf and sibling counts, as minimal LEB128.
 //!
 //! - **Exact for the shape:** the `n` caps (`2^{c'_i}` digests each,
-//!   `c'_i = min(c, log2 m_i)`), the `3n + 1` proof-of-work witnesses (one
-//!   base element each, present even at 0 bits), the reduction's `µ̃`, the
+//!   `c'_i = min(c, log2 m_i)`), the `3n + 1 + k_1 + … + k_n` proof-of-work
+//!   witnesses (one base element each, present even at 0 bits, one of them
+//!   before every fold challenge), the reduction's `µ̃`, the
 //!   `d_r1cs − 1 = 5` coefficients of each of the `nvar = log_witness + 1`
 //!   round polynomials and `v_A`, `v_B`, `v_C`; per stage `µ̃_i` and the two
 //!   coefficients of each of its `k_i` rounds, then either (`i < n`) the
@@ -35,7 +36,8 @@ use crate::size::{distinct, varint};
 pub struct CProofSize {
     /// The stages' Merkle caps.
     pub caps: f64,
-    /// The `3n + 1` proof-of-work witnesses.
+    /// The `3n + 1 + k_1 + … + k_n` proof-of-work witnesses
+    /// ([`CDims::pow_witnesses`]).
     pub pow: f64,
     /// The reduction's messages: `µ̃`, the round polynomials, `v_A`, `v_B`,
     /// `v_C`.

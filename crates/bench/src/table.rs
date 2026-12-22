@@ -197,7 +197,7 @@ pub static WHIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::Laz
 /// Prover C's columns (`crate::rows_c::record`): the axes it has, its
 /// constraint system (witness variables, `log_witness`, constraints, public
 /// values), its configuration (stages, foldings `k_1/…/k_n`, queries
-/// `t_1/…/t_n`, `log2 m_i`, the grinding of its four sites, the cap), its
+/// `t_1/…/t_n`, `log2 m_i`, the grinding of its five sites, the cap), its
 /// calculator's levels, with `passes_128` (the 128-bit refusal) and
 /// BCHKS25's proven-JB level next to BCGM26's, the zero-knowledge terms and
 /// the size model; then the measurement as the other provers', and the
@@ -240,6 +240,7 @@ pub const C_COLUMNS: &[&str] = &[
     "g_ood",
     "g_batch",
     "g_query",
+    "g_fold",
     "cap",
     "udr_bits",
     "udr_binding",

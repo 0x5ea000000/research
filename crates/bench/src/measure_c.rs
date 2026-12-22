@@ -234,7 +234,7 @@ pub fn prover_params(params: &CParams, dims: &CDims) -> pq_prover_c::CParams {
             ood: params.pow.ood,
             batch: params.pow.batch,
             query: params.pow.query,
-            fold: 0,
+            fold: params.pow.fold,
         },
         cap_height: params.cap_height,
         salt_elems: params.salt,

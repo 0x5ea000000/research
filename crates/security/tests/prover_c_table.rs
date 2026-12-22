@@ -11,6 +11,9 @@
 //! It runs no prover and measures nothing: every figure is the calculator's.
 //! A mixed suite takes its statement suite's shape (the circuit is compiled
 //! with the statement permutation) and its proof hash's digest and salts.
+//!
+//! `proven_jb_reaches_further` checks the proven-JB rows the fold grinding
+//! site and Jo26's interleaving invariance make feasible.
 
 use core::ops::RangeInclusive;
 
@@ -242,7 +245,7 @@ fn c_cells(shape: &CShape, hash: &HashConfig, ext: Extension, regime: Regime) ->
                     CCell {
                         log_blowup,
                         params: format!(
-                            "n={} k={:?} t={:?} g={}/{}/{}/{} c{}{}",
+                            "n={} k={:?} t={:?} g={}/{}/{}/{}/{} c{}{}",
                             params.stages(),
                             params.foldings,
                             params.queries,
@@ -250,6 +253,7 @@ fn c_cells(shape: &CShape, hash: &HashConfig, ext: Extension, regime: Regime) ->
                             params.pow.ood,
                             params.pow.batch,
                             params.pow.query,
+                            params.pow.fold,
                             params.cap_height,
                             r.m.map_or(String::new(), |m| format!(" m={m}")),
                         ),
@@ -386,4 +390,54 @@ fn c_against_b_table() {
         }
     }
     println!("TABLE-END");
+}
+
+/// ZKTransfer in proven-JB reaches 128.00 composed bits where the stage
+/// fold term cut it before C had a fold grinding site and before Jo26's
+/// interleaving invariance replaced CFW Lemma 3.20's union bound: on KB⁶ at
+/// blowups 32, 64 and 128 and on GL³ at blowups 64 and 128 (KB⁶ stopped at
+/// 16, GL³ at 32). Every tuned row is confirmed by
+/// `evaluate`, zero knowledge included, and its fold grinding is the least
+/// at the multiplicity it was solved at: one bit fewer and it fails there.
+#[test]
+fn proven_jb_reaches_further() {
+    fn check<S: AirSuite>(ext: Extension, log_blowups: &[usize]) {
+        let hash = HashConfig::of_suite::<S>();
+        let shape = CShape::from_r1cs(&transfer_circuit::<S>().r1cs());
+        let regime = Regime::ProvenJb;
+        for &log_blowup in log_blowups {
+            let what = format!("{ext:?} blowup {}", 1usize << log_blowup);
+            let params = prover_c::tune(&shape, &hash, ext, regime, log_blowup)
+                .unwrap_or_else(|| panic!("{what}: no proven-JB row"));
+            let r = prover_c::evaluate(&shape, &params, ext, &hash)
+                .expect("evaluate")
+                .into_iter()
+                .find(|r| r.regime == regime)
+                .expect("a report");
+            assert!(
+                r.passes_128 && r.composed_bits >= 128.0 && r.zk.passes_128,
+                "{what}: {:.2} bits",
+                r.composed_bits
+            );
+            // At the multiplicity the row was solved at, one fold bit fewer
+            // is short.
+            if params.pow.fold > 0 {
+                let mut fewer = params.clone();
+                fewer.pow.fold -= 1;
+                let at = |p: &prover_c::CParams, m| {
+                    prover_c::evaluate_at(&shape, p, ext, &hash, regime, m)
+                        .expect("evaluate")
+                        .passes_128
+                };
+                assert!(
+                    prover_c::JB_MULTIPLICITIES
+                        .into_iter()
+                        .any(|m| at(&params, m) && !at(&fewer, m)),
+                    "{what}: one fold bit fewer still passes"
+                );
+            }
+        }
+    }
+    check::<GlP2>(Extension::GL3, &[6, 7]);
+    check::<KbP2>(Extension::KB6, &[5, 6, 7]);
 }

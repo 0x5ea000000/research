@@ -1038,14 +1038,7 @@ where
             2 + o.rows.len() * leaf + o.siblings.len() * S::DIGEST_LEN * e
         })
         .sum();
-    // The fold witnesses, one a round, which the model does not count.
-    let fold_pows = (p.foldings.iter().sum::<usize>() * e) as f64;
-    let exact = model.caps
-        + model.pow
-        + fold_pows
-        + model.reduction
-        + model.stage_messages
-        + model.disclosure;
+    let exact = model.caps + model.pow + model.reduction + model.stage_messages + model.disclosure;
     assert_eq!(bytes.len() as f64, exact + variable as f64, "{}", S::NAME);
 }
 

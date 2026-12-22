@@ -1092,12 +1092,8 @@ fn size_equals_the_calculators() {
         let e = elem_bytes::<S::F>() as f64;
         let digest = S::DIGEST_LEN as f64 * e;
         let first_cap = 4.0 * digest;
-        // The fold witnesses, one a round, which the model does not count.
-        let fold_pows = foldings.iter().sum::<usize>() as f64 * e;
-        let exact = model.caps - first_cap + model.pow - 2.0 * e
-            + fold_pows
-            + model.stage_messages
-            + model.disclosure;
+        let exact =
+            model.caps - first_cap + model.pow - 2.0 * e + model.stage_messages + model.disclosure;
         const PROOFS: usize = 12;
         let (mut leaves, mut siblings) = (0.0, 0.0);
         for _ in 0..PROOFS {

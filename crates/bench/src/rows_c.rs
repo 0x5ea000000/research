@@ -171,7 +171,7 @@ impl CRow {
 
 /// The compact form of a configuration (the measurement-sharing key):
 /// blowup, stages, foldings `k_1-…-k_n`, queries `t_1-…-t_n`, the grinding
-/// of the zerocheck, out-of-domain, batch and query sites, and the cap.
+/// of the zerocheck, out-of-domain, batch, query and fold sites, and the cap.
 pub fn params_string(p: &CParams) -> String {
     let join = |v: &[usize]| {
         v.iter()
@@ -184,9 +184,10 @@ pub fn params_string(p: &CParams) -> String {
         ood,
         batch,
         query,
+        fold,
     } = p.pow;
     format!(
-        "lb{} n{} k{} t{} g{zero}/{ood}/{batch}/{query} c{}",
+        "lb{} n{} k{} t{} g{zero}/{ood}/{batch}/{query}/{fold} c{}",
         p.log_blowup,
         p.stages(),
         join(&p.foldings),
@@ -283,6 +284,7 @@ pub fn record(row: &CRow, one: Option<&Measured>, pool: Option<&Measured>) -> Re
         r.set("g_ood", p.pow.ood.to_string());
         r.set("g_batch", p.pow.batch.to_string());
         r.set("g_query", p.pow.query.to_string());
+        r.set("g_fold", p.pow.fold.to_string());
         r.set("cap", p.cap_height.to_string());
     }
     if row.reports.len() == 3 {

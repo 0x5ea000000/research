@@ -5055,3 +5055,29 @@ refusals above: the level depends on the soundness regime, which is no part of t
 configuration (§14.2), so the calculator reports it, and neither the prover nor the
 verifier checks it. The verifier therefore uses a configuration fixed in advance, never one
 taken from a proof or chosen by the prover.
+
+*The calculator's bounds.* The calculator takes one term per coordinate of the
+round-by-round errors of Theorems 12.2, 9.12 and 8.1, each credited the grinding of the
+site that precedes its challenge in *Protocol order*: the fold entries of stage `i`
+(second coordinate, before each `γ_{i,j}`) are credited `pow_fold`, and the mask entry
+(first coordinate, before `ε_i`) no site. Write `C_i` for stage `i`'s code over `EF`
+(`RS_1^EF` at stage 1, *The first oracle*) and `δ(C_i) = 1 − (deg_i − 1)/m_i`. Two bounds
+are not CFW's:
+
+- *Interleaved agreement.* The fold entry of round `j` charges the mutual correlated
+  agreement error of `C_i^{≡2^{k_i−j}}`. Jo26 (S. Jo, *Interleaving Stability for Mutual
+  Correlated Agreement and Curve Decodability*, ePrint 2026/891, Theorem 4.4 and
+  Corollary 4.5) proves that for an `F_q`-additive code and a generator of at most `q`
+  seeds the error of every interleaving equals that of the code; its Definition 2.6 is
+  CFW's Definition 3.19. Here `q = |EF|`: `γ_{i,j}` is drawn from all of `EF`
+  (*Notation*), `C_i` is `EF`-linear, and the fold's `(1 − γ, γ)` has the error of `(1,
+  γ)` (CFW, after Definition 3.19). Every round is charged `ϵ_mca(C_i, δ_i)`, not CFW
+  Lemma 3.20's `2^{k_i−j}·ϵ_mca(C_i, δ_i)`.
+- *Interleaved list size.* Every list size the errors carry is that of an interleaved
+  code, `Λ(C_i^{≡K}, δ_i)`. In the proven Johnson regime the calculator bounds it by the
+  alphabet-free Johnson bound (V. Guruswami, *List Decoding of Error-Correcting Codes*,
+  LNCS 3282, 2004, Theorem 3.1), `δ(C_i)/((1 − δ_i)² − (1 − δ(C_i)))`, which reads only
+  the relative distance, the same for every `K`, and holds only where `(1 − δ_i)² > 1 −
+  δ(C_i)`; a configuration outside that range has no proven Johnson level. CFW Lemma 3.18
+  is not used. Below unique decoding a list holds one codeword, and the out-of-domain
+  entry, Lemma 9.1's union bound over the `C(⌊Λ⌋, 2)` pairs of a list, is zero.

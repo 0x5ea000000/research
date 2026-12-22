@@ -64,7 +64,7 @@ pub fn refuse_below_128(records: &[Record]) -> Result<(), String> {
 }
 
 /// C's configuration in words: blowup, stages, foldings, queries, the
-/// grinding of the four sites, the cap.
+/// grinding of the five sites, the cap.
 pub fn c_configuration(r: &Record) -> String {
     let folds: Vec<String> = r
         .get("foldings")
@@ -75,7 +75,7 @@ pub fn c_configuration(r: &Record) -> String {
         })
         .collect();
     format!(
-        "ρ = 1/{}, {} stages, folds {}, queries {}, grinding {}/{}/{}/{}, cap {}",
+        "ρ = 1/{}, {} stages, folds {}, queries {}, grinding {}/{}/{}/{}/{}, cap {}",
         pow2(r, "log_blowup"),
         r.get("stages"),
         folds.join("/"),
@@ -84,6 +84,7 @@ pub fn c_configuration(r: &Record) -> String {
         r.get("g_ood"),
         r.get("g_batch"),
         r.get("g_query"),
+        r.get("g_fold"),
         r.get("cap"),
     )
 }

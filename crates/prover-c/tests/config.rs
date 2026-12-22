@@ -165,7 +165,7 @@ fn lengths_and_refusals_equal_the_calculators() {
 #[test]
 fn single_refusals_equal_the_calculators() {
     type Change = (&'static str, fn(&mut CParams));
-    let changes: [Change; 9] = [
+    let changes: [Change; 10] = [
         ("value", |p| p.cap_height = KoalaBear::ORDER_U64 as usize),
         ("stages", |p| p.queries.truncate(1)),
         ("folding", |p| p.foldings[1] = 0),
@@ -173,6 +173,7 @@ fn single_refusals_equal_the_calculators() {
         ("queries", |p| p.queries[1] = 0),
         ("salt", |p| p.salt_elems = 4),
         ("grinding", |p| p.pow.batch = 25),
+        ("grinding", |p| p.pow.fold = 25),
         // Two at once: the first of §14.6's list is reported.
         ("folding", |p| {
             p.foldings[0] = 0;
@@ -205,6 +206,7 @@ fn single_refusals_equal_the_calculators() {
                     ood: p.pow.ood,
                     batch: p.pow.batch,
                     query: p.pow.query,
+                    fold: p.pow.fold,
                 },
                 cap_height: p.cap_height,
                 salt: p.salt_elems,
