@@ -1,27 +1,29 @@
 //! The benchmark matrix of prover A in zero knowledge, with `--prover a2`
-//! that of prover A2, and with `--prover b-fri` (`--prover b-stir`,
-//! `--prover b-whir`) that of prover B with FRI (with STIR, with WHIR):
+//! that of prover A2, with `--prover b-fri` (`--prover b-stir`,
+//! `--prover b-whir`) that of prover B with FRI (with STIR, with WHIR), and
+//! with `--prover c` that of prover C:
 //! sizes every row with `pq-security`, proves and measures the feasible ones
 //! with both bulk generators, and appends each to `<out>/<csv>.csv` as it is
 //! done (a run resumes: rows already in the CSV are skipped). The CSV is
 //! `2026-12-10-prover-a-fast` (A2: `pq_bench::rows_a2::A2_CSV_STEM`; B-FRI:
 //! `pq_bench::rows_b::CSV_STEM`; B-STIR: `pq_bench::rows_stir::STIR_CSV_STEM`;
-//! B-WHIR: `pq_bench::rows_whir::WHIR_CSV_STEM`) unless `--csv` names
-//! another; the dated earlier CSVs are never written.
+//! B-WHIR: `pq_bench::rows_whir::WHIR_CSV_STEM`; C:
+//! `pq_bench::rows_c::C_CSV_STEM`) unless `--csv` names another; the dated
+//! earlier CSVs are never written.
 //!
 //! ```text
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|a2|b-fri|b-stir|b-whir] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
-//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended,whir-shape,whir-extended] \
+//!     [--prover a|a2|b-fri|b-stir|b-whir|c] [--query-pow 16] [--max-grinding 16] [--reps 3] [--out docs/benchmarks] [--csv <stem>] \
+//!     [--sections main,poq,baseline,grinding,fri-shape,model-check,fri-extended,air-opt,stir-shape,stir-extended,whir-shape,whir-extended,c-extended] \
 //!     [--suites gl-p2,gl-rpo,kb-p2,kb-rpo,gl-rpo-p2,kb-rpo-p2,kb6|all] \
 //!     [--keys <row key>,… [--phase <name>]] [--pool-cpus 0-15|all] [--one-cpus 0-15|all] [--pool-only] \
 //!     [--child-timeout 1800] [--dry-run]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
-//!     [--prover a|a2|b-fri|b-stir|b-whir] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3] \
+//!     [--prover a|a2|b-fri|b-stir|b-whir|c] --wallet [--pool-cpus 0,2,4,6] [--skip-over-budget] [--csv <stem>] [--reps 3] \
 //!     [--suites <suite>,…]
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release -p pq-bench --bin matrix -- \
 //!     --repin <csv> [--dry-run]
-//! cargo run --release -p pq-bench --bin matrix -- [--prover a|a2|b-fri|b-stir|b-whir] --markdown [--csv <stem>] \
+//! cargo run --release -p pq-bench --bin matrix -- [--prover a|a2|b-fri|b-stir|b-whir|c] --markdown [--csv <stem>] \
 //!     [--before <csv>] [--fri-recheck <csv>] [--stir-recheck <csv>] [--out docs/benchmarks] \
 //!     [--peers a=<stem>,a2=<stem>,b-fri=<stem>,b-stir=<stem>,b-whir=<stem>] [--siblings <stem>]
 //! ```
@@ -166,6 +168,25 @@
 //!   the CSVs `--peers` names, over the sections, suites and extensions both
 //!   CSVs hold. A CSV that is missing or not named is said to be missing
 //!   there, and no ratio is printed.
+//! - `--prover c` runs prover C's sections (`pq_bench::spec::Section::C`,
+//!   built by `pq_bench::rows_c`: the main matrix, every statement at
+//!   blowups 2 to 32, and `c-extended`, ZKTransfer and PoL at 64 and 128, on
+//!   every suite of the run) into its own CSV, each phase tagged
+//!   `c <section>`; its children prove with `pq_bench::measure_c`, which splits
+//!   the verification time into the reading of the constraint system and
+//!   the rest; with `--keys` or `--wallet` its pass CSV is
+//!   `target/pq-bench/c-<phase>.csv`. Its tuner grinds the queries at 16
+//!   bits and every other site at most 16: other `--query-pow` or
+//!   `--max-grinding` values exit with status 2. C's calculator is not
+//!   reviewed yet: its rows are provisional. No row of C below 128.00
+//!   composed bits is proven, written as feasible or printed
+//!   (`pq_bench::rows_c::check_level`): neither C's prover nor its verifier
+//!   checks the level. `--markdown` prints its tables
+//!   (`pq_bench::report_c`) next to the other candidates' committed CSVs,
+//!   or, for a CSV of the mixed suites or of KB⁶, the CSVs `--peers` names
+//!   (any of the five, restricted to its suites and extensions; one not
+//!   named is said to be missing and its columns read “—”); `--siblings`
+//!   is refused.
 //! - `--markdown` refuses (status 2) `--before`, `--fri-recheck` and
 //!   `--stir-recheck` with a prover whose tables do not use them: the first is
 //!   prover A's, on a CSV of the four suites other than
@@ -198,8 +219,8 @@
 //!   (`SuiteExt::SEXTIC`), alone or joined with suite names; no other name,
 //!   `all` included, selects them. The extended sweep and its frontier run on
 //!   each of the three (`rows_b::extended_suites`). They follow the mixed
-//!   suites' rule of a `--csv` of their own, selected or named by `--keys`. KB⁶ is prover B's
-//!   alone: with `--prover a` or `a2`, a selection, a key or a CSV
+//!   suites' rule of a `--csv` of their own, selected or named by `--keys`. KB⁶ is provers B's
+//!   and C's alone: with `--prover a` or `a2`, a selection, a key or a CSV
 //!   (`--markdown`) of it exits with status 2.
 //! - `--markdown` on a CSV that holds rows of a mixed suite
 //!   (`pq_bench::report_mixed`) prints the prover's tables with every
@@ -262,6 +283,7 @@ use pq_bench::report_a2::{self, Peer};
 use pq_bench::rows::{self, MAX_GRINDING, QUERY_POW, TOP};
 use pq_bench::rows_a2::{self, A2Row, A2Shapes};
 use pq_bench::rows_b::{self, BInstances, BRow};
+use pq_bench::rows_c::{self, CCircuits, CRow};
 use pq_bench::spec::{Prover, SuiteExt};
 use pq_bench::table::{self, Csv, GeneratorRun, Record};
 use pq_bench::{Instances, MatrixRow, Measured, Row, Section, Spec, measure};
@@ -277,7 +299,7 @@ const FAST_STEM: &str = fast_report::CSV_STEM;
 
 struct Args {
     /// `--prover`: A (default), A2 (`a2`), B with FRI (`b-fri`), B with STIR
-    /// (`b-stir`) or B with WHIR (`b-whir`).
+    /// (`b-stir`), B with WHIR (`b-whir`) or C (`c`).
     prover: Prover,
     out: PathBuf,
     csv: String,
@@ -482,6 +504,22 @@ fn args() -> Args {
                 a.sections = Section::WHIR.into_iter().collect();
             }
         }
+        Prover::C => {
+            if !a.csv_set {
+                a.csv = rows_c::C_CSV_STEM.to_string();
+            }
+            if !a.sections_set {
+                a.sections = Section::C.into_iter().collect();
+            }
+            // C's tuner has its own budgets, which no flag changes.
+            use pq_security::prover_c::{TUNE_MAX_GRINDING, TUNE_QUERY_POW};
+            if (a.query_pow, a.max_grinding) != (TUNE_QUERY_POW, TUNE_MAX_GRINDING) {
+                eprintln!(
+                    "error: --query-pow, --max-grinding: prover C's tuner grinds the queries at {TUNE_QUERY_POW} bits and every other site at most {TUNE_MAX_GRINDING}"
+                );
+                std::process::exit(2);
+            }
+        }
         Prover::A => {}
     }
     // A section the prover's run does not build is an error, not ignored.
@@ -489,7 +527,7 @@ fn args() -> Args {
         eprintln!("error: {e}");
         std::process::exit(2);
     }
-    // KB⁶ is prover B's alone, whichever of the run and the key names A or A2.
+    // KB⁶ is provers B's and C's alone, whichever of the run and the key names A or A2.
     let of_keys = a.keys.iter().filter_map(|k| Spec::from_key(k));
     let refused = a
         .suites
@@ -594,16 +632,18 @@ fn suite_outside(s: SuiteExt) -> String {
     }
 }
 
-/// The committed CSVs of the four suites (in `docs/benchmarks`): a run on
-/// another suite never writes to them. `tests/suites.rs` checks the list
-/// against the CSVs git tracks there (the cost tables and the profiles hold
-/// no row of the matrix: [`refuse_other_rows`] refuses them).
-const COMMITTED_STEMS: [&str; 10] = [
+/// The CSVs of the four suites (in `docs/benchmarks`), the committed ones
+/// and prover C's, which its run writes there: a run on another suite never
+/// writes to them. `tests/suites.rs` checks the list against the CSVs git
+/// tracks there (the cost tables and the profiles hold no row of the
+/// matrix: [`refuse_other_rows`] refuses them).
+const COMMITTED_STEMS: [&str; 11] = [
     FAST_STEM,
     rows_a2::A2_CSV_STEM,
     rows_b::CSV_STEM,
     rows_stir::STIR_CSV_STEM,
     rows_whir::WHIR_CSV_STEM,
+    rows_c::C_CSV_STEM,
     MATRIX_STEM,
     AIR_OPT_STEM,
     "2026-12-13-prover-b-fri-recheck",
@@ -755,6 +795,17 @@ fn main() {
             &|spec| rows_a2::evaluate(spec, shapes.get(spec.suite_ext, spec.statement)),
             || row_sets_a2(&a, &shapes),
             Some(rows_a2::calibration_keys),
+        );
+        return;
+    }
+    if a.prover == Prover::C {
+        let circuits = CCircuits::new();
+        run_candidate(
+            &a,
+            &mut run,
+            &|spec| rows_c::evaluate(spec, circuits.get(spec.suite_ext, spec.statement)),
+            || row_sets_c(&a, &circuits),
+            None,
         );
         return;
     }
@@ -1084,6 +1135,25 @@ fn row_sets_b(a: &Args, instances: &BInstances) -> Vec<(String, Set<BRow>)> {
         // section; a shape already among a cell's top ones is resumed).
         let frontier: Vec<BRow> = extended.iter().flat_map(|c| c.frontier.clone()).collect();
         sets.push((phase_label(prover, "frontier"), Set::All(frontier)));
+    }
+    sets
+}
+
+/// Prover C's phases, in order, for the sections of `a` (`rows_c`), each
+/// tagged `c <section>`.
+fn row_sets_c(a: &Args, circuits: &CCircuits) -> Vec<(String, Set<CRow>)> {
+    let suites = a.suites();
+    let mut sets = Vec::new();
+    for &section in Section::of(Prover::C)
+        .iter()
+        .filter(|s| a.sections.contains(s))
+    {
+        let rows = match section {
+            Section::Main => rows_c::main_rows(circuits, suites),
+            Section::CExtended => rows_c::extended_rows(circuits, suites),
+            _ => unreachable!("not a section of prover C"),
+        };
+        sets.push((phase_label(Prover::C, section.name()), Set::All(rows)));
     }
     sets
 }
@@ -1520,6 +1590,10 @@ fn markdown(a: &Args) {
         eprintln!("error: --siblings: {} holds no row over KB⁶", a.csv);
         std::process::exit(2);
     }
+    if a.prover == Prover::C {
+        markdown_c(a, &records);
+        return;
+    }
     if pq_bench::report_mixed::is_mixed(&records) {
         markdown_mixed(a, &records);
         return;
@@ -1664,7 +1738,7 @@ fn parse_peers(list: &str) -> Result<Vec<(Prover, String)>, String> {
         let Some((name, stem)) = item.split_once('=') else {
             return Err(format!("--peers: {item:?} is not <prover>=<stem>"));
         };
-        let Some(prover) = Prover::from_name(name.trim()) else {
+        let Some(prover) = Prover::ALL.into_iter().find(|p| p.name() == name.trim()) else {
             return Err(format!(
                 "--peers: unknown prover {name:?} (valid: {})",
                 Prover::ALL.map(Prover::name).join(", ")
@@ -1699,6 +1773,7 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
     let held = suite_exts(records);
     let kb6_only = held.iter().all(|s| SuiteExt::SEXTIC.contains(s));
     let needed: &[Prover] = match a.prover {
+        Prover::C => unreachable!("markdown_c"),
         Prover::A | Prover::A2 => &[],
         Prover::BFri => &[Prover::A],
         Prover::BStir => &[Prover::A, Prover::BFri],
@@ -1844,6 +1919,7 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
     let of_a = find(Prover::A);
     match a.prover {
         Prover::A2 => unreachable!("markdown_mixed_a2"),
+        Prover::C => unreachable!("markdown_c"),
         Prover::A => {
             println!("## Wallet budget: the smallest proof that proves in time\n");
             print!("{}", fast_report::wallet_table(records));
@@ -1905,6 +1981,89 @@ fn markdown_mixed(a: &Args, records: &[Record]) {
         sections.push(siblings(records, &sources));
     }
     print!("{}", sections.join("\n"));
+}
+
+/// Prover C's `--markdown` (module documentation): its tables next to the
+/// other candidates' committed CSVs, or, for a CSV of the mixed suites or of
+/// KB⁶, next to the CSVs `--peers` names, restricted to its suites and
+/// extensions. A peer CSV with another prover's rows or none of the CSV's
+/// suites, prover A or A2 named on a CSV of KB⁶ alone, `--peers` on a CSV
+/// of the four suites, `--siblings`, and a feasible row of C below 128.00
+/// bits exit with status 2 before anything is printed.
+fn markdown_c(a: &Args, records: &[Record]) {
+    use pq_bench::report_mixed::{is_mixed, of_suites, suite_exts};
+    if a.siblings.is_some() {
+        eprintln!("error: --siblings: not used by the tables of c");
+        std::process::exit(2);
+    }
+    let held = suite_exts(records);
+    let peers: Vec<Peer> = if is_mixed(records) {
+        if held.iter().all(|s| SuiteExt::SEXTIC.contains(s))
+            && let Some(e) = a
+                .peers
+                .iter()
+                .find_map(|(p, _)| p.check_takes(held[0]).err())
+        {
+            eprintln!("error: --peers: {e}, the one extension of {}", a.csv);
+            std::process::exit(2);
+        }
+        Prover::ALL
+            .into_iter()
+            .map(|prover| {
+                let Some((_, stem)) = a.peers.iter().find(|(p, _)| *p == prover) else {
+                    return Peer {
+                        prover,
+                        csv: Err(format!(
+                            "no CSV of the same suites named, `--peers {}=<stem>`",
+                            prover.name()
+                        )),
+                    };
+                };
+                let csv = read_peer(a, prover, stem);
+                let of_held = of_suites(&csv.records, records);
+                if of_held.is_empty() {
+                    let names: Vec<String> = held.iter().map(|s| s.label()).collect();
+                    eprintln!(
+                        "error: --peers {}: `{}` holds no row of {}, the suites and extensions of {}",
+                        prover.name(),
+                        csv.file,
+                        names.join(", "),
+                        a.csv
+                    );
+                    std::process::exit(2);
+                }
+                Peer {
+                    prover,
+                    csv: Ok(Csv {
+                        records: of_held,
+                        ..csv
+                    }),
+                }
+            })
+            .collect()
+    } else {
+        if !a.peers.is_empty() {
+            eprintln!(
+                "error: --peers: {} holds no mixed suite's row, nor one over KB⁶; its comparators are the committed CSVs",
+                a.csv
+            );
+            std::process::exit(2);
+        }
+        Prover::ALL
+            .into_iter()
+            .map(|prover| Peer {
+                prover,
+                csv: Csv::read(&committed_path(prover)),
+            })
+            .collect()
+    };
+    match pq_bench::report_c::markdown(&own_csv(a), &peers) {
+        Ok(tables) => print!("{tables}"),
+        Err(e) => {
+            eprintln!("error: --markdown: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// The CSV `<stem>.csv` (in `--out`) that `flag` names; one that cannot be
@@ -2314,6 +2473,11 @@ fn child(key: &str, reps: usize, bulk: BulkRng) {
             let instance = rows_b::instance_of(spec.suite_ext, spec.statement);
             let row = rows_b::evaluate(&spec, &instance);
             proven(&row, || pq_bench::measure_b::measure(&row, reps, bulk))
+        }
+        Prover::C => {
+            let circuit = rows_c::circuit_in(spec.suite_ext, spec.statement);
+            let row = rows_c::evaluate(&spec, circuit);
+            proven(&row, || pq_bench::measure_c::measure(&row, reps, bulk))
         }
     };
     println!(

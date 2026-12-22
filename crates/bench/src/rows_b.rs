@@ -509,7 +509,7 @@ pub fn tune(spec: &Spec, instance: &Instance) -> Result<(BParams, IoppChoice), S
                 BTunedWhir::Infeasible { reason } => Err(reason),
             }
         }
-        Prover::A | Prover::A2 => Err("not a prover-B spec".into()),
+        Prover::A | Prover::A2 | Prover::C => Err("not a prover-B spec".into()),
     }
 }
 
@@ -713,7 +713,7 @@ pub fn main_spec(
             rows_whir::WHIR_MAIN.1,
             true,
         ),
-        Prover::A | Prover::A2 => panic!("not a prover-B candidate"),
+        Prover::A | Prover::A2 | Prover::C => panic!("not a prover-B candidate"),
     };
     Spec {
         section: Section::Main,

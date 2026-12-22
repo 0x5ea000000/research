@@ -65,6 +65,7 @@ fn describe(prover: Prover, r: &Record) -> String {
         Prover::BFri => b_configuration(r),
         Prover::BStir => stir_configuration(r),
         Prover::BWhir => whir_configuration(r),
+        Prover::C => crate::report_c::c_configuration(r),
     }
 }
 
@@ -319,6 +320,7 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
         Prover::BFri | Prover::BStir | Prover::BWhir => {
             rows_b::main_spec(prover, statement, suite_ext, regime, 0).batching
         }
+        Prover::C => panic!("prover C is no comparator of these tables"),
     };
     let shapes = match prover {
         Prover::A => rows::fri_shapes()
@@ -329,6 +331,7 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
         Prover::BFri => rows_b::fri_shapes(),
         Prover::BStir => rows_stir::stir_shapes(),
         Prover::BWhir => rows_whir::whir_shapes(),
+        Prover::C => unreachable!("C's batching above"),
     };
     let folds = match prover {
         Prover::A => rows::EXTENDED_LOG_ARITIES.map(|a| (0, a, false)).to_vec(),
@@ -336,6 +339,7 @@ fn search(prover: Prover, csv: &Csv, frontier: usize) -> String {
         Prover::BFri => rows_b::fri_folds(),
         Prover::BStir => rows_stir::stir_folds(),
         Prover::BWhir => rows_whir::whir_folds(),
+        Prover::C => unreachable!("C's batching above"),
     };
     let (blowups, finals, widened) = if prover == Prover::A {
         (

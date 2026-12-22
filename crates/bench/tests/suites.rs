@@ -2193,3 +2193,382 @@ fn markdown_checks_whose_rows_it_reads() {
     refused("b-fri", "mixed-b-fri", &["--peers", "a=four-a"], error);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ---------------------------------------------------------------------------
+// Prover C (`--prover c`).
+
+use pq_bench::rows_c;
+
+/// The keys of C's rows of `statements` on `suites` at the blowups (as
+/// `log2`) `log_blowups`, in `section`, spelled out here.
+fn c_keys(
+    section: Section,
+    statements: &[Statement],
+    suites: &[SuiteExt],
+    log_blowups: std::ops::RangeInclusive<usize>,
+) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for &st in statements {
+        for se in suites {
+            for regime in ["proven-UDR", "proven-JB", "conjectured"] {
+                for lb in log_blowups.clone() {
+                    keys.insert(format!(
+                        "c|{}|{}|{}|{}|{regime}|lb{lb}",
+                        section.name(),
+                        st.name(),
+                        se.suite(),
+                        se.ext_name()
+                    ));
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// A record of C at `spec`, sized by its calculator and measured `bytes`
+/// (the other measurement columns fixed): its CSV row as a run writes it.
+fn c_record(spec: Spec, bytes: usize) -> Record {
+    use pq_bench::{Breakdown, MatrixRow, Measured, ProofStats};
+    let row = rows_c::evaluate(&spec, rows_c::circuit_in(spec.suite_ext, spec.statement));
+    let m = Measured {
+        setup_ms: 10.0,
+        proofs: vec![ProofStats {
+            bytes,
+            prove_ms: 100.0,
+            attempts: 1,
+            breakdown: Breakdown::default(),
+        }],
+        verify_ms: vec![5.0],
+        verify_read_ms: vec![20.0],
+        fresh_key_ok: true,
+        max_rss_kib: 1 << 20,
+        ..Measured::default()
+    };
+    row.record(Some(&m), Some(&m))
+}
+
+/// `--prover c --dry-run` lists every row of its sections, with the reason
+/// of each infeasible one: every statement, suite, extension and regime at
+/// blowups 2 to 32 (`c main`), and ZKTransfer and PoL at 64 and 128 on each
+/// suite (`c c-extended`), on every suite of `--suites all`.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: hundreds of calls of C's tuner"
+)]
+fn c_dry_run_lists_every_row() {
+    let dir = scratch("c-dry");
+    let names = "all";
+    let suites = SuiteExt::select(names).expect("suites");
+    assert_eq!(suites.len(), 12);
+    let out = matrix(&[
+        "--prover",
+        "c",
+        "--dry-run",
+        "--suites",
+        names,
+        "--csv",
+        "c",
+        "--out",
+        dir.to_str().expect("a UTF-8 path"),
+    ])
+    .output()
+    .expect("run the matrix binary");
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    let n = suites.len();
+    assert_eq!(
+        phase_rows(&stdout),
+        [
+            ("c main".to_string(), 75 * n),
+            ("c c-extended".to_string(), 12 * n)
+        ]
+    );
+    let listed: BTreeSet<String> = listed_keys(&stderr).into_iter().collect();
+    let mut expected = c_keys(Section::Main, &Statement::ALL, &suites, 1..=5);
+    expected.extend(c_keys(
+        Section::CExtended,
+        &[Statement::ZkTransfer, Statement::Pol],
+        &suites,
+        6..=7,
+    ));
+    assert_eq!(listed, expected);
+    let mut infeasible = 0;
+    for line in stderr.lines().filter(|l| l.starts_with("c|")) {
+        let (key, rest) = line.split_once(": ").expect("key: verdict");
+        if let Some(reason) = rest.strip_prefix("infeasible ") {
+            infeasible += 1;
+            assert!(!reason.starts_with('('), "{key}: no reason");
+        } else {
+            assert!(rest.starts_with("feasible "), "{line}");
+        }
+    }
+    assert!(infeasible > 0, "C's proven-JB rows on KB⁵ are infeasible");
+    assert_eq!(std::fs::read_dir(&dir).expect("the directory").count(), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// C takes the mixed suites and KB⁶ (`--suites kb6`), each into a CSV of its
+/// own: without `--csv`, or with C's CSV of the four suites, a selection or a
+/// key of them exits with status 2 before sizing.
+#[test]
+fn c_takes_mixed_suites_and_kb6_in_a_csv_of_their_own() {
+    let dir = scratch("c-mixed");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let out = matrix(&[
+        "--prover",
+        "c",
+        "--dry-run",
+        "--suites",
+        "kb6,gl-rpo-p2",
+        "--sections",
+        "c-extended",
+        "--csv",
+        "c-other",
+        "--out",
+        dir_str,
+    ])
+    .output()
+    .expect("run the matrix binary");
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    let suites = [
+        SuiteExt::GlRpoP2Gl3,
+        SuiteExt::GlRpoP2Gl5,
+        SuiteExt::KbP2Kb6,
+        SuiteExt::KbRpoKb6,
+        SuiteExt::KbRpoP2Kb6,
+    ];
+    assert_eq!(phase_rows(&stdout), [("c c-extended".to_string(), 60)]);
+    let listed: BTreeSet<String> = listed_keys(&stderr).into_iter().collect();
+    let expected = c_keys(
+        Section::CExtended,
+        &[Statement::ZkTransfer, Statement::Pol],
+        &suites,
+        6..=7,
+    );
+    assert_eq!(listed, expected);
+    let kb6_key = rows_c::main_specs(&[SuiteExt::KbP2Kb6])[0].key();
+    for csv in [&[][..], &["--csv", rows_c::C_CSV_STEM]] {
+        for of in [
+            ["--suites", "kb6"],
+            ["--suites", "kb-rpo-p2"],
+            ["--keys", &kb6_key],
+        ] {
+            let args = [&["--prover", "c", "--dry-run"], csv, &of].concat();
+            if of[0] == "--keys" && csv.is_empty() {
+                // A key without `--csv` goes to its pass CSV, not C's.
+                continue;
+            }
+            assert_refused(&args, "of its own");
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A CSV holds one prover's rows: no run of another prover takes a CSV with
+/// a row of C, and no run of C (a run, `--keys`, the wallet pass,
+/// `--markdown`) one with another prover's row; each exits with status 2 and
+/// leaves the CSV as it was. C's own budgets are refused too, as are the
+/// sections it does not build.
+#[test]
+fn c_csvs_hold_c_rows_only() {
+    let dir = scratch("c-own");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let spec = rows_c::main_specs(&[SuiteExt::KbP2Kb5])[0];
+    let c_key = spec.key();
+    let mut mostly_a = committed(Prover::A.csv_stem());
+    mostly_a.push(c_record(spec, 40_000));
+    let mut mostly_c = vec![c_record(spec, 40_000)];
+    mostly_c.push(committed(Prover::BFri.csv_stem())[0].clone());
+    for (stem, records) in [("mostly-a", &mostly_a), ("mostly-c", &mostly_c)] {
+        let path = dir.join(format!("{stem}.csv"));
+        table::write(&path, records).expect("write the CSV");
+        let before = std::fs::read(&path).expect("the CSV");
+        let csv = ["--out", dir_str, "--csv", stem, "--sections", "main"];
+        let a_key = rows::main_specs(&SuiteExt::ALL, QUERY_POW, MAX_GRINDING)[0].key();
+        for (prover, key) in [("c", &c_key), ("a", &a_key), ("b-fri", &a_key)] {
+            for mode in [&[][..], &["--keys", key], &["--wallet"]] {
+                if prover == "b-fri" && !mode.is_empty() {
+                    continue;
+                }
+                let args = [&["--prover", prover, "--dry-run"], &csv[..], mode].concat();
+                assert_refused(&args, &format!("holds a row that is not {prover}'s"));
+            }
+        }
+        assert_refused(
+            &[
+                "--prover",
+                "c",
+                "--markdown",
+                "--out",
+                dir_str,
+                "--csv",
+                stem,
+            ],
+            "holds a row that is not c's",
+        );
+        assert_eq!(std::fs::read(&path).expect("the CSV"), before, "{stem}");
+    }
+    for budget in [["--query-pow", "20"], ["--max-grinding", "8"]] {
+        let args = [&["--prover", "c", "--dry-run"][..], &budget].concat();
+        assert_refused(&args, "prover C's tuner grinds the queries at 16 bits");
+    }
+    assert_refused(
+        &["--prover", "c", "--dry-run", "--sections", "main,fri-shape"],
+        "fri-shape is not a section of prover c (its sections: main,c-extended)",
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `--prover c --markdown`: next to the other candidates' committed CSVs for
+/// a CSV of the four suites (a missing one said to be missing), next to the
+/// CSVs `--peers` names, restricted to its suites, for a CSV of the mixed
+/// suites or of KB⁶ (a peer not named is missing, its column "—"). `--peers`
+/// on a CSV of the four suites, prover A or A2 named on a CSV of KB⁶, a peer
+/// without a row of the CSV's suites, `--siblings`, and a feasible row of C
+/// below 128.00 bits exit with status 2, printing nothing.
+#[test]
+fn c_markdown_reads_its_peers() {
+    let dir = scratch("c-md");
+    let dir_str = dir.to_str().expect("a UTF-8 path");
+    let write = |stem: &str, records: &[Record]| {
+        table::write(&dir.join(format!("{stem}.csv")), records).expect("write the CSV");
+    };
+    let spec = |se: SuiteExt| Spec::of_c(Section::Main, Statement::Pol, se, Regime::Conjectured, 3);
+    let four = vec![c_record(spec(SuiteExt::KbRpoKb5), 40_000)];
+    write("c-four", &four);
+    let run = |extra: &[&str]| {
+        let args = [
+            &["--prover", "c", "--markdown", "--out", dir_str][..],
+            extra,
+        ]
+        .concat();
+        matrix(&args).output().expect("run the matrix binary")
+    };
+    let out = run(&["--csv", "c-four"]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.starts_with(pq_bench::report_c::PROVISIONAL),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("prover A, `2026-12-10-prover-a-fast.csv`"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("B-WHIR, `2026-12-15-prover-b-whir.csv`"),
+        "{stdout}"
+    );
+    let row = stdout
+        .lines()
+        .find(|l| l.starts_with("| PoL | kb-rpo KB⁵ | conjectured | 40 000 |"))
+        .expect("C's cell next to the others'");
+    assert_eq!(row.matches('|').count(), 10, "{row}");
+    assert_refused(
+        &[
+            "--prover",
+            "c",
+            "--markdown",
+            "--out",
+            dir_str,
+            "--csv",
+            "c-four",
+            "--peers",
+            "a=x",
+        ],
+        "its comparators are the committed CSVs",
+    );
+
+    // The mixed suites: B-FRI's CSV of them named, the others not.
+    let mixed = vec![c_record(spec(SuiteExt::KbRpoP2Kb5), 41_000)];
+    write("c-mixed", &mixed);
+    write(
+        "fri-mixed",
+        &renamed_mixed(&committed(Prover::BFri.csv_stem())),
+    );
+    let out = run(&["--csv", "c-mixed", "--peers", "b-fri=fri-mixed"]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("prover A, missing (no CSV of the same suites named, `--peers a=<stem>`)"),
+        "{stdout}"
+    );
+    let row = stdout
+        .lines()
+        .find(|l| l.starts_with("| PoL | kb-rpo-p2 KB⁵ | conjectured | 41 000 | — |"))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+    assert_ne!(cells[6], "—", "B-FRI's cell: {row}");
+    write("fri-four", &committed(Prover::BFri.csv_stem()));
+    assert_refused(
+        &[
+            "--prover",
+            "c",
+            "--markdown",
+            "--out",
+            dir_str,
+            "--csv",
+            "c-mixed",
+            "--peers",
+            "b-fri=fri-four",
+        ],
+        "holds no row of kb-rpo-p2 KB⁵",
+    );
+
+    // KB⁶: provers A and A2 have none.
+    let kb6 = vec![c_record(spec(SuiteExt::KbP2Kb6), 42_000)];
+    write("c-kb6", &kb6);
+    for peer in ["a=c-four", "a2=c-four"] {
+        assert_refused(
+            &[
+                "--prover",
+                "c",
+                "--markdown",
+                "--out",
+                dir_str,
+                "--csv",
+                "c-kb6",
+                "--peers",
+                peer,
+            ],
+            "does not take KB⁶",
+        );
+    }
+    let out = run(&["--csv", "c-kb6"]);
+    assert!(out.status.success(), "{}", text(&out).1);
+    assert_refused(
+        &[
+            "--prover",
+            "c",
+            "--markdown",
+            "--out",
+            dir_str,
+            "--csv",
+            "c-kb6",
+            "--siblings",
+            "c-four",
+        ],
+        "--siblings: not used by the tables of c",
+    );
+
+    // A feasible row of C below 128 bits.
+    let mut below = four;
+    below[0].set("composed_bits", "127.99");
+    write("c-below", &below);
+    assert_refused(
+        &[
+            "--prover",
+            "c",
+            "--markdown",
+            "--out",
+            dir_str,
+            "--csv",
+            "c-below",
+        ],
+        "below 128.00 bits",
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -194,11 +194,106 @@ pub static WHIR_COLUMNS: std::sync::LazyLock<Vec<&'static str>> = std::sync::Laz
     cols
 });
 
+/// Prover C's columns (`crate::rows_c::record`): the axes it has, its
+/// constraint system (witness variables, `log_witness`, constraints, public
+/// values), its configuration (stages, foldings `k_1/…/k_n`, queries
+/// `t_1/…/t_n`, `log2 m_i`, the grinding of its four sites, the cap), its
+/// calculator's levels, with `passes_128` (the 128-bit refusal) and
+/// BCHKS25's proven-JB level next to BCGM26's, the zero-knowledge terms and
+/// the size model; then the measurement as the other provers', with the
+/// verification split into the reading of the constraint system
+/// (`verify_read_ms_*`) and the rest (`verify_ms_*`), and the bytes by the
+/// size model's parts (`b_*`, the LEB128 counts in `b_other`).
+pub const C_COLUMNS: &[&str] = &[
+    "key",
+    "section",
+    "statement",
+    "suite",
+    "ext",
+    "regime",
+    "log_blowup",
+    "query_pow_budget",
+    "max_grinding",
+    "status",
+    "reason",
+    "params",
+    "num_witness",
+    "log_witness",
+    "num_constraints",
+    "num_public",
+    "stages",
+    "foldings",
+    "queries",
+    "log_domains",
+    "g_zero",
+    "g_ood",
+    "g_batch",
+    "g_query",
+    "cap",
+    "udr_bits",
+    "udr_binding",
+    "jb_bits",
+    "jb_binding",
+    "jb_m",
+    "conj_bits",
+    "conj_binding",
+    "bchks25_bits",
+    "algebraic_bits",
+    "composed_bits",
+    "passes_128",
+    "zk_total",
+    "salt_bits",
+    "log2_leaves",
+    "salts_ok",
+    "model_bytes",
+    "model_digests",
+    // The measurement, from here on.
+    "proofs",
+    "bytes_mean",
+    "bytes_min",
+    "bytes_max",
+    "model_err_pct",
+    "prove_ms_1t",
+    "prove_ms_pool",
+    "fast_rng",
+    "prove_ms_1t_ctr",
+    "prove_ms_pool_ctr",
+    "prove_ms_1t_chacha",
+    "prove_ms_pool_chacha",
+    "prove_ms_4t",
+    "prove_ms_4t_ctr",
+    "prove_ms_4t_chacha",
+    "fast_rng_4t",
+    "within_budget",
+    "verify_read_ms_1t",
+    "verify_ms_1t",
+    "verify_read_ms_pool",
+    "verify_ms_pool",
+    "setup_ms",
+    "rss_1t_mib",
+    "rss_pool_mib",
+    "retries",
+    "fresh_key_ok",
+    "measured_as",
+    "b_caps",
+    "b_pow",
+    "b_reduction",
+    "b_stage_messages",
+    "b_disclosure",
+    "b_values",
+    "b_salts",
+    "b_merkle",
+    "b_merkle_digests",
+    "b_other",
+];
+
 /// The columns of a record of `key`: [`B_COLUMNS`] for B-FRI's keys,
 /// [`STIR_COLUMNS`] for B-STIR's, [`WHIR_COLUMNS`] for B-WHIR's,
-/// [`COLUMNS`] otherwise.
+/// [`C_COLUMNS`] for prover C's, [`COLUMNS`] otherwise.
 pub fn columns_for(key: &str) -> &'static [&'static str] {
-    if key.starts_with("b-fri|") {
+    if key.starts_with("c|") {
+        C_COLUMNS
+    } else if key.starts_with("b-fri|") {
         &B_COLUMNS
     } else if key.starts_with("b-whir|") {
         &WHIR_COLUMNS

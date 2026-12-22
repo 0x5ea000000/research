@@ -564,8 +564,8 @@ fn records_round_trip_and_resume() {
 /// proof draws afresh (operating-system entropy): the queries share more or
 /// fewer Merkle nodes. Over 50 proofs of each of these rows, the model's
 /// relative error has a mean within 0.4 %, a standard deviation of 0.7 to
-/// 1.9 % and a largest value of 4.3 %. The limit, 10 %, is five of the
-/// largest standard deviations.
+/// 1.9 % and a largest value of 4.3 %; 800 proofs of one row reached 6.2 %.
+/// The limit, 10 %, is five of the largest standard deviations.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
 fn sampled_rows_verify_with_a_fresh_key() {
@@ -1061,6 +1061,7 @@ fn generator_columns_report_the_faster() {
         verify_ms: vec![1.0],
         fresh_key_ok: true,
         max_rss_kib: 1024,
+        ..Measured::default()
     };
     let runs = [
         table::GeneratorRun {
@@ -4257,4 +4258,430 @@ fn whir_first_fold_table_renders() {
     assert!(at("## WHIR shape sweep") < at("### First fold"));
     assert!(at("### First fold") < at("## Extended sweep and frontier"));
     assert!(doc.contains(lines[0]));
+}
+
+// ---------------------------------------------------------------------------
+// Prover C (`--prover c`, `pq_bench::rows_c`), sized by its calculator, which
+// is not reviewed yet: these tests check the harness against the calculator,
+// not the calculator's figures.
+
+use pq_bench::measure_c;
+use pq_bench::report_c;
+use pq_bench::rows_c::{self, CCircuits, CRow};
+use pq_security::prover_c::{self as calc_c, CShape};
+use pq_security::prover_c_size;
+
+/// The suites and extensions of C's tests that size whole sections: one in
+/// debug builds, where the tuner is slow, the four suites' eight in release.
+fn c_suites() -> &'static [SuiteExt] {
+    if cfg!(debug_assertions) {
+        &[SuiteExt::GlP2Gl3]
+    } else {
+        DEFAULT
+    }
+}
+
+/// The checks every row of C must pass whatever its section.
+fn check_c_row(row: &CRow) {
+    let spec = &row.spec;
+    assert_eq!(spec.prover, Prover::C);
+    assert_eq!(Spec::from_key(&spec.key()), Some(*spec), "{}", spec.key());
+    let hash = spec.suite_ext.hash();
+    assert!(hash.hash_term().expect("a hash term").bits >= TARGET_BITS);
+    match &row.status {
+        Status::Feasible => {
+            let regime = spec.regime.expect("a regime");
+            let params = row.params.as_ref().expect("a configuration");
+            let report = &row.reports[Regime::ALL.iter().position(|r| *r == regime).unwrap()];
+            assert!(
+                report.passes_128 && report.composed_bits >= TARGET_BITS,
+                "{spec:?}"
+            );
+            assert!(report.zk.passes_128 && report.zk.salts_ok, "{spec:?}");
+            assert_eq!(rows_c::check_level(&row.reports, regime), Ok(()));
+            assert_eq!(params.log_blowup, spec.log_blowup);
+            assert_eq!(params.pow.query, calc_c::TUNE_QUERY_POW);
+            let p = params.pow;
+            assert!(
+                [p.zero, p.ood, p.batch]
+                    .iter()
+                    .all(|&g| g <= calc_c::TUNE_MAX_GRINDING),
+                "{spec:?}"
+            );
+            assert!(row.model.is_some() && row.dims.is_some(), "{spec:?}");
+        }
+        Status::Infeasible(reason) => assert!(!reason.is_empty(), "{spec:?}"),
+        s => panic!("{spec:?}: the calculator never marks a row of C {s:?}"),
+    }
+}
+
+/// C's main matrix: every statement (ZKTransfer, PoL, PoQ in its three
+/// roles) × suite and extension × regime × blowups 2 to 32, keyed
+/// `c|main|…`; its extended section: ZKTransfer and PoL × the same suites ×
+/// regime × blowups 64 and 128 on every suite, keyed `c|c-extended|…`. PoQ's
+/// roles share one circuit and so one configuration.
+#[test]
+fn c_row_sets_are_the_matrix() {
+    let circuits = CCircuits::new();
+    let suites = c_suites();
+    let main = rows_c::main_rows(&circuits, suites);
+    let extended = rows_c::extended_rows(&circuits, suites);
+    let mut expected = BTreeSet::new();
+    for st in Statement::ALL {
+        for &se in suites {
+            for regime in Regime::ALL {
+                for lb in [1, 2, 3, 4, 5] {
+                    expected.insert(Spec::of_c(Section::Main, st, se, regime, lb));
+                }
+                if [Statement::ZkTransfer, Statement::Pol].contains(&st) {
+                    for lb in [6, 7] {
+                        expected.insert(Spec::of_c(Section::CExtended, st, se, regime, lb));
+                    }
+                }
+            }
+        }
+    }
+    let rows: Vec<&CRow> = main.iter().chain(&extended).collect();
+    let got: BTreeSet<Spec> = rows.iter().map(|r| r.spec).collect();
+    assert_eq!(got.len(), rows.len(), "no duplicate row");
+    assert_eq!(got, expected);
+    assert_eq!(main.len(), 75 * suites.len());
+    assert_eq!(extended.len(), 12 * suites.len());
+    for row in &rows {
+        check_c_row(row);
+        let prefix = format!("c|{}|", row.spec.section.name());
+        assert!(row.spec.key().starts_with(&prefix), "{}", row.spec.key());
+    }
+    let key = Spec::of_c(
+        Section::CExtended,
+        Statement::PoqLeader,
+        SuiteExt::KbRpoP2Kb6,
+        Regime::ProvenJb,
+        7,
+    )
+    .key();
+    assert_eq!(key, "c|c-extended|PoQ Leader|kb-rpo-p2|KB6|proven-JB|lb7");
+    // A key of a section that is not C's is none.
+    assert_eq!(
+        Spec::from_key("c|fri-shape|PoL|kb-p2|KB5|conjectured|lb3"),
+        None
+    );
+    for row in main
+        .iter()
+        .filter(|r| r.spec.statement == Statement::PoqLeader)
+    {
+        for role in [Statement::PoqCore, Statement::PoqPow] {
+            let other = main
+                .iter()
+                .find(|r| {
+                    r.spec
+                        == Spec {
+                            statement: role,
+                            ..row.spec
+                        }
+                })
+                .expect("every role");
+            assert_eq!(other.params, row.params, "{:?}", row.spec);
+        }
+    }
+    let feasible = rows.iter().filter(|r| r.status == Status::Feasible).count();
+    assert!(
+        feasible * 2 > rows.len(),
+        "{feasible} feasible rows of {}",
+        rows.len()
+    );
+}
+
+/// Every figure of a record of C is its calculator's: compared with a fresh
+/// `prover_c::evaluate`, `prover_c::dims_for` and `prover_c_size::size` of
+/// the row's configuration on a shape rebuilt here from the circuit, and
+/// with a fresh `prover_c::tune`.
+#[test]
+fn every_c_figure_comes_from_pq_security() {
+    fn shape<S: pq_air::AirSuite>(st: Statement) -> (CShape, usize, HashConfig) {
+        use pq_circuit::statements::{
+            pol::pol_circuit, poq::poq_circuit, transfer::transfer_circuit,
+        };
+        let r1cs = match st {
+            Statement::ZkTransfer => transfer_circuit::<S>().r1cs(),
+            Statement::Pol => pol_circuit::<S>().r1cs(),
+            _ => poq_circuit::<S>().r1cs(),
+        };
+        (
+            CShape::from_r1cs(&r1cs),
+            r1cs.num_witness(),
+            HashConfig::of_suite::<S>(),
+        )
+    }
+    use pq_primitives::{GlP2, GlRpo, KbP2, KbRpo};
+    let circuits = CCircuits::new();
+    let mut checked = 0;
+    for &se in c_suites() {
+        for (i, regime) in Regime::ALL.into_iter().enumerate() {
+            let st = Statement::ALL[i + usize::from(se.ext().field == BaseField::KoalaBear)];
+            let spec = Spec::of_c(Section::Main, st, se, regime, 3);
+            let row = rows_c::evaluate(&spec, circuits.get(se, st));
+            check_c_row(&row);
+            let (fresh, num_witness, hash) = match se.suite() {
+                "gl-p2" => shape::<GlP2>(st),
+                "gl-rpo" => shape::<GlRpo>(st),
+                "kb-p2" => shape::<KbP2>(st),
+                _ => shape::<KbRpo>(st),
+            };
+            assert_eq!(row.circuit.shape, fresh);
+            let rec = row.record(None, None);
+            assert_eq!(rec.get("num_witness"), num_witness.to_string());
+            assert_eq!(rec.get("log_witness"), fresh.log_witness.to_string());
+            assert_eq!(
+                rec.get("num_constraints"),
+                fresh.num_constraints.to_string()
+            );
+            let tuned = calc_c::tune(&fresh, &hash, se.ext(), regime, 3);
+            assert_eq!(row.params, tuned, "{spec:?}");
+            let Some(params) = tuned else {
+                assert_eq!(rec.get("status"), "infeasible");
+                continue;
+            };
+            let reports = calc_c::evaluate(&fresh, &params, se.ext(), &hash).expect("evaluate");
+            let report = reports
+                .iter()
+                .find(|r| r.regime == regime)
+                .expect("a report");
+            assert_eq!(rec.get("composed_bits"), f2(report.composed_bits));
+            assert_eq!(rec.get("algebraic_bits"), f2(report.algebraic_bits));
+            assert_eq!(rec.get("passes_128"), "true");
+            assert_eq!(rec.get("zk_total"), f2(report.zk.total));
+            for (r, name) in reports.iter().zip(["udr", "jb", "conj"]) {
+                assert_eq!(rec.get(&format!("{name}_bits")), f2(r.composed_bits));
+            }
+            let dims = calc_c::dims_for(&fresh, &params, se.ext(), &hash).expect("dims");
+            let model = prover_c_size::expected_bytes(&dims);
+            assert_eq!(rec.get("model_bytes"), format!("{model:.0}"));
+            let slashed = |v: Vec<usize>| {
+                v.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/")
+            };
+            assert_eq!(rec.get("queries"), slashed(params.queries.clone()));
+            assert_eq!(rec.get("foldings"), slashed(params.foldings.clone()));
+            assert_eq!(
+                rec.get("log_domains"),
+                slashed(dims.stages.iter().map(|s| s.log_domain).collect())
+            );
+            assert_eq!(rec.get("g_query"), params.pow.query.to_string());
+            assert_eq!(rec.get("cap"), params.cap_height.to_string());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
+/// The 128-bit refusal: neither C's prover nor its verifier checks the
+/// level (spec §14.6, *Security level*), so the harness refuses a row of C
+/// below 128.00 composed bits wherever it would publish it. A feasible row
+/// with one query fewer at every stage, still given as feasible: its level
+/// is refused (`check_level`), it is not proven (`measure_c::measure`), its
+/// record is infeasible with the refusal and without its measurement, and a
+/// CSV holding it as feasible (or at 127.99 bits recorded as passing) is not
+/// printed (`report_c::markdown`).
+#[test]
+fn c_rows_below_128_are_refused() {
+    use pq_bench::{Breakdown, Measured, ProofStats};
+    let circuits = CCircuits::new();
+    let (st, se, regime) = (Statement::Pol, SuiteExt::KbP2Kb5, Regime::Conjectured);
+    let spec = Spec::of_c(Section::Main, st, se, regime, 3);
+    let honest = rows_c::evaluate(&spec, circuits.get(se, st));
+    assert_eq!(honest.status, Status::Feasible);
+    assert_eq!(honest.check_level(), Ok(()));
+    let mut weak = honest.clone();
+    let params = weak.params.as_mut().expect("a configuration");
+    for t in &mut params.queries {
+        *t -= 1;
+    }
+    let shape = weak.circuit.shape;
+    let dims = calc_c::dims_for(&shape, params, se.ext(), &se.hash()).expect("dims");
+    weak.reports = calc_c::evaluate(&shape, params, se.ext(), &se.hash()).expect("evaluate");
+    weak.model = Some(prover_c_size::size(&dims));
+    weak.dims = Some(dims);
+    let report = weak.reports.iter().find(|r| r.regime == regime).unwrap();
+    assert!(!report.passes_128 && report.composed_bits < TARGET_BITS);
+    assert_eq!(weak.status, Status::Feasible, "given as feasible");
+
+    let refusal = weak.check_level().expect_err("below 128 bits");
+    assert!(refusal.starts_with("below 128.00 bits"), "{refusal}");
+    let e = measure_c::measure(&weak, 1, BulkRng::ChaCha12).expect_err("not proven");
+    assert!(e.starts_with("refused: below 128.00 bits"), "{e}");
+
+    let measured = Measured {
+        setup_ms: 1.0,
+        proofs: vec![ProofStats {
+            bytes: 1000,
+            prove_ms: 1.0,
+            attempts: 1,
+            breakdown: Breakdown::default(),
+        }],
+        verify_ms: vec![1.0],
+        verify_read_ms: vec![1.0],
+        fresh_key_ok: true,
+        ..Measured::default()
+    };
+    let rec = weak.record(Some(&measured), Some(&measured));
+    assert_eq!(rec.get("status"), "infeasible");
+    assert!(
+        rec.get("reason").starts_with("refused: below 128.00 bits"),
+        "{rec:?}"
+    );
+    assert_eq!(rec.get("passes_128"), "false");
+    assert_eq!(rec.get("bytes_mean"), "", "the measurement dropped");
+    // The honest row keeps its status and measurement.
+    let honest_rec = honest.record(Some(&measured), Some(&measured));
+    assert_eq!(honest_rec.get("status"), "feasible");
+    assert_eq!(honest_rec.get("bytes_mean"), "1000");
+
+    let csv = |records: Vec<Record>| Csv {
+        file: "c.csv".into(),
+        records,
+    };
+    assert!(report_c::markdown(&csv(vec![honest_rec.clone()]), &[]).is_ok());
+    let mut forged = rec.clone();
+    forged.set("status", "feasible");
+    let e = report_c::markdown(&csv(vec![honest_rec.clone(), forged]), &[])
+        .expect_err("a feasible row below 128 bits");
+    assert!(e.contains(&spec.key()), "{e}");
+    let mut rounded = honest_rec.clone();
+    rounded.set("composed_bits", "127.99");
+    assert!(report_c::markdown(&csv(vec![rounded]), &[]).is_err());
+    let mut unmarked = honest_rec;
+    unmarked.set("passes_128", "");
+    assert!(report_c::markdown(&csv(vec![unmarked]), &[]).is_err());
+}
+
+/// One small row per statement (the smallest feasible blowup, each on
+/// another suite and extension, a mixed suite and KB⁶ among them, the
+/// regimes in turn, both bulk generators in turn), proven, verified by a
+/// configuration read afresh from the circuit (inside
+/// `measure_c::measure`, which times the reading apart); the decoded parts
+/// account for the proof, those the size model gives exactly for the shape
+/// are equal to it, and the model, an expectation over the query positions,
+/// is within 3 % of the proofs on average.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: proves in zero knowledge")]
+fn sampled_c_rows_verify() {
+    let circuits = CCircuits::new();
+    let suites = [
+        SuiteExt::GlP2Gl3,
+        SuiteExt::KbP2Kb5,
+        SuiteExt::GlRpoP2Gl5,
+        SuiteExt::KbRpoKb8,
+        SuiteExt::KbP2Kb6,
+    ];
+    let mut errors = Vec::new();
+    for (i, (st, se)) in Statement::ALL.into_iter().zip(suites).enumerate() {
+        let regime = [Regime::Conjectured, Regime::ProvenUdr, Regime::ProvenJb][i % 3];
+        let row = (1..=5)
+            .map(|lb| {
+                let spec = Spec::of_c(Section::Main, st, se, regime, lb);
+                rows_c::evaluate(&spec, circuits.get(se, st))
+            })
+            .find(|r| r.status == Status::Feasible)
+            .unwrap_or_else(|| panic!("a feasible {st:?} {se:?} {regime:?} row"));
+        let bulk = BulkRng::ALL[i % 2];
+        let m = measure_c::measure(&row, 1, bulk).unwrap_or_else(|e| panic!("{:?}: {e}", row.spec));
+        assert!(m.fresh_key_ok, "{:?}", row.spec);
+        assert_eq!((m.proofs.len(), m.c_parts.len()), (1, 1));
+        assert_eq!((m.verify_ms.len(), m.verify_read_ms.len()), (1, 1));
+        let p = m.c_parts[0];
+        assert_eq!(p.total, m.proofs[0].bytes as f64);
+        // Only the multi-openings' LEB128 counts are left: two to four bytes
+        // a stage.
+        let n = row.params.as_ref().unwrap().stages() as f64;
+        assert!(
+            p.other >= 2.0 * n && p.other <= 4.0 * n,
+            "{:?}: other {}",
+            row.spec,
+            p.other
+        );
+        let model = row.model.expect("a model");
+        for (got, want, what) in [
+            (p.caps, model.caps, "caps"),
+            (p.pow, model.pow, "proof of work"),
+            (p.reduction, model.reduction, "reduction"),
+            (p.stage_messages, model.stage_messages, "stage messages"),
+            (p.disclosure, model.disclosure, "disclosure"),
+        ] {
+            assert_eq!(got, want, "{:?}: {what}", row.spec);
+        }
+        let rec = row.record(Some(&m), Some(&m));
+        assert_eq!(rec.get("status"), "feasible");
+        assert!(!rec.get("verify_read_ms_1t").is_empty());
+        errors.push((model.total() - p.total) / p.total);
+    }
+    let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+    assert!(mean.abs() < 0.03, "{errors:?}");
+    assert!(errors.iter().all(|e| e.abs() < 0.1), "{errors:?}");
+}
+
+/// C's tables pair rows by statement, suite, extension and regime: C's
+/// smallest measured proof of a cell next to each other candidate's in the
+/// same cell, whatever their sections; a cell a peer does not hold, or a
+/// peer whose CSV is missing, prints "—". The tables say C's figures are
+/// provisional, and name every source.
+#[test]
+fn c_tables_pair_rows_by_cell() {
+    let mut c = synthetic("c", "PoL", "conjectured", 30_000.0, 300.0);
+    c.set("key", "c|main|PoL|kb-rpo|KB5|conjectured|lb3");
+    c.set("section", "main");
+    c.set("passes_128", "true");
+    c.set("composed_bits", "128.00");
+    let mut c_jb = c.clone();
+    c_jb.set("key", "c|main|PoL|kb-rpo|KB5|proven-JB|lb3");
+    c_jb.set("regime", "proven-JB");
+    let mut c_other = c.clone();
+    c_other.set("key", "c|main|PoL|gl-p2|GL3|conjectured|lb3");
+    c_other.set("suite", "gl-p2");
+    c_other.set("ext", "GL3");
+    let fri = synthetic("b-fri", "PoL", "conjectured", 60_000.0, 600.0);
+    let mut fri_sweep = fri.clone();
+    fri_sweep.set("section", "fri-extended");
+    fri_sweep.set("bytes_mean", "55000");
+    let csv = Csv {
+        file: "c.csv".into(),
+        records: vec![c, c_jb, c_other],
+    };
+    let peers = [
+        pq_bench::report_a2::Peer {
+            prover: Prover::A,
+            csv: Err("`a.csv` does not exist".into()),
+        },
+        pq_bench::report_a2::Peer {
+            prover: Prover::BFri,
+            csv: Ok(Csv {
+                file: "fri.csv".into(),
+                records: vec![fri, fri_sweep],
+            }),
+        },
+    ];
+    let doc = report_c::markdown(&csv, &peers).expect("tables");
+    assert!(doc.starts_with(report_c::PROVISIONAL), "{doc}");
+    assert!(
+        doc.contains(
+            "Sources: C, `c.csv`; prover A, missing (`a.csv` does not exist); B-FRI, `fri.csv`."
+        ),
+        "{doc}"
+    );
+    let table = report_c::next_to(&csv.records, &peers);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(
+        lines[0],
+        "| Statement | Suite | Regime | C | prover A | B-FRI |"
+    );
+    assert_eq!(
+        &lines[2..],
+        [
+            "| PoL | gl-p2 GL³ | conjectured | 30 000 | — | — |",
+            "| PoL | kb-rpo KB⁵ | proven-JB | 30 000 | — | — |",
+            "| PoL | kb-rpo KB⁵ | conjectured | 30 000 | — | 55 000 |",
+        ]
+    );
 }

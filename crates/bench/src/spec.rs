@@ -18,10 +18,14 @@ pub enum Prover {
     BStir,
     /// Prover B with its WHIR candidate (`pq-prover-b`).
     BWhir,
+    /// Prover C (`pq-prover-c`, R1CS with the zero-knowledge reduction and
+    /// WHIR of ePrint 2026/391). Not in [`Prover::ALL`].
+    C,
 }
 
 impl Prover {
-    /// Every prover, in table order.
+    /// Every prover but C, in table order: the comparators of one another's
+    /// tables and of prover C's, which none of theirs compares with.
     pub const ALL: [Self; 5] = [Self::A, Self::A2, Self::BFri, Self::BStir, Self::BWhir];
 
     /// The name on the command line and the prefix of A2's and B's row keys.
@@ -32,12 +36,16 @@ impl Prover {
             Self::BFri => "b-fri",
             Self::BStir => "b-stir",
             Self::BWhir => "b-whir",
+            Self::C => "c",
         }
     }
 
-    /// The prover named `name`.
+    /// The prover named `name`, prover C included.
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.name() == name)
+        Self::ALL
+            .into_iter()
+            .chain([Self::C])
+            .find(|p| p.name() == name)
     }
 
     /// The name in the documents' tables.
@@ -48,11 +56,12 @@ impl Prover {
             Self::BFri => "B-FRI",
             Self::BStir => "B-STIR",
             Self::BWhir => "B-WHIR",
+            Self::C => "C",
         }
     }
 
-    /// The stem of its committed CSV of the four suites (in
-    /// `docs/benchmarks`).
+    /// The stem of its CSV of the four suites (in `docs/benchmarks`):
+    /// committed, but prover C's, which its run writes.
     pub const fn csv_stem(self) -> &'static str {
         match self {
             Self::A => crate::fast_report::CSV_STEM,
@@ -60,6 +69,7 @@ impl Prover {
             Self::BFri => crate::rows_b::CSV_STEM,
             Self::BStir => crate::rows_stir::STIR_CSV_STEM,
             Self::BWhir => crate::rows_whir::WHIR_CSV_STEM,
+            Self::C => crate::rows_c::C_CSV_STEM,
         }
     }
 
@@ -69,13 +79,14 @@ impl Prover {
     }
 
     /// `Ok` if the prover takes `suite_ext`: KB⁶ ([`SuiteExt::SEXTIC`]) is
-    /// prover B's alone (spec §12.2), every other one is every prover's.
+    /// prover B's (spec §12.2) and prover C's (spec §14.2), every other one
+    /// is every prover's.
     ///
     /// # Errors
     ///
     /// Prover A or A2 with KB⁶: the refusal, in words.
     pub fn check_takes(self, suite_ext: SuiteExt) -> Result<(), String> {
-        if self.is_b() || !SuiteExt::SEXTIC.contains(&suite_ext) {
+        if self.is_b() || self == Self::C || !SuiteExt::SEXTIC.contains(&suite_ext) {
             return Ok(());
         }
         let name = if self == Self::A { "A" } else { "A2" };
@@ -193,7 +204,7 @@ impl Statement {
 /// A suite with the challenge extension it is proven over: the six suites
 /// of spec §1, GL³ and GL⁵ on Goldilocks, KB⁵ and KB⁸ on KoalaBear (security
 /// review §4.2: the extensions Plonky3 provides that can reach 128 bits),
-/// and, for prover B only, KB⁶ on KoalaBear (spec §12.2).
+/// and, for provers B and C only, KB⁶ on KoalaBear (spec §12.2, §14.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SuiteExt {
     /// gl-p2 over GL³.
@@ -220,11 +231,11 @@ pub enum SuiteExt {
     KbRpoP2Kb5,
     /// kb-rpo-p2 over KB⁸.
     KbRpoP2Kb8,
-    /// kb-p2 over KB⁶ (prover B only).
+    /// kb-p2 over KB⁶ (provers B and C only).
     KbP2Kb6,
-    /// kb-rpo over KB⁶ (prover B only).
+    /// kb-rpo over KB⁶ (provers B and C only).
     KbRpoKb6,
-    /// kb-rpo-p2 over KB⁶ (prover B only).
+    /// kb-rpo-p2 over KB⁶ (provers B and C only).
     KbRpoP2Kb6,
 }
 
@@ -253,7 +264,7 @@ impl SuiteExt {
         Self::KbRpoP2Kb8,
     ];
 
-    /// The three KoalaBear suites over KB⁶, in table order: prover B's alone
+    /// The three KoalaBear suites over KB⁶, in table order: provers B's and C's
     /// ([`Prover::check_takes`]), in neither [`Self::ALL`], [`Self::MIXED`]
     /// nor [`Self::every`]. A matrix run builds their rows when `--suites`
     /// names `kb6` ([`Self::select`]).
@@ -516,6 +527,10 @@ pub enum Section {
     /// WHIR's shape sweep beyond the matrix's edge, with its frontier
     /// (`crate::rows_whir`). Not in [`Section::ALL`].
     WhirExtended,
+    /// Prover C's blowups beyond the main matrix's, 64 and 128
+    /// (`crate::rows_c`). Not in [`Section::ALL`]: prover C only
+    /// ([`Section::C`]).
+    CExtended,
 }
 
 impl Section {
@@ -542,6 +557,10 @@ impl Section {
         Self::AirOpt,
     ];
 
+    /// Prover C's sections, in table order: no shape of a low-degree test to
+    /// sweep, its tuner choosing the stages, foldings and cap.
+    pub const C: [Self; 2] = [Self::Main, Self::CExtended];
+
     /// Prover B's sections with FRI, in table order (no model check, no AIR
     /// optimization).
     pub const FRI: [Self; 6] = [
@@ -561,6 +580,7 @@ impl Section {
             Prover::BFri => &Self::FRI,
             Prover::BStir => &Self::STIR,
             Prover::BWhir => &Self::WHIR,
+            Prover::C => &Self::C,
         }
     }
 
@@ -624,6 +644,7 @@ impl Section {
             Self::StirExtended => "stir-extended",
             Self::WhirShape => "whir-shape",
             Self::WhirExtended => "whir-extended",
+            Self::CExtended => "c-extended",
         }
     }
 
@@ -637,6 +658,7 @@ impl Section {
                 Self::StirExtended,
                 Self::WhirShape,
                 Self::WhirExtended,
+                Self::CExtended,
             ])
             .find(|s| s.name() == name)
     }
@@ -729,11 +751,57 @@ impl Spec {
         )
     }
 
+    /// Prover C's row of `section`, `statement`, `suite_ext`, `regime` and
+    /// `log_blowup`: its tuner chooses the stages, the foldings and the cap
+    /// (`pq_security::prover_c::tune`), grinding the queries at
+    /// `TUNE_QUERY_POW` bits and every other site at most
+    /// `TUNE_MAX_GRINDING`; the axes C has not (arity, final length, cap,
+    /// batching, coset leaves, first fold) are 0, powers and `false`.
+    pub fn of_c(
+        section: Section,
+        statement: Statement,
+        suite_ext: SuiteExt,
+        regime: Regime,
+        log_blowup: usize,
+    ) -> Self {
+        use pq_security::prover_c::{TUNE_MAX_GRINDING, TUNE_QUERY_POW};
+        Self {
+            section,
+            statement,
+            suite_ext,
+            regime: Some(regime),
+            log_blowup,
+            log_arity: 0,
+            log_final: 0,
+            cap: 0,
+            query_pow: TUNE_QUERY_POW,
+            max_grinding: TUNE_MAX_GRINDING,
+            prover: Prover::C,
+            batching: Batching::Powers,
+            coset_leaves: false,
+            log_first_folding: 0,
+        }
+    }
+
     /// The row's identifier in the CSV: prover A's as before; prover A2's
     /// the same prefixed by `a2|`; prover B's prefixed by its candidate
     /// (`b-fri|`, `b-stir|`, `b-whir|`), with its batching and input coset
-    /// leaves after, and STIR's or WHIR's first fold last (`ff1`).
+    /// leaves after, and STIR's or WHIR's first fold last (`ff1`); prover C's
+    /// `c|`, its section, statement, suite, extension, regime and blowup
+    /// alone ([`Self::of_c`]).
     pub fn key(&self) -> String {
+        if self.prover == Prover::C {
+            return format!(
+                "{}|{}|{}|{}|{}|{}|lb{}",
+                Prover::C.name(),
+                self.section.name(),
+                self.statement.name(),
+                self.suite_ext.suite(),
+                self.suite_ext.ext_name(),
+                self.regime.map_or("baseline", regime_name),
+                self.log_blowup,
+            );
+        }
         let a = format!(
             "{}|{}|{}|{}|{}|lb{}|a{}|f{}|c{}|qp{}|mg{}",
             self.section.name(),
@@ -763,12 +831,24 @@ impl Spec {
             p @ (Prover::BStir | Prover::BWhir) => {
                 format!("{}|ff{}", b(p), self.log_first_folding)
             }
+            Prover::C => unreachable!("prover C's key above"),
         }
     }
 
     /// The spec of identifier `key` ([`Self::key`]).
     pub fn from_key(key: &str) -> Option<Self> {
         let parts: Vec<&str> = key.split('|').collect();
+        if let [p, section, statement, suite, ext, regime, lb] = parts[..]
+            && p == Prover::C.name()
+        {
+            return Some(Self::of_c(
+                Section::from_name(section).filter(|s| Section::C.contains(s))?,
+                Statement::from_name(statement)?,
+                SuiteExt::from_names(suite, ext)?,
+                regime_from_name(regime)?,
+                lb.strip_prefix("lb")?.parse().ok()?,
+            ));
+        }
         let cl = |cl: &str| match cl {
             "cl0" => Some(false),
             "cl1" => Some(true),
