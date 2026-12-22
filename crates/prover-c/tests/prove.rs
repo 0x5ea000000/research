@@ -925,6 +925,21 @@ fn every_row_kb_rpo() {
     an_independent_verifier_agrees_on_every_row::<KbRpo, Kb5>();
 }
 
+/// Every proof-of-work witness of a decoded proof, in no particular order:
+/// the reduction's two, each stage's fold witnesses, each code switch's
+/// out-of-domain, query and batch witnesses, and the base case's two.
+fn witnesses<S: Suite, EF>(p: &mut CProof<S, EF>) -> Vec<&mut S::F> {
+    let mut out = vec![&mut p.reduction.zero_pow, &mut p.reduction.batch_pow];
+    for s in &mut p.iopp.switches {
+        out.extend(s.sumcheck.fold_pows.iter_mut());
+        out.extend([&mut s.ood_pow, &mut s.query_pow, &mut s.batch_pow]);
+    }
+    let last = &mut p.iopp.last;
+    out.extend(last.sumcheck.fold_pows.iter_mut());
+    out.extend([&mut last.base.batch_pow, &mut last.base.query_pow]);
+    out
+}
+
 /// At `pow_fold = 8` the reference verifier, which recomputes each fold
 /// witness's check at its place in the transcript (after its round's two
 /// coefficients, before `γ_{i,j}`), accepts the proof; each fold witness
@@ -967,9 +982,33 @@ where
             .collect()
     };
     assert_eq!(fold_pows(&proof), p.foldings);
-    // The reduction's two, three per code switch, two in the base case.
-    let witnesses = 2 + 3 * (n - 1) + 2 + fold_pows(&proof).iter().sum::<usize>();
-    assert_eq!(witnesses, 3 * n + 1 + p.foldings.iter().sum::<usize>());
+    // The decoded proof's witnesses, each its own element of the encoding:
+    // changing one changes the bytes of one base element, at an offset no
+    // other witness has; and there are `3n + 1 + Σ k_i` of them.
+    let e = elem_bytes::<S::F>();
+    let count = witnesses(&mut proof.clone()).len();
+    let mut offsets = HashSet::new();
+    for w in 0..count {
+        let mut bad = proof.clone();
+        *witnesses(&mut bad)[w] += S::F::ONE;
+        let changed = bad.to_bytes();
+        assert_eq!(changed.len(), good.len());
+        let diff: Vec<usize> = (0..good.len()).filter(|&i| good[i] != changed[i]).collect();
+        let (first, last) = (diff[0], diff[diff.len() - 1]);
+        assert!(
+            last - first < e,
+            "{}: witness {w} spans {first}..={last}",
+            S::NAME
+        );
+        offsets.insert(first);
+    }
+    assert_eq!(
+        offsets.len(),
+        count,
+        "{}: a witness shares an element",
+        S::NAME
+    );
+    assert_eq!(count, 3 * n + 1 + p.foldings.iter().sum::<usize>());
 
     for (i, &k) in p.foldings.iter().enumerate() {
         for j in 0..k {

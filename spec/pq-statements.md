@@ -5075,9 +5075,11 @@ are not CFW's:
   Lemma 3.20's `2^{k_i−j}·ϵ_mca(C_i, δ_i)`.
 - *Interleaved list size.* Every list size the errors carry is that of an interleaved
   code, `Λ(C_i^{≡K}, δ_i)`. In the proven Johnson regime the calculator bounds it by the
-  alphabet-free Johnson bound (V. Guruswami, *List Decoding of Error-Correcting Codes*,
-  LNCS 3282, 2004, Theorem 3.1), `δ(C_i)/((1 − δ_i)² − (1 − δ(C_i)))`, which reads only
-  the relative distance, the same for every `K`, and holds only where `(1 − δ_i)² > 1 −
-  δ(C_i)`; a configuration outside that range has no proven Johnson level. CFW Lemma 3.18
-  is not used. Below unique decoding a list holds one codeword, and the out-of-domain
-  entry, Lemma 9.1's union bound over the `C(⌊Λ⌋, 2)` pairs of a list, is zero.
+  alphabet-independent Johnson bound (V. Guruswami, *List Decoding of Error-Correcting
+  Codes*, LNCS 3282, 2004, Chapter 3), `δ(C_i)/((1 − δ_i)² − (1 − δ(C_i)))`, which reads
+  only the relative distance, the same for every `K`, and holds only where `(1 − δ_i)² >
+  1 − δ(C_i)`; a configuration outside that range has no proven Johnson level. CFW Lemma
+  3.18 is not used. The out-of-domain entry is Lemma 9.1's union bound over the
+  `C(⌊Λ⌋, 2)` pairs of a list, with `⌊Λ⌋` computed exactly. A list holds one codeword
+  below unique decoding, and in the conjectured regime by its heuristic; the out-of-domain
+  entry is then zero.

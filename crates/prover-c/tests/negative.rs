@@ -54,7 +54,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use circuits::{Instance, PATH, entropy, every_row, path};
+use circuits::{Instance, entropy, every_row, path};
 use common::params;
 use p3_field::{Algebra, ExtensionField, Field, PrimeCharacteristicRing, TwoAdicField};
 use pq_air::AirSuite;
@@ -475,8 +475,9 @@ fn a_wrong_masked_value() {
 }
 
 /// The first fold witness of stage 1, and of stage `n`, replaced by a value
-/// that fails its `pow_fold = 4` bits: the verifier refuses it at that site.
-/// The control: the honest proof is accepted.
+/// that fails its `pow_fold = 4` bits (the common configuration's): the
+/// verifier refuses it at that site. With one stage the two are one witness,
+/// tested once. The control: the honest proof is accepted.
 #[test]
 fn a_wrong_fold_witness_is_rejected() {
     fn run<S, EF>()
@@ -486,20 +487,20 @@ fn a_wrong_fold_witness_is_rejected() {
     {
         type Witness<S, EF> = Box<dyn Fn(&mut CProof<S, EF>) -> &mut <S as Suite>::F>;
         for stages in [1, 3] {
-            let mut run = Run::<S, EF>::honest(stages);
-            let mut p = run.cfg.params().clone();
-            p.pow.fold = 4;
-            run.cfg = CConfig::new(PATH, &(path::<S>(1).circuit)(), p).expect("legal");
+            let run = Run::<S, EF>::honest(stages);
+            assert_eq!(run.cfg.params().pow.fold, 4, "the common configuration");
             let good = run.prove(&run.variables, None);
             assert_eq!(run.verify(&good), Ok(()), "{}", S::NAME);
             let proof = CProof::<S, EF>::from_bytes(run.cfg.dims(), &good).expect("decodes");
-            let first: Witness<S, EF> = if stages == 1 {
-                Box::new(|p| &mut p.iopp.last.sumcheck.fold_pows[0])
-            } else {
-                Box::new(|p| &mut p.iopp.switches[0].sumcheck.fold_pows[0])
-            };
             let last: Witness<S, EF> = Box::new(|p| &mut p.iopp.last.sumcheck.fold_pows[0]);
-            for (stage, witness) in [(1, first), (stages, last)] {
+            let mut cases = Vec::new();
+            if stages > 1 {
+                let first: Witness<S, EF> =
+                    Box::new(|p| &mut p.iopp.switches[0].sumcheck.fold_pows[0]);
+                cases.push((1, first));
+            }
+            cases.push((stages, last));
+            for (stage, witness) in cases {
                 let refused = VerifyError::Stages(iopp::VerifyError::Pow {
                     stage,
                     site: "pow_fold",

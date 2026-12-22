@@ -91,7 +91,9 @@
 //!   3.20's union bound `K·ϵ_mca` is not used.
 //! - The out-of-domain term is Lemma 9.1's union bound over the pairs of
 //!   distinct codewords of the list, `C(⌊Λ_{i+1}⌋, 2)` of them (as prover
-//!   B's WHIR), so it is `0` (`+∞` bits) where the list holds one codeword.
+//!   B's WHIR), with `⌊Λ_{i+1}⌋` taken exactly in integers (in proven-JB
+//!   `Λ` is a rational of the lengths, often an integer), so it is `0`
+//!   (`+∞` bits) where the list holds one codeword.
 //! - `ε_ood,i = max{(deg_i − 1)/|EF|, 1/(|EF| − 1)}` (CFW Lemma 9.4: the
 //!   Reed–Solomon generator row of degree `deg_i − 1`, padded to perfect
 //!   privacy by a uniform nonzero `β_i`), `ε_zero,i = (t_i + 1)/|EF|` (the
@@ -110,9 +112,9 @@
 //!   2025/2051, Thm 9.2 at `d = 1`, BCIKS20's Johnson count), with BCHKS25
 //!   (ePrint 2025/2055, Thm 4.6) reported alongside
 //!   ([`Report::bchks25_bits`]) as for B's WHIR folds. Every list of C's
-//!   terms is of an interleaved code, and its size is the alphabet-free
+//!   terms is of an interleaved code, and its size is the alphabet-independent
 //!   Johnson bound (Guruswami, *List Decoding of Error-Correcting Codes*,
-//!   LNCS 3282, 2004, Thm 3.1), `Λ(C_i^{≡K}, δ_i) ≤ δ(C_i)/((1 − δ_i)² −
+//!   LNCS 3282, 2004, Chapter 3), `Λ(C_i^{≡K}, δ_i) ≤ δ(C_i)/((1 − δ_i)² −
 //!   (1 − δ(C_i)))`: it reads only the relative distance, which interleaving
 //!   keeps, so it holds for every `K`, and it lies below the base code's
 //!   Johnson list `m′/ρ_i` (ePrint 2024/390 Thm 3.4). It needs `(1 − δ_i)² >
@@ -237,7 +239,8 @@ pub const C_UDR_LABEL: &str = "proven-UDR (prover C: CFW26 round-by-round errors
 pub const C_JB_LABEL: &str = "proven-JB (prover C: CFW26 round-by-round errors, ePrint \
      2026/391; mutual correlated agreement from BCGM26, ePrint 2025/2051, Thm 9.2, with BCHKS25, \
      ePrint 2025/2055, Thm 4.6, alongside, interleaving-free by Jo26, ePrint 2026/891, Cor 4.5; \
-     interleaved list sizes from the alphabet-free Johnson bound, Guruswami 2004, Thm 3.1; hash \
+     interleaved list sizes from the alphabet-independent Johnson bound, Guruswami, LNCS 3282, \
+     2004, Chapter 3; hash \
      term additive)";
 /// The label of a conjectured report of C ([`Report::label`]).
 pub const C_CONJECTURED_LABEL: &str = "conjectured (prover C: random-words heuristic, DG25, \
@@ -820,6 +823,9 @@ struct Radii {
     /// `log2 ϵ_mca(C_i, δ_i)` (the probability, `|EF|` included), which is
     /// also `C_i^{≡K}`'s by Jo26 (module documentation).
     mca_log2: f64,
+    /// `⌊Λ(C_i^{≡K}, δ_i)⌋`, exactly: the codewords whose pairs CFW Lemma
+    /// 9.1 counts.
+    list_floor: u128,
     /// `0 < δ_i < δ(C_i)`, and in proven-JB `(1 − δ_i)² > 1 − δ(C_i)`.
     in_range: bool,
 }
@@ -839,32 +845,39 @@ impl Radii {
         let delta = 1.0 - alpha;
         let distance = s.code_distance();
         let mut in_range = alpha.is_finite() && alpha < 1.0 && delta > 0.0 && delta < distance;
-        let (list_log2, mca_log2) = match regime {
+        let (list_log2, list_floor, mca_log2) = match regime {
             Regime::ProvenJb => {
-                // The alphabet-free Johnson bound (Guruswami, LNCS 3282, Thm
-                // 3.1), of every interleaving of `C_i`: valid only where its
-                // denominator is positive.
-                let denominator = alpha * alpha - (1.0 - distance);
-                in_range &= denominator > 0.0;
-                let list = (distance / denominator).log2();
+                // The alphabet-independent Johnson bound (Guruswami, LNCS
+                // 3282, Chapter 3), of every interleaving of `C_i`: valid only
+                // where its denominator is positive. With `ρ_i = deg_i/m_i`
+                // and `1 − δ_i = (1 + 1/(2m′))·√ρ_i` it is the rational
+                // `4m′²(m_i − deg_i + 1)/(deg_i·(4m′ + 1) + 4m′²)`, whose
+                // floor is taken in integers: often an integer, which a
+                // floating-point quotient can land just below.
+                in_range &= alpha * alpha - (1.0 - distance) > 0.0;
+                let (mult2, deg) = (4 * mult as u128 * mult as u128, s.degree as u128);
+                let numerator = mult2 * ((1u128 << s.log_domain) + 1).saturating_sub(deg);
+                let denominator = deg * (4 * mult as u128 + 1) + mult2;
+                let list = (numerator as f64).log2() - (denominator as f64).log2();
                 let mca = match bound {
                     FoldBound::Bcgm26 => {
                         bciks20::count_log2_at(s.log_domain as f64, -rho.log2(), mult)
                     }
                     FoldBound::Bchks25 => bchks25_log2_at(m, s.degree as f64, delta),
                 };
-                (list, mca - b)
+                (list, numerator / denominator, mca - b)
             }
             // Unique decoding: the interleaved code has `C_i`'s minimum
             // distance and `δ_i < δ(C_i)/2`, so its list is a single
             // codeword; the conjectured regime keeps the unique-decoding
             // counts.
-            _ => (0.0, s.log_domain as f64 - b),
+            _ => (0.0, 1, s.log_domain as f64 - b),
         };
         Self {
             alpha,
             list_log2,
             mca_log2,
+            list_floor,
             in_range,
         }
     }
@@ -1004,10 +1017,10 @@ impl<'a> Config<'a> {
                 // CFW Lemma 9.4: the generator row of degree `deg_i − 1`,
                 // or a uniform nonzero pad.
                 let e_ood = (((s.degree - 1) as f64).log2() - b).max(-(field_size - 1.0).log2());
-                // CFW Lemma 9.1's pairs of distinct codewords, `C(⌊Λ⌋, 2)`:
-                // none of a list of one.
-                let count = next.exp2().floor();
-                let pairs = (count * (count - 1.0) / 2.0).log2();
+                // CFW Lemma 9.1's pairs of distinct codewords, `C(⌊Λ⌋, 2)`,
+                // counted in integers: none of a list of one.
+                let count = radii[i + 1].list_floor;
+                let pairs = ((count * count.saturating_sub(1) / 2) as f64).log2();
                 terms.push(at(STAGE_OOD_LABEL, pairs + e_ood, c.ood, pow.ood, round));
                 terms.push(query);
                 terms.push(at(
@@ -1463,5 +1476,63 @@ mod tests {
             );
             assert!(!report.passes_128, "{regime:?}");
         }
+    }
+
+    /// The out-of-domain term counts the pairs of `⌊Λ⌋` codewords exactly.
+    /// At these proven-JB stages the Johnson list `4m′²(m − deg + 1)/(deg·(4m′
+    /// + 1) + 4m′²)` is an integer, 6, 9 and 18, which a floating-point
+    /// quotient lands just below; the stage of `m = 2^16`, `deg = 20694`,
+    /// `m′ = 3`, put after stage 1 by hand, charges `C(6, 2) = 15` pairs.
+    #[test]
+    fn out_of_domain_pairs_floor_exactly() {
+        let shape = CShape {
+            log_witness: 14,
+            num_constraints: 1 << 14,
+            num_public: 4,
+        };
+        let hash = HashConfig::of_suite::<GlP2>();
+        let ext = Extension::GL3;
+        let params = CParams {
+            log_blowup: 1,
+            foldings: vec![2, 2],
+            queries: vec![30, 30],
+            pow: CPow::default(),
+            cap_height: 1,
+            salt: 3,
+        };
+        let mut dims = dims_for(&shape, &params, ext, &hash).expect("legal");
+        let at = |log_domain: usize, degree: usize| CStage {
+            log_domain,
+            degree,
+            rate: degree as f64 / (log_domain as f64).exp2(),
+            ..dims.stages[1]
+        };
+        let bits = ext.modulus_bits();
+        for (log_domain, degree, list) in [(16, 20694, 6), (11, 480, 9), (13, 1090, 18)] {
+            let r = Radii::of(
+                Regime::ProvenJb,
+                FoldBound::Bcgm26,
+                &at(log_domain, degree),
+                3,
+                bits,
+            );
+            assert!(r.in_range);
+            assert_eq!(r.list_floor, list, "2^{log_domain}, {degree}");
+            assert!((r.list_log2 - (list as f64).log2()).abs() < 1e-12);
+        }
+        dims.stages[1] = at(16, 20694);
+        let terms = Config::new(&dims).terms(Regime::ProvenJb, FoldBound::Bcgm26, 3);
+        let ood = terms
+            .iter()
+            .find(|t| t.label == STAGE_OOD_LABEL)
+            .expect("an out-of-domain term");
+        let b = bits as f64;
+        let e_ood = (((dims.stages[0].degree - 1) as f64).log2() - b).max(-(b.exp2() - 1.0).log2());
+        assert_eq!(ood.round, Some(1));
+        assert!(
+            (ood.bits - (-(15f64.log2() + e_ood))).abs() < 1e-9,
+            "{}",
+            ood.bits
+        );
     }
 }

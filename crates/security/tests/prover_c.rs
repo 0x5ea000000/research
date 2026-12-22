@@ -184,8 +184,8 @@ fn hand_agreement(regime: Regime, rho: f64, log_domain: usize, mult: usize, bits
 }
 
 /// `log2 Λ(C_i^{≡K}, δ_i)`: 1 below unique decoding and in the conjectured
-/// regime; in proven-JB the alphabet-free Johnson bound (Guruswami, LNCS
-/// 3282, Thm 3.1), which reads only the relative distance and so holds for
+/// regime; in proven-JB the alphabet-independent Johnson bound (Guruswami,
+/// LNCS 3282, 2004, Chapter 3), which reads only the relative distance and so holds for
 /// the interleaved code as for `C_i`: `Λ ≤ d/((1 − δ)² − (1 − d))` with
 /// `d = δ(C_i)`, for every `K`.
 fn hand_interleaved_list(regime: Regime, s: &HandStage, alpha: f64) -> f64 {
@@ -194,6 +194,21 @@ fn hand_interleaved_list(regime: Regime, s: &HandStage, alpha: f64) -> f64 {
     }
     let d = s.code_distance();
     (d / (alpha * alpha - (1.0 - d))).log2()
+}
+
+/// `⌊Λ(C_i^{≡K}, δ_i)⌋` exactly: 1 below unique decoding and in the
+/// conjectured regime; in proven-JB the Johnson bound above at `(1 − δ)² =
+/// ((2m′ + 1)/(2m′))²·deg/m` and `d = (m − deg + 1)/m`, multiplied through
+/// by `4m′²·m`: `4m′²(m − deg + 1)/((2m′ + 1)²·deg − 4m′²(deg − 1))`, an
+/// integer quotient.
+fn hand_list_floor(regime: Regime, s: &HandStage, mult: usize) -> u64 {
+    if regime != Regime::ProvenJb {
+        return 1;
+    }
+    let (m, deg, mult) = (1u64 << s.log_domain, s.degree as u64, mult as u64);
+    let num = 4 * mult * mult * (m - deg + 1);
+    let den = (2 * mult + 1).pow(2) * deg - 4 * mult * mult * (deg - 1);
+    num / den
 }
 
 /// `log2(ϵ_mca(C_i, δ_i)·|EF|)`: the domain size in unique decoding and the
@@ -282,13 +297,13 @@ fn hand_terms(
             // `max{ε_zero, ε^{1,r}_mat}` of CFW Lemma 9.4: the generator
             // row of degree `deg_i − 1`, or a uniform nonzero pad.
             let e_ood = (((s.degree - 1) as f64).log2() - b).max(-(b.exp2() - 1.0).log2());
-            // CFW Lemma 9.1: `C(Λ, 2)` pairs of the list's integer count,
-            // none when it holds one codeword.
-            let count = list[i + 1].exp2().floor();
-            let ood = if count < 2.0 {
+            // CFW Lemma 9.1: `C(⌊Λ⌋, 2)` pairs of the list's integer
+            // count, none when it holds one codeword.
+            let count = hand_list_floor(regime, &stages[i + 1], mult[i + 1]);
+            let ood = if count < 2 {
                 f64::INFINITY
             } else {
-                -((count * (count - 1.0) / 2.0).log2() + e_ood) + co
+                -(((count * (count - 1) / 2) as f64).log2() + e_ood) + co
             };
             out.push((STAGE_OOD_LABEL, Some(i + 1), ood));
             out.push((
@@ -401,8 +416,8 @@ fn terms_match_the_paper() {
     }
 }
 
-/// The interleaved list of proven-JB is the alphabet-free Johnson bound
-/// (Guruswami, LNCS 3282, Thm 3.1) on GL³ at blowup 16 and `m′ = 3`: read
+/// The interleaved list of proven-JB is the alphabet-independent Johnson bound
+/// (Guruswami, LNCS 3282, 2004, Chapter 3) on GL³ at blowup 16 and `m′ = 3`: read
 /// from each stage's mask-sum term (`Λ_i/|EF|`, no grinding site), it is
 /// `δ(C_i)/((1 − δ_i)² − (1 − δ(C_i)))`, and below the base code's Johnson
 /// list `m′/ρ_i` (ePrint 2024/390 Thm 3.4).
