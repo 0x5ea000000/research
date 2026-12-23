@@ -51,6 +51,8 @@ pub struct PowSites {
     pub batch: usize,
     /// Before each set of query indices.
     pub query: usize,
+    /// Before each fold challenge `γ_{i,j}`, of every stage.
+    pub fold: usize,
 }
 
 /// The configuration of §14.2 but its constants; stage `i` is at index
@@ -75,7 +77,7 @@ pub struct CParams {
 
 impl CParams {
     /// The configuration list of §14.2, item 3, over an extension of degree
-    /// `k`: `11 + 3·n` integers, without the count that prefixes it in the
+    /// `k`: `12 + 3·n` integers, without the count that prefixes it in the
     /// binding.
     pub fn config_list(&self, k: usize) -> Vec<usize> {
         let PowSites {
@@ -83,9 +85,11 @@ impl CParams {
             ood,
             batch,
             query,
+            fold,
         } = self.pow;
         let mut list = vec![k, D_R1CS, D_S, self.foldings.len(), self.aux];
-        list.extend([self.salt_elems, self.cap_height, zero, ood, batch, query]);
+        list.extend([self.salt_elems, self.cap_height]);
+        list.extend([zero, ood, batch, query, fold]);
         for part in [&self.foldings, &self.log_domains, &self.queries] {
             list.extend(part);
         }
@@ -294,6 +298,7 @@ impl Dims {
             ("pow_ood", pow.ood),
             ("pow_batch", pow.batch),
             ("pow_query", pow.query),
+            ("pow_fold", pow.fold),
         ];
 
         for value in params.config_list(k) {

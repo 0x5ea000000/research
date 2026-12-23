@@ -27,6 +27,9 @@
 //! - `a_zeroed_class_is_caught`: with one class of the prover's randomness
 //!   set to zero, one at a time, which of the two comparisons fails, asserted
 //!   class by class: the evidence that the tests can fail.
+//! - `programmed_runs_refuse_any_grinding`: the simulator and the programmed
+//!   prover refuse a configuration with one bit at any site, `pow_fold`
+//!   included.
 //!
 //! What these tests do **not** show (spec §14.6, *What is CFW's and what is
 //! C's own*): Theorem 12.2's proof is a sketch, the base-field first oracle
@@ -999,4 +1002,42 @@ fn a_zeroed_class_is_caught() {
         13,
         "every class in both cases, pads in the second only"
     );
+}
+
+/// One bit at any one site, `pow_fold` included: the simulator and the
+/// programmed prover refuse the configuration before anything else.
+#[test]
+fn programmed_runs_refuse_any_grinding() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    type S = KbP2;
+    let circuit = pair_circuit::<S>();
+    let log_witness = circuit.r1cs().log_witness();
+    let sites: [fn(&mut PowSites); 5] = [
+        |p| p.zero = 1,
+        |p| p.ood = 1,
+        |p| p.batch = 1,
+        |p| p.query = 1,
+        |p| p.fold = 1,
+    ];
+    for (i, site) in sites.into_iter().enumerate() {
+        let mut p = zk_params::<<S as Suite>::F>(5, log_witness, &[2, 2], &[4, 3], 1);
+        site(&mut p.pow);
+        let cfg = CConfig::<S, Kb5>::new(STATEMENT, &circuit, p).expect("legal");
+        let refused = |run: &dyn Fn()| {
+            let payload = catch_unwind(AssertUnwindSafe(run)).expect_err("refused");
+            let message = payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|m| m.to_string()))
+                .unwrap_or_default();
+            assert!(message.contains("grinds nowhere"), "site {i}: {message}");
+        };
+        refused(&|| {
+            cfg.simulate(&[], &[], [0; 32]);
+        });
+        refused(&|| {
+            let _ = cfg.prove_programmed(&[], &[], &[], || Ok([0; 32]), &[], &Faults::default());
+        });
+    }
 }

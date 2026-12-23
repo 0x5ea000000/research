@@ -4510,6 +4510,7 @@ fn every_c_figure_comes_from_pq_security() {
                 slashed(dims.stages.iter().map(|s| s.log_domain).collect())
             );
             assert_eq!(rec.get("g_query"), params.pow.query.to_string());
+            assert_eq!(rec.get("g_fold"), params.pow.fold.to_string());
             assert_eq!(rec.get("cap"), params.cap_height.to_string());
             checked += 1;
         }

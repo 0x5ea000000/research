@@ -19,6 +19,8 @@
 //!   gives the same verdict, reason included, on the honest proofs and on
 //!   1 000 sampled mutations per suite (200 in debug builds); `every_row_*`:
 //!   likewise on a circuit with every kind of row, 100 mutations (20).
+//! - `fold_witnesses_meet_their_difficulty_*`: at 8 bits, against the
+//!   reference verifier, with the proof's count of witnesses.
 //! - `size_equals_the_calculators`.
 //!
 //! The parameters are taken by hand; no security claim is made on them.
@@ -240,6 +242,7 @@ fn neighbours(p: &CParams) -> Vec<(&'static str, CParams)> {
     with("pow_ood", &|p| p.pow.ood += 1);
     with("pow_batch", &|p| p.pow.batch += 1);
     with("pow_query", &|p| p.pow.query += 1);
+    with("pow_fold", &|p| p.pow.fold += 1);
     with("k_1", &|p| p.foldings[0] += 1);
     with("k_2", &|p| p.foldings[1] += 1);
     with("k_3", &|p| p.foldings[2] -= 1);
@@ -279,9 +282,10 @@ where
             p.pow.ood,
             p.pow.batch,
             p.pow.query,
+            p.pow.fold,
         ]);
         v.extend(p.foldings.iter().chain(&p.log_domains).chain(&p.queries));
-        assert_eq!(v.len(), 11 + 3 * p.foldings.len());
+        assert_eq!(v.len(), 12 + 3 * p.foldings.len());
         [vec![v.len()], v].concat().into_iter().map(f).collect()
     };
     let whole = |p: &CParams| {
@@ -789,6 +793,19 @@ fn mutate(bytes: &mut Vec<u8>, r: &mut rand::rngs::StdRng) {
     }
 }
 
+/// The reference's configuration of `p`.
+fn reference_params(p: &CParams) -> Params {
+    Params {
+        aux: p.aux,
+        salt: p.salt_elems,
+        cap: p.cap_height,
+        pow: [p.pow.zero, p.pow.ood, p.pow.batch, p.pow.query, p.pow.fold],
+        k: p.foldings.clone(),
+        log_m: p.log_domains.clone(),
+        t: p.queries.clone(),
+    }
+}
+
 /// Fewer in debug builds, where the reference's verifications are slow.
 const MUTATIONS: usize = if cfg!(debug_assertions) { 200 } else { 1000 };
 
@@ -809,15 +826,7 @@ where
     let mut reasons = BTreeMap::new();
     for (p, count) in configurations {
         let cfg = CConfig::<S, EF>::new(inst.id, &(inst.circuit)(), p.clone()).expect("legal");
-        let params = Params {
-            aux: p.aux,
-            salt: p.salt_elems,
-            cap: p.cap_height,
-            pow: [p.pow.zero, p.pow.ood, p.pow.batch, p.pow.query],
-            k: p.foldings,
-            log_m: p.log_domains,
-            t: p.queries,
-        };
+        let params = reference_params(&p);
         let proof = cfg
             .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(3))
             .expect("proves")
@@ -914,6 +923,117 @@ fn every_row_kb_p2() {
 #[test]
 fn every_row_kb_rpo() {
     an_independent_verifier_agrees_on_every_row::<KbRpo, Kb5>();
+}
+
+/// Every proof-of-work witness of a decoded proof, in no particular order:
+/// the reduction's two, each stage's fold witnesses, each code switch's
+/// out-of-domain, query and batch witnesses, and the base case's two.
+fn witnesses<S: Suite, EF>(p: &mut CProof<S, EF>) -> Vec<&mut S::F> {
+    let mut out = vec![&mut p.reduction.zero_pow, &mut p.reduction.batch_pow];
+    for s in &mut p.iopp.switches {
+        out.extend(s.sumcheck.fold_pows.iter_mut());
+        out.extend([&mut s.ood_pow, &mut s.query_pow, &mut s.batch_pow]);
+    }
+    let last = &mut p.iopp.last;
+    out.extend(last.sumcheck.fold_pows.iter_mut());
+    out.extend([&mut last.base.batch_pow, &mut last.base.query_pow]);
+    out
+}
+
+/// At `pow_fold = 8` the reference verifier, which recomputes each fold
+/// witness's check at its place in the transcript (after its round's two
+/// coefficients, before `γ_{i,j}`), accepts the proof; each fold witness
+/// changed until it fails is refused at that site by both verifiers; and the
+/// proof holds `3n + 1 + Σ k_i` witnesses.
+fn fold_witnesses_meet_their_difficulty<S, EF>()
+where
+    S: AirSuite<F: TwoAdicField + Ord>,
+    EF: BExt<S::F>,
+{
+    let inst = path::<S>(1);
+    let mut p = inst.config::<EF>().params().clone();
+    p.pow.fold = 8;
+    let cfg = CConfig::<S, EF>::new(PATH, &(inst.circuit)(), p.clone()).expect("legal");
+    let bytes = inst.byte_inputs();
+    let good = cfg
+        .prove_with_entropy(&inst.publics, &inst.witness, &bytes, entropy(1))
+        .expect("proves")
+        .bytes;
+    let system = System::<S>::new((inst.circuit)().r1cs().digest_input());
+    let params = reference_params(&p);
+    let both = |proof: &[u8]| {
+        let ours = cfg
+            .verify(&inst.publics, &bytes, proof)
+            .map_err(|e| reason(&e));
+        let theirs =
+            reference::verify::<S, EF>(&system, &params, PATH.name(), &bytes, &inst.publics, proof);
+        assert_eq!(ours, theirs);
+        ours
+    };
+    assert_eq!(both(&good), Ok(()), "{}", S::NAME);
+
+    let proof = CProof::<S, EF>::from_bytes(cfg.dims(), &good).expect("decodes");
+    let n = p.foldings.len();
+    let fold_pows = |p: &CProof<S, EF>| -> Vec<usize> {
+        let stages = p.iopp.switches.iter().map(|s| &s.sumcheck);
+        stages
+            .chain([&p.iopp.last.sumcheck])
+            .map(|s| s.fold_pows.len())
+            .collect()
+    };
+    assert_eq!(fold_pows(&proof), p.foldings);
+    // The decoded proof's witnesses, each its own element of the encoding:
+    // changing one changes the bytes of one base element, at an offset no
+    // other witness has; and there are `3n + 1 + Σ k_i` of them.
+    let e = elem_bytes::<S::F>();
+    let count = witnesses(&mut proof.clone()).len();
+    let mut offsets = HashSet::new();
+    for w in 0..count {
+        let mut bad = proof.clone();
+        *witnesses(&mut bad)[w] += S::F::ONE;
+        let changed = bad.to_bytes();
+        assert_eq!(changed.len(), good.len());
+        let diff: Vec<usize> = (0..good.len()).filter(|&i| good[i] != changed[i]).collect();
+        let (first, last) = (diff[0], diff[diff.len() - 1]);
+        assert!(
+            last - first < e,
+            "{}: witness {w} spans {first}..={last}",
+            S::NAME
+        );
+        offsets.insert(first);
+    }
+    assert_eq!(
+        offsets.len(),
+        count,
+        "{}: a witness shares an element",
+        S::NAME
+    );
+    assert_eq!(count, 3 * n + 1 + p.foldings.iter().sum::<usize>());
+
+    for (i, &k) in p.foldings.iter().enumerate() {
+        for j in 0..k {
+            let refused = (1..=64u64).any(|delta| {
+                let mut bad = proof.clone();
+                let witness = match bad.iopp.switches.get_mut(i) {
+                    Some(s) => &mut s.sumcheck.fold_pows[j],
+                    None => &mut bad.iopp.last.sumcheck.fold_pows[j],
+                };
+                *witness += S::F::from_u64(delta);
+                both(&bad.to_bytes()) == Err(Reason::Pow(i + 1, "pow_fold"))
+            });
+            assert!(refused, "{}, stage {}, round {j}", S::NAME, i + 1);
+        }
+    }
+}
+
+#[test]
+fn fold_witnesses_meet_their_difficulty_gl() {
+    fold_witnesses_meet_their_difficulty::<GlP2, Gl3>();
+}
+
+#[test]
+fn fold_witnesses_meet_their_difficulty_kb() {
+    fold_witnesses_meet_their_difficulty::<KbRpo, Kb5>();
 }
 
 /// The whole proof against the calculator's size model: every part that the
@@ -1056,7 +1176,7 @@ suite_tests!(
     GlRpoP2,
     Gl3,
     Extension::GL3,
-    "7697aef278fb56c635b8e8bedc2954847e7b0a5a7b8afada9c04a0e93a38421b",
+    "9d7661535a92d5e82069bb4e17fdfe4f3dd202255035db522dcbee1d27432c08",
     [
         &[
             1001214007531124482,
@@ -1084,7 +1204,7 @@ suite_tests!(
     GlRpoP2,
     Gl3,
     Extension::GL3,
-    "0cb2a278994490b7210693e8fef2e4ff789fb800d7cc1df4f4349b9b598da4e0",
+    "9096f24c8cc1b8c818b1840013ff183d122df7dafcd175e2db4bc0630ff3b57c",
     [
         &[
             10537448276279739637,
@@ -1112,7 +1232,7 @@ suite_tests!(
     KbRpoP2,
     Kb5,
     Extension::KB5,
-    "bd21fa267ccd1edcea1b3b41ab77977994e994928695c76ca82bd3d521707a40",
+    "398b1ebee3f6c25d528e54c0d02306ad7a2d15d5ecda12b35d5fc139e73152b3",
     [
         &[
             92008236, 1264902218, 1582185813, 131778966, 1732641060, 1067107973, 1757040569,
@@ -1134,7 +1254,7 @@ suite_tests!(
     KbRpoP2,
     Kb5,
     Extension::KB5,
-    "a6375d22ee23ef641c4ea6591c97c7753d4476434a2645f3cae0e2cc1079eb3a",
+    "edbddd936739f04dad257ea7c081dd93489fdf272a05a1d85571d6b1fb9d12e0",
     [
         &[
             1023502151, 574324601, 639269280, 762442173, 183609885, 1884677019, 629982052,
@@ -1156,7 +1276,7 @@ suite_tests!(
     GlRpo,
     Gl3,
     Extension::GL3,
-    "37db3925ccd131ce391507900242b57bb8627fc4d20b48d7c244f9fc8bd9c503",
+    "2471c2b7958e73c84ba41479f9027380e462f8bc85bd2a7b817ef51f8a5fc41f",
     [
         &[
             18069906606227680477,
@@ -1184,7 +1304,7 @@ suite_tests!(
     KbRpo,
     Kb5,
     Extension::KB5,
-    "cce2ac7e38c724c38c610d696de7cad62d990a6893f95327eb2ab42e1e1f30ca",
+    "448b4377d989f9ad26ed8bff18df75e30c2dfbeae7f71f0b057894c21a64eb52",
     [
         &[
             1709780944, 1059126936, 259714453, 953292472, 1444405196, 1766544504, 1864123753,

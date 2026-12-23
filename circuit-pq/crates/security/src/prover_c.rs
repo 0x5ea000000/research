@@ -61,23 +61,39 @@
 //! | [`SUMCHECK_LAST_LABEL`] | `Λ_1·(d_r1cs − 1)/(\|EF\| − 2)` | Thm 12.2, coordinate 3 | none |
 //! | [`ZERO_EVADER_LABEL`] | `Λ_1·3/\|EF\|` | Thm 12.2, coordinate 4 | `pow_batch` |
 //! | [`STAGE_MASK_LABEL`] | `Λ_i/\|EF\|` | Thm 9.12 / 8.1, coordinate 1 | none |
-//! | [`STAGE_FOLD_LABEL`] | `max_j (2^{k_i−j}·mca_i + Λ_i·(d_s − 1)/\|EF\|)` | Thm 9.12 / 8.1, coordinate 2 | none |
-//! | [`STAGE_OOD_LABEL`] | `Λ_{i+1}²/2·ε_ood,i` | Thm 9.12, coordinate 3 | `pow_ood` |
+//! | [`STAGE_FOLD_LABEL`] | `mca_i + Λ_i·(d_s − 1)/\|EF\|` | Thm 9.12 / 8.1, coordinate 2 | `pow_fold` |
+//! | [`STAGE_OOD_LABEL`] | `C(⌊Λ_{i+1}⌋, 2)·ε_ood,i` | Thm 9.12, coordinate 3 (Lemma 9.1) | `pow_ood` |
 //! | [`STAGE_QUERY_LABEL`] | `(1 − δ_i)^{t_i}` | Thm 9.12 / 8.1, last coordinate | `pow_query` |
 //! | [`STAGE_BATCH_LABEL`] | `Λ_{i+1}·ε_zero,i` | Thm 9.12, last coordinate | `pow_batch` |
 //! | [`BASE_LABEL`] | `mca_n + Λ_n/\|EF\|` | Thm 8.1, coordinate 3 | `pow_batch` |
 //!
 //! - The `log ℓ` entries of Theorem 12.2's second coordinate have one bound,
-//!   so they are one term; the fold entries of a stage are the largest over
-//!   `j ∈ [k_i]`, as prover B's WHIR folds are the largest over `s`.
+//!   so they are one term; so do the `k_i` fold entries of a stage, each
+//!   preceded by its own `pow_fold` witness (spec §14.6, *Protocol order*),
+//!   once the interleaving is free (below). The stage-mask term has no site:
+//!   `pow_fold` does not precede `ε_i`.
 //! - Theorem 9.12's last coordinate is `(1 − δ_i)^{t_i} + Λ(C',δ')·ε_zero,i`,
 //!   whose two summands belong to two rounds of §14.6 with two grinding
 //!   sites (`pow_query` before the indices, `pow_batch` before `ρ_i`); each
 //!   is a term of its own, as prover B keeps the fold and query phases
 //!   apart so that each carries its own site.
-//! - `ϵ_mca(C_i^{≡K}, δ_i) ≤ K·ϵ_mca(C_i, δ_i)` is CFW Lemma 3.20 (the
-//!   union bound it proves, not the `2·ϵ_mca` of Jo26 it cites); the fold
-//!   entry of round `j` interleaves `K = 2^{k_i−j}` rows.
+//! - The fold entry of round `j` is the MCA error of `C_i^{≡K}`, `K =
+//!   2^{k_i−j}`, which is `mca_i` whatever `K`: Jo26 (Sunghyeon Jo, ePrint
+//!   2026/891, Thm 4.4 and Cor 4.5) proves `ε_G(C^{≡s}, δ) = ε_G(C, δ)` for
+//!   every `F_q`-additive code `C`, every `s ≥ 1` and `δ ∈ (0, 1)`, when
+//!   the generator `G` has at most `q` seeds, as the affine line `γ ↦ (1,
+//!   γ)` over `F_q` has; its Definition 2.6 is CFW's Definition 3.19 (the
+//!   combination and the rows tested on the same coordinate set). C meets
+//!   it with `q = |EF|`: `γ_{i,j}` is drawn from all of `EF` (§14.6,
+//!   *Notation*), every stage's code is `EF`-linear (stage 1 read as
+//!   `RS_1^EF`, *What is C's own*), and the fold's generator `(1 − γ, γ)`
+//!   has the error of `(1, γ)` (CFW, after Definition 3.19). CFW Lemma
+//!   3.20's union bound `K·ϵ_mca` is not used.
+//! - The out-of-domain term is Lemma 9.1's union bound over the pairs of
+//!   distinct codewords of the list, `C(⌊Λ_{i+1}⌋, 2)` of them (as prover
+//!   B's WHIR), with `⌊Λ_{i+1}⌋` taken exactly in integers (in proven-JB
+//!   `Λ` is a rational of the lengths, often an integer), so it is `0`
+//!   (`+∞` bits) where the list holds one codeword.
 //! - `ε_ood,i = max{(deg_i − 1)/|EF|, 1/(|EF| − 1)}` (CFW Lemma 9.4: the
 //!   Reed–Solomon generator row of degree `deg_i − 1`, padded to perfect
 //!   privacy by a uniform nonzero `β_i`), `ε_zero,i = (t_i + 1)/|EF|` (the
@@ -91,23 +107,28 @@
 //!   interleaved code having the same minimum distance as `C_i` and
 //!   `δ_i < δ(C_i)/2`; `mca_i = m_i/|EF|` (BCIKS20, ePrint 2020/654:
 //!   correlated agreement below unique decoding, where it is mutual).
-//! - **Proven-JB** at multiplicity `m′`: `1 − δ_i = (1 + 1/(2m′))·√ρ_i`,
-//!   `Λ(C_i, δ_i) = m′/ρ_i` (ePrint 2024/390 Thm 3.4) and `mca_i =
-//!   (m′ + ½)^7·m_i²/(3ρ_i^{3/2})/|EF|` (BCGM26, ePrint 2025/2051, Thm 9.2
-//!   at `d = 1`, BCIKS20's Johnson count), with BCHKS25 (ePrint 2025/2055,
-//!   Thm 4.6) reported alongside ([`Report::bchks25_bits`]) as for B's WHIR
-//!   folds. The interleaved list size is CFW Lemma 3.18 (GGR11),
-//!   `binom(b + r, r)·Λ(C_i, δ_i)^r` with `b = ⌈δ_i/(δ(C_i) − δ_i)⌉` and
-//!   `r = ⌈log2(δ(C_i)/(δ(C_i) − δ_i))⌉` — a term prover B does not have,
-//!   and the one that dominates C's proven-JB figures at a small rate.
+//! - **Proven-JB** at multiplicity `m′`: `1 − δ_i = (1 + 1/(2m′))·√ρ_i`
+//!   and `mca_i = (m′ + ½)^7·m_i²/(3ρ_i^{3/2})/|EF|` (BCGM26, ePrint
+//!   2025/2051, Thm 9.2 at `d = 1`, BCIKS20's Johnson count), with BCHKS25
+//!   (ePrint 2025/2055, Thm 4.6) reported alongside
+//!   ([`Report::bchks25_bits`]) as for B's WHIR folds. Every list of C's
+//!   terms is of an interleaved code, and its size is the alphabet-independent
+//!   Johnson bound (Guruswami, *List Decoding of Error-Correcting Codes*,
+//!   LNCS 3282, 2004, Chapter 3), `Λ(C_i^{≡K}, δ_i) ≤ δ(C_i)/((1 − δ_i)² −
+//!   (1 − δ(C_i)))`: it reads only the relative distance, which interleaving
+//!   keeps, so it holds for every `K`, and it lies below the base code's
+//!   Johnson list `m′/ρ_i` (ePrint 2024/390 Thm 3.4). It needs `(1 − δ_i)² >
+//!   1 − δ(C_i)` strictly, which C's radius meets (`(1 − δ_i)² > ρ_i`) and
+//!   which is checked with the range below.
 //! - **Conjectured**: the random-words heuristic (DG25, ePrint 2025/2010,
 //!   §1.5) as B's, `1 − δ_i = ρ_i + ρ_i·log2(e/ρ_i)/log2|EF|`, list size 1
 //!   and the unique-decoding counts.
 //!
 //! Every stage needs `0 < δ_i < δ(C_i) = 1 − (deg_i − 1)/m_i` strictly (CFW
 //! states each bound for `δ ∈ (0, δ(C_i))`, and §14's base-field argument
-//! rests on it at stage 1): where it fails the report carries one 0-bit
-//! term, [`OUT_OF_RANGE_LABEL`], and fails closed.
+//! rests on it at stage 1), and in proven-JB the Johnson bound's `(1 − δ_i)²
+//! > 1 − δ(C_i)`: where either fails the report carries one 0-bit term,
+//! [`OUT_OF_RANGE_LABEL`], and fails closed.
 //!
 //! # What is C's own
 //!
@@ -123,16 +144,18 @@
 //!
 //! # Grinding
 //!
-//! Four sites ([`CPow`]): `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`,
-//! `3n + 1` witnesses in a proof. A `g`-bit grind is credited `log2 p −
-//! log2(⌊(p − 1)/2^g⌋ + 1)`, and `g` is refused above the field's cap
+//! Five sites ([`CPow`]): `pow_zero`, `pow_ood`, `pow_batch`, `pow_query`
+//! and `pow_fold` (before every fold challenge `γ_{i,j}`), `3n + 1 + Σ k_i`
+//! witnesses in a proof. A `g`-bit grind is credited `log2 p − log2(⌊(p −
+//! 1)/2^g⌋ + 1)`, and `g` is refused above the field's cap
 //! ([`crate::pow::max_pow_bits`]: `λ_g ≥ 89`, 24 bits on KoalaBear and 57 on
 //! Goldilocks), which is §14's refusal. [`tune`] grinds no site beyond
 //! [`TUNE_MAX_GRINDING`]. The shared [`Grinding`] of provers A and B has no
-//! zerocheck site, so [`Report::per_site`] carries C's out-of-domain, batch
-//! and query bits only; every term carries its own credited bits in
-//! [`Term::grinding`], the zerocheck's included, and [`CParams::pow`] is the
-//! whole configuration.
+//! zerocheck site, so [`Report::per_site`] carries C's out-of-domain, batch,
+//! query and fold bits (the last as the folding challenges' site,
+//! [`Grinding::commit_per_round`]); every term carries its own credited bits
+//! in [`Term::grinding`], the zerocheck's included, and [`CParams::pow`] is
+//! the whole configuration.
 
 use core::ops::RangeInclusive;
 
@@ -173,8 +196,8 @@ pub const ZERO_EVADER_LABEL: &str = "c-zero-evader";
 /// A stage's mask sum and batching randomness, Thm 9.12's / 8.1's first
 /// coordinate (no site).
 pub const STAGE_MASK_LABEL: &str = "c-stage-mask-sum";
-/// A stage's sumcheck folds, Thm 9.12's / 8.1's second coordinate (no
-/// site).
+/// A stage's sumcheck folds, Thm 9.12's / 8.1's second coordinate (site
+/// `pow_fold`).
 pub const STAGE_FOLD_LABEL: &str = "c-stage-fold";
 /// A code switch's out-of-domain sample, Thm 9.12's third coordinate (site
 /// `pow_ood`).
@@ -201,17 +224,37 @@ pub const C_OWN_STEPS: [&str; 4] = [
     "salted Merkle leaves in place of CFW Appendix B: seeds of t_i coordinates, not t_i + 1",
     "the joining of the reduction and the first stage with a_1 > 0 and a stage-1 claim d_1, which \
      CFW Thm 10.2 carries and its §11 instantiation sets to zero",
-    "the non-interactive compilation: the duplex of spec §1.5, the four grinding sites and the \
+    "the non-interactive compilation: the duplex of spec §1.5, the five grinding sites and the \
      restarts, as for provers A, A2 and B; and CFW's own proof of Thm 12.2 is a sketch",
 ];
 
-/// What C's proven-JB and conjectured figures rest on, beyond
-/// [`Regime::label_for`] (which names the STARK-level bounds of provers A
-/// and B, of which C has no term).
-pub const C_REGIME_NOTE: &str = "prover C: mutual correlated agreement from BCGM26 (ePrint \
-     2025/2051, Thm 9.2) in proven-JB, with BCHKS25 (ePrint 2025/2055, Thm 4.6) alongside, and \
-     interleaved list sizes from CFW Lemma 3.18 (GGR11); BCIKS20 unique-decoding counts in \
-     proven-UDR and the conjectured regime";
+/// The label of a proven-UDR report of C ([`Report::label`]).
+pub const C_UDR_LABEL: &str = "proven-UDR (prover C: CFW26 round-by-round errors, ePrint \
+     2026/391; BCIKS20 unique-decoding correlated agreement, interleaving-free by Jo26, ePrint \
+     2026/891, Cor 4.5; list size 1; hash term additive)";
+/// The label of a proven-JB report of C ([`Report::label`]). The
+/// STARK-level bounds [`Regime::label_for`] names for provers A and B are
+/// none of C's: C has no term of theirs and no out-of-domain step on
+/// committed columns.
+pub const C_JB_LABEL: &str = "proven-JB (prover C: CFW26 round-by-round errors, ePrint \
+     2026/391; mutual correlated agreement from BCGM26, ePrint 2025/2051, Thm 9.2, with BCHKS25, \
+     ePrint 2025/2055, Thm 4.6, alongside, interleaving-free by Jo26, ePrint 2026/891, Cor 4.5; \
+     interleaved list sizes from the alphabet-independent Johnson bound, Guruswami, LNCS 3282, \
+     2004, Chapter 3; hash \
+     term additive)";
+/// The label of a conjectured report of C ([`Report::label`]).
+pub const C_CONJECTURED_LABEL: &str = "conjectured (prover C: random-words heuristic, DG25, \
+     ePrint 2025/2010, §1.5, at the query radius; list size 1 and the unique-decoding counts; no \
+     known attack, not a proof)";
+
+/// The label of a report of C in `regime`.
+pub const fn label(regime: Regime) -> &'static str {
+    match regime {
+        Regime::ProvenUdr => C_UDR_LABEL,
+        Regime::ProvenJb => C_JB_LABEL,
+        Regime::Conjectured => C_CONJECTURED_LABEL,
+    }
+}
 
 /// The computational assumption of C's zero knowledge (spec §14.5).
 pub const BULK_RNG_ASSUMPTION: &str = "the bulk generators are secure PRGs: an attempt forks \
@@ -233,9 +276,9 @@ pub const TUNE_MAX_GRINDING: usize = 16;
 /// limit: the query term is the one the proof pays for.
 pub const TUNE_QUERY_POW: usize = 16;
 /// The Johnson multiplicities the proven-JB search scans, a geometric
-/// ladder of `[3, LDR_M_CAP]`: C's terms carry `Λ²` and `Λ^r` factors that
-/// grow with `m′` while the radius improves by at most `1 + 1/(2m′)`, so the
-/// optimum sits at the low end.
+/// ladder of `[3, LDR_M_CAP]`: C's terms carry `Λ` and `C(Λ, 2)` factors
+/// and a count of `(m′ + ½)^7` that grow with `m′` while the radius improves
+/// by at most `1 + 1/(2m′)`, so the optimum sits at the low end.
 pub const JB_MULTIPLICITIES: [usize; 12] = [3, 4, 5, 6, 8, 12, 16, 24, 32, 64, 256, LDR_M_CAP];
 
 /// What of a prover-C instance does not depend on the configuration, read
@@ -266,7 +309,7 @@ impl CShape {
     }
 }
 
-/// Proof-of-work bits at C's four grinding sites (spec §14.6, *Protocol
+/// Proof-of-work bits at C's five grinding sites (spec §14.6, *Protocol
 /// order*).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CPow {
@@ -278,17 +321,20 @@ pub struct CPow {
     pub batch: usize,
     /// Before each set of query indices.
     pub query: usize,
+    /// Before each fold challenge `γ_{i,j}`, of every stage.
+    pub fold: usize,
 }
 
 impl CPow {
     /// The sites with their bits, in the order of §14.2's configuration
     /// list.
-    pub fn sites(self) -> [(&'static str, usize); 4] {
+    pub fn sites(self) -> [(&'static str, usize); 5] {
         [
             ("pow_zero", self.zero),
             ("pow_ood", self.ood),
             ("pow_batch", self.batch),
             ("pow_query", self.query),
+            ("pow_fold", self.fold),
         ]
     }
 
@@ -392,10 +438,11 @@ impl CDims {
         self.stages.len()
     }
 
-    /// `3n + 1`, the proof-of-work witnesses of a proof (§14.6, *Protocol
-    /// order*).
+    /// `3n + 1 + k_1 + … + k_n`, the proof-of-work witnesses of a proof
+    /// (§14.6, *Protocol order*): one before every fold challenge besides
+    /// the `3n + 1` of the other sites.
     pub fn pow_witnesses(&self) -> usize {
-        3 * self.stages() + 1
+        3 * self.stages() + 1 + self.stages.iter().map(|s| s.log_fold).sum::<usize>()
     }
 }
 
@@ -598,6 +645,7 @@ pub fn dims_for(
         params.pow.ood,
         params.pow.batch,
         params.pow.query,
+        params.pow.fold,
     ];
     for value in listed
         .into_iter()
@@ -764,28 +812,21 @@ fn log2_sum(xs: &[f64]) -> f64 {
     hi + xs.iter().map(|x| (x - hi).exp2()).sum::<f64>().log2()
 }
 
-/// `log2 binom(n, k)` for a small `k` (`+∞` beyond 64, so a term fails
-/// closed).
-fn log2_binom(n: f64, k: f64) -> f64 {
-    if !(0.0..=64.0).contains(&k) {
-        return f64::INFINITY;
-    }
-    (1..=k as usize)
-        .map(|j| ((n - k + j as f64) / j as f64).log2())
-        .sum()
-}
-
 /// One stage's proximity data in one regime.
 #[derive(Clone, Copy, Debug)]
 struct Radii {
     /// `1 − δ_i`.
     alpha: f64,
-    /// `log2 Λ(C_i^{≡K}, δ_i)`, which CFW Lemma 3.18 makes independent of
-    /// `K`.
+    /// `log2 Λ(C_i^{≡K}, δ_i)`, the same for every `K` (the Johnson bound
+    /// reads only the distance, which interleaving keeps).
     list_log2: f64,
-    /// `log2 ϵ_mca(C_i, δ_i)` (the probability, `|EF|` included).
+    /// `log2 ϵ_mca(C_i, δ_i)` (the probability, `|EF|` included), which is
+    /// also `C_i^{≡K}`'s by Jo26 (module documentation).
     mca_log2: f64,
-    /// `0 < δ_i < δ(C_i)` and `δ_i > 0`.
+    /// `⌊Λ(C_i^{≡K}, δ_i)⌋`, exactly: the codewords whose pairs CFW Lemma
+    /// 9.1 counts.
+    list_floor: u128,
+    /// `0 < δ_i < δ(C_i)`, and in proven-JB `(1 − δ_i)² > 1 − δ(C_i)`.
     in_range: bool,
 }
 
@@ -803,35 +844,40 @@ impl Radii {
         };
         let delta = 1.0 - alpha;
         let distance = s.code_distance();
-        let in_range = alpha.is_finite() && alpha < 1.0 && delta > 0.0 && delta < distance;
-        let (list_log2, mca_log2) = match regime {
+        let mut in_range = alpha.is_finite() && alpha < 1.0 && delta > 0.0 && delta < distance;
+        let (list_log2, list_floor, mca_log2) = match regime {
             Regime::ProvenJb => {
-                let base = (mult as f64 / rho).log2();
-                let gap = distance - delta;
-                let list = if gap > 0.0 {
-                    let r = (distance / gap).log2().ceil();
-                    log2_binom((delta / gap).ceil() + r, r) + r * base
-                } else {
-                    f64::INFINITY
-                };
+                // The alphabet-independent Johnson bound (Guruswami, LNCS
+                // 3282, Chapter 3), of every interleaving of `C_i`: valid only
+                // where its denominator is positive. With `ρ_i = deg_i/m_i`
+                // and `1 − δ_i = (1 + 1/(2m′))·√ρ_i` it is the rational
+                // `4m′²(m_i − deg_i + 1)/(deg_i·(4m′ + 1) + 4m′²)`, whose
+                // floor is taken in integers: often an integer, which a
+                // floating-point quotient can land just below.
+                in_range &= alpha * alpha - (1.0 - distance) > 0.0;
+                let (mult2, deg) = (4 * mult as u128 * mult as u128, s.degree as u128);
+                let numerator = mult2 * ((1u128 << s.log_domain) + 1).saturating_sub(deg);
+                let denominator = deg * (4 * mult as u128 + 1) + mult2;
+                let list = (numerator as f64).log2() - (denominator as f64).log2();
                 let mca = match bound {
                     FoldBound::Bcgm26 => {
                         bciks20::count_log2_at(s.log_domain as f64, -rho.log2(), mult)
                     }
                     FoldBound::Bchks25 => bchks25_log2_at(m, s.degree as f64, delta),
                 };
-                (list, mca - b)
+                (list, numerator / denominator, mca - b)
             }
             // Unique decoding: the interleaved code has `C_i`'s minimum
             // distance and `δ_i < δ(C_i)/2`, so its list is a single
             // codeword; the conjectured regime keeps the unique-decoding
             // counts.
-            _ => (0.0, s.log_domain as f64 - b),
+            _ => (0.0, 1, s.log_domain as f64 - b),
         };
         Self {
             alpha,
             list_log2,
             mca_log2,
+            list_floor,
             in_range,
         }
     }
@@ -853,6 +899,7 @@ struct CCredit {
     ood: f64,
     batch: f64,
     query: f64,
+    fold: f64,
 }
 
 impl<'a> Config<'a> {
@@ -867,6 +914,7 @@ impl<'a> Config<'a> {
                 ood: c(dims.pow.ood),
                 batch: c(dims.pow.batch),
                 query: c(dims.pow.query),
+                fold: c(dims.pow.fold),
             },
         }
     }
@@ -952,17 +1000,11 @@ impl<'a> Config<'a> {
                 0,
                 round,
             ));
-            // The fold entries of `j ∈ [k_i]`: the largest, as B's WHIR
-            // folds are the largest over `s`.
-            let fold = (1..=s.log_fold)
-                .map(|j| {
-                    log2_sum(&[
-                        (s.log_fold - j) as f64 + r.mca_log2,
-                        r.list_log2 + pil(1, D_S, field_size),
-                    ])
-                })
-                .fold(f64::NEG_INFINITY, f64::max);
-            terms.push(at(STAGE_FOLD_LABEL, fold, 0.0, 0, round));
+            // The fold entry of every `j ∈ [k_i]`: `ϵ_mca(C_i^{≡2^{k_i−j}},
+            // δ_i) = mca_i` by Jo26, so one bound for the stage, each round
+            // preceded by a `pow_fold` witness.
+            let fold = log2_sum(&[r.mca_log2, r.list_log2 + pil(1, D_S, field_size)]);
+            terms.push(at(STAGE_FOLD_LABEL, fold, c.fold, pow.fold, round));
             let query = at(
                 STAGE_QUERY_LABEL,
                 s.queries as f64 * r.alpha.log2(),
@@ -975,13 +1017,11 @@ impl<'a> Config<'a> {
                 // CFW Lemma 9.4: the generator row of degree `deg_i − 1`,
                 // or a uniform nonzero pad.
                 let e_ood = (((s.degree - 1) as f64).log2() - b).max(-(field_size - 1.0).log2());
-                terms.push(at(
-                    STAGE_OOD_LABEL,
-                    2.0 * next - 1.0 + e_ood,
-                    c.ood,
-                    pow.ood,
-                    round,
-                ));
+                // CFW Lemma 9.1's pairs of distinct codewords, `C(⌊Λ⌋, 2)`,
+                // counted in integers: none of a list of one.
+                let count = radii[i + 1].list_floor;
+                let pairs = ((count * count.saturating_sub(1) / 2) as f64).log2();
+                terms.push(at(STAGE_OOD_LABEL, pairs + e_ood, c.ood, pow.ood, round));
                 terms.push(query);
                 terms.push(at(
                     STAGE_BATCH_LABEL,
@@ -1053,14 +1093,14 @@ pub fn zk_terms(dims: &CDims) -> ZkTerms {
 }
 
 /// C's grinding in the shared [`Grinding`], which has no zerocheck site:
-/// the out-of-domain, batch and query bits (module documentation,
-/// *Grinding*).
+/// the out-of-domain, batch, query and fold bits, the last as the site of
+/// the folding challenges (module documentation, *Grinding*).
 fn grinding(pow: CPow) -> Grinding {
     Grinding {
         lookup: 0,
         ood: pow.ood,
         batch: pow.batch,
-        commit_per_round: 0,
+        commit_per_round: pow.fold,
         query: pow.query,
     }
 }
@@ -1084,7 +1124,13 @@ fn report(c: &Config<'_>, regime: Regime, mult: usize, hash: &HashTerm, zk: &ZkT
         },
         bchks25_bits,
     };
-    Report::new(at, terms, grinding(c.dims.pow), hash, zk)
+    // C's own label, and no `JbBound`: the STARK-level bounds of provers A
+    // and B, which `Report::new` names, are none of C's.
+    Report {
+        label: label(regime),
+        jb_bound: None,
+        ..Report::new(at, terms, grinding(c.dims.pow), hash, zk)
+    }
 }
 
 /// Assesses one configuration of prover C: a [`Report`] per regime, in
@@ -1266,6 +1312,7 @@ impl Search<'_> {
             match t.label {
                 ZEROCHECK_LABEL => need(&mut pow.zero)?,
                 STAGE_OOD_LABEL => need(&mut pow.ood)?,
+                STAGE_FOLD_LABEL => need(&mut pow.fold)?,
                 ZERO_EVADER_LABEL | STAGE_BATCH_LABEL | BASE_LABEL => need(&mut pow.batch)?,
                 STAGE_QUERY_LABEL => {}
                 // A term with no grinding site must reach the target alone.
@@ -1367,4 +1414,125 @@ pub fn tune_within(
         }
     }
     best.map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod tests {
+    use pq_primitives::GlP2;
+
+    use super::*;
+
+    /// A stage outside the range of its bounds fails closed: the report
+    /// carries one 0-bit [`OUT_OF_RANGE_LABEL`] term and does not pass. No
+    /// configuration [`dims_for`] derives is out of range in any regime
+    /// (module documentation), so the stage is altered by hand: (1) `δ_1 ≥
+    /// δ(C_1)` in proven-UDR, and (2) `δ_1 < δ(C_1)` in proven-JB but
+    /// `(1 − δ_1)² ≤ 1 − δ(C_1)`, outside the Johnson bound's range.
+    #[test]
+    fn out_of_range_fails_closed() {
+        let shape = CShape {
+            log_witness: 14,
+            num_constraints: 1 << 14,
+            num_public: 4,
+        };
+        let hash = HashConfig::of_suite::<GlP2>();
+        let ext = Extension::GL3;
+        let params = CParams {
+            log_blowup: 2,
+            foldings: vec![2, 2],
+            queries: vec![30, 30],
+            pow: CPow::default(),
+            cap_height: 1,
+            salt: 3,
+        };
+        let dims = dims_for(&shape, &params, ext, &hash).expect("legal");
+        let hash_term = crate::prover_b::hash_term(&hash, ext).expect("hash term");
+        let m = (dims.stages[0].log_domain as f64).exp2();
+        // (1) δ(C_1) = 1/m, and a rate of 0.001 puts δ_1 near 1/2.
+        let mut udr = dims.clone();
+        udr.stages[0].degree = m as usize;
+        udr.stages[0].rate = 0.001;
+        // (2) 1 − δ(C_1) = 1/4 and 1 − δ_1 = 0.4 at `m′ = 3`: δ_1 = 0.6 <
+        // δ(C_1) = 0.75, and (1 − δ_1)² = 0.16 ≤ 0.25.
+        let mut jb = dims.clone();
+        jb.stages[0].degree = m as usize / 4 + 1;
+        jb.stages[0].rate = (0.4f64 / (1.0 + 0.5 / 3.0)).powi(2);
+        let r = Radii::of(Regime::ProvenJb, FoldBound::Bcgm26, &jb.stages[0], 3, 191);
+        let distance = jb.stages[0].code_distance();
+        assert!((r.alpha - 0.4).abs() < 1e-12 && 1.0 - r.alpha < distance);
+        for (dims, regime, mult) in [(udr, Regime::ProvenUdr, 0), (jb, Regime::ProvenJb, 3)] {
+            let c = Config::new(&dims);
+            let report = report(&c, regime, mult, &hash_term, &zk_terms(&dims));
+            let algebraic: Vec<&Term> = report
+                .terms
+                .iter()
+                .filter(|t| t.label != crate::COLLISION_LABEL)
+                .collect();
+            assert_eq!(algebraic.len(), 1, "{regime:?}: {algebraic:?}");
+            assert_eq!(
+                (algebraic[0].label, algebraic[0].bits),
+                (OUT_OF_RANGE_LABEL, 0.0),
+                "{regime:?}"
+            );
+            assert!(!report.passes_128, "{regime:?}");
+        }
+    }
+
+    /// The out-of-domain term counts the pairs of `⌊Λ⌋` codewords exactly.
+    /// At these proven-JB stages the Johnson list `4m′²(m − deg + 1)/(deg·(4m′
+    /// + 1) + 4m′²)` is an integer, 6, 9 and 18, which a floating-point
+    /// quotient lands just below; the stage of `m = 2^16`, `deg = 20694`,
+    /// `m′ = 3`, put after stage 1 by hand, charges `C(6, 2) = 15` pairs.
+    #[test]
+    fn out_of_domain_pairs_floor_exactly() {
+        let shape = CShape {
+            log_witness: 14,
+            num_constraints: 1 << 14,
+            num_public: 4,
+        };
+        let hash = HashConfig::of_suite::<GlP2>();
+        let ext = Extension::GL3;
+        let params = CParams {
+            log_blowup: 1,
+            foldings: vec![2, 2],
+            queries: vec![30, 30],
+            pow: CPow::default(),
+            cap_height: 1,
+            salt: 3,
+        };
+        let mut dims = dims_for(&shape, &params, ext, &hash).expect("legal");
+        let at = |log_domain: usize, degree: usize| CStage {
+            log_domain,
+            degree,
+            rate: degree as f64 / (log_domain as f64).exp2(),
+            ..dims.stages[1]
+        };
+        let bits = ext.modulus_bits();
+        for (log_domain, degree, list) in [(16, 20694, 6), (11, 480, 9), (13, 1090, 18)] {
+            let r = Radii::of(
+                Regime::ProvenJb,
+                FoldBound::Bcgm26,
+                &at(log_domain, degree),
+                3,
+                bits,
+            );
+            assert!(r.in_range);
+            assert_eq!(r.list_floor, list, "2^{log_domain}, {degree}");
+            assert!((r.list_log2 - (list as f64).log2()).abs() < 1e-12);
+        }
+        dims.stages[1] = at(16, 20694);
+        let terms = Config::new(&dims).terms(Regime::ProvenJb, FoldBound::Bcgm26, 3);
+        let ood = terms
+            .iter()
+            .find(|t| t.label == STAGE_OOD_LABEL)
+            .expect("an out-of-domain term");
+        let b = bits as f64;
+        let e_ood = (((dims.stages[0].degree - 1) as f64).log2() - b).max(-(b.exp2() - 1.0).log2());
+        assert_eq!(ood.round, Some(1));
+        assert!(
+            (ood.bits - (-(15f64.log2() + e_ood))).abs() < 1e-9,
+            "{}",
+            ood.bits
+        );
+    }
 }
