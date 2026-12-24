@@ -10,6 +10,7 @@ members = [
     "crates/prover-a2",
     "crates/prover-b",
     "crates/prover-c",
+    "crates/prover-d",
     "crates/security",
     "crates/statements",
 ]
@@ -24,6 +25,9 @@ publish = false
 # Plonky3, pinned to one revision for every crate.
 p3-air = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-batch-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-binary-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-binary-field = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
+p3-blake3 = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-challenger = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-dft = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
@@ -46,6 +50,8 @@ p3-uni-stark = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681
 # Same major versions as Plonky3 at the pinned revision.
 # ChaCha12 bulk randomness of prover A (spec §1.5), as `rand`'s `StdRng`.
 chacha20 = { version = "0.10.2", default-features = false, features = ["rng"] }
+# Prover D's hash.
+blake3 = { version = "1.8", features = ["pure"] }
 # `getrusage` for the benchmark matrix's peak memory.
 libc = "0.2.191"
 num-bigint = "0.5.1"
@@ -66,5 +72,6 @@ pq-prover = { path = "crates/prover" }
 pq-prover-a2 = { path = "crates/prover-a2" }
 pq-prover-b = { path = "crates/prover-b" }
 pq-prover-c = { path = "crates/prover-c" }
+pq-prover-d = { path = "crates/prover-d" }
 pq-security = { path = "crates/security" }
 pq-statements = { path = "crates/statements" }

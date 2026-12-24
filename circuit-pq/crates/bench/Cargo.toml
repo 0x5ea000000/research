@@ -1,6 +1,6 @@
 [package]
 name = "pq-bench"
-description = "Benchmark matrices of provers A, A2, B and C in zero knowledge: every statement, suite, extension, regime and shape sized to 128 classical bits by pq-security, then proven, verified and measured."
+description = "Benchmark matrices of provers A, A2, B, C and D in zero knowledge: every statement, suite, extension, regime and shape sized to 128 classical bits by pq-security, then proven, verified and measured."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,8 +19,12 @@ pq-prover.workspace = true
 pq-prover-a2.workspace = true
 pq-prover-b.workspace = true
 pq-prover-c.workspace = true
+pq-prover-d.workspace = true
 pq-security.workspace = true
 pq-statements.workspace = true
+# `matrix_d` alone: its instances, and its pools of four threads and one.
+rand = { workspace = true, features = ["std_rng"] }
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
@@ -45,4 +49,3 @@ pq-circuit = { workspace = true, features = ["test-config"] }
 pq-prover-a2 = { workspace = true, features = ["test-config"] }
 pq-prover-b = { workspace = true, features = ["test-config"] }
 pq-prover-c = { workspace = true, features = ["test-config"] }
-rayon.workspace = true

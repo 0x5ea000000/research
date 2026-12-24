@@ -2,8 +2,8 @@
 //!
 //! `published_files_carry_no_internal_references` walks the files this
 //! repository publishes (`crates/`, `vectors/`, `scripts/`, the Cargo
-//! manifests and lock file, `docs/benchmarks/`, `README.md` and
-//! `spec/pq-statements.md`) and fails on:
+//! manifests and lock file, `docs/benchmarks/`, `README.md`,
+//! `spec/pq-statements.md` and `spec/prover-d.md`) and fails on:
 //!
 //! - the names of the tools that helped write them;
 //! - home and temporary directory paths;
@@ -163,6 +163,7 @@ fn published() -> Vec<String> {
         "Cargo.lock",
         "README.md",
         "spec/pq-statements.md",
+        "spec/prover-d.md",
     ] {
         assert!(root.join(file).is_file(), "{file} missing");
         out.push(file.to_string());

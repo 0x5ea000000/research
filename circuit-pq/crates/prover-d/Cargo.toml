@@ -1,0 +1,36 @@
+[package]
+name = "pq-prover-d"
+description = "Prover D of the PQ Logos circuits: R1CS over GF(2) with BLAKE3 as the only hash, ring switching, and prover C's zero-knowledge reduction and masked WHIR (ePrint 2026/391) over a binary field."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No crate of the other provers: D shares neither their fields nor their hashes.
+[dependencies]
+# The binary fields with their packings, the additive NTT, and BLAKE3 on many
+# messages at once.
+p3-binary-dft.workspace = true
+p3-binary-field.workspace = true
+p3-blake3.workspace = true
+p3-field.workspace = true
+# Every hash: the ledger's in the native reference, the Merkle trees, the
+# transcript and the randomness hedge. Never used inside a constraint system.
+blake3.workspace = true
+# The lottery constants of the native reference.
+num-bigint.workspace = true
+# ChaCha12 (`StdRng`) under the hedge, and the operating system's entropy.
+rand = { workspace = true, features = ["std_rng", "sys_rng"] }
+rayon.workspace = true
+
+[features]
+# Test-only entry points, hidden from the documentation: a configuration that
+# is not a named parameter set (`DConfig::new_unchecked`) and a prover that
+# skips the satisfiability check (`prove_unchecked`).
+test-config = []
+
+[dev-dependencies]
+# The crate's own tests build it with its test entry points.
+pq-prover-d = { path = ".", features = ["test-config"] }
+# The committed vectors.
+serde_json.workspace = true
